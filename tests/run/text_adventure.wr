@@ -1,0 +1,155 @@
+# A text adventure: directions, a parser for commands, events.
+"""Text adventure engine: parser, world model, save/load, scripted events."""
+from __future__ import annotations
+import json
+import random
+import re
+from collections import deque, Counter
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from typing import Optional, Callable
+
+class Dir(Enum):
+    NORTH = auto()
+    SOUTH = auto()
+    EAST = auto()
+    WEST = auto()
+    @property
+    def opposite(self) -> "Dir":
+        return {Dir.NORTH: Dir.SOUTH, Dir.SOUTH: Dir.NORTH, Dir.EAST: Dir.WEST, Dir.WEST: Dir.EAST}[self]
+    @classmethod
+    def parse(cls, text: str) -> Optional["Dir"]:
+        for d in cls:
+            if d.name.lower().startswith(text.lower()): return d
+        return None
+
+@dataclass(eq=False)
+class Thing:
+    name: str
+    desc: str = ""
+    weight: int = 1
+    fixed: bool = False
+    def __str__(self): return f"a{'n' if self.name[0] in 'aeiou' else ''} {self.name}"
+
+@dataclass(eq=False)
+class Box(Thing):
+    inside: list[Thing] = field(default_factory=list)
+    locked: bool = False
+    def total(self) -> int:
+        return self.weight + sum(t.total() if isinstance(t, Box) else t.weight for t in self.inside)
+
+class Room:
+    count = 0
+    def __init__(self, name, desc, *things):
+        self.name, self.desc = name, desc
+        self.things = list(things)
+        self.exits: dict[Dir, Room] = {}
+        self.visits = 0
+        Room.count += 1
+    def link(self, d: Dir, other: Room, both=True):
+        self.exits[d] = other
+        if both: other.link(d.opposite, self, False)
+        return self
+    def describe(self):
+        self.visits += 1
+        out = [self.name.upper()]
+        if self.visits == 1: out.append(self.desc)
+        if self.things: out.append("You see " + ", ".join(map(str, self.things)) + ".")
+        out.append("Exits: " + ", ".join(sorted(d.name.lower() for d in self.exits)))
+        return "\n".join(out)
+
+class GameOver(Exception): pass
+
+class Game:
+    WORDS = {"get": "take", "grab": "take", "l": "look", "i": "inventory", "inv": "inventory"}
+    def __init__(self, start: Room, limit=10):
+        self.room = start
+        self.bag: list[Thing] = []
+        self.limit = limit
+        self.turn = 0
+        self.events: list[tuple[int, Callable[[Game], str | None]]] = []
+        self.history = deque(maxlen=3)
+        self.used = Counter()
+    def after(self, turns):
+        def register(f):
+            self.events.append((self.turn + turns, f))
+            return f
+        return register
+    def find(self, name, *places) -> Optional[Thing]:
+        for place in places:
+            for t in place:
+                if t.name == name: return t
+                if isinstance(t, Box) and not t.locked:
+                    if (x := self.find(name, t.inside)) is not None: return x
+        return None
+    def run(self, line: str) -> str:
+        words = re.findall(r"[a-z]+", line.lower())
+        words = [w for w in words if w not in ("the", "a", "an", "to", "at")]
+        if not words: return "Pardon?"
+        verb, *rest = words
+        verb = self.WORDS.get(verb, verb)
+        if d := (Dir.parse(verb) if not rest and len(verb) == 1 else None): verb, rest = "go", [d.name]
+        self.used[verb] += 1
+        self.history.append(line)
+        handler = getattr(self, f"do_{verb}", None)
+        if handler is None: return f"I don't know how to {verb}."
+        try:
+            out = handler(*rest)
+        except TypeError:
+            out = f"{verb.capitalize()} what?"
+        self.turn += 1
+        due = [e for e in self.events if e[0] <= self.turn]
+        self.events = [e for e in self.events if e[0] > self.turn]
+        for _, f in due:
+            if (said := f(self)): out += "\n" + said
+        return out
+    def do_look(self): return self.room.describe()
+    def do_go(self, where):
+        d = Dir.parse(where)
+        if d is None or d not in self.room.exits: return "You can't go that way."
+        self.room = self.room.exits[d]
+        return self.room.describe()
+    def do_take(self, name):
+        t = self.find(name, self.room.things)
+        if t is None: return f"There is no {name} here."
+        if t.fixed: return "It won't move."
+        load = sum(x.total() if isinstance(x, Box) else x.weight for x in self.bag)
+        if load + t.weight > self.limit: return "Too heavy!"
+        for place in [self.room.things] + [b.inside for b in self.room.things if isinstance(b, Box)]:
+            if t in place: place.remove(t)
+        self.bag.append(t)
+        return f"Taken: {t}."
+    def do_drop(self, name):
+        t = self.find(name, self.bag)
+        if not t: return "You don't have that."
+        self.bag.remove(t); self.room.things.append(t)
+        return "Dropped."
+    def do_open(self, name):
+        t = self.find(name, self.room.things, self.bag)
+        match t:
+            case Box(locked=True) if self.find("key", self.bag): t.locked = False; return f"Unlocked. Inside: {', '.join(x.name for x in t.inside) or 'nothing'}."
+            case Box(locked=True): return "It is locked."
+            case Box(inside=[]): return "Empty."
+            case Box(inside=[first, *others]): return f"Inside: {first.name}" + (f" and {len(others)} more" if others else "")
+            case None: return "Open what?"
+            case Thing(name=n): return f"You can't open the {n}."
+    def do_inventory(self): return "Carrying: " + (", ".join(t.name for t in self.bag) or "nothing")
+    def do_quit(self): raise GameOver(f"{self.turn} turns")
+    def save(self) -> str:
+        return json.dumps({"room": self.room.name, "bag": [t.name for t in self.bag], "turn": self.turn, "used": dict(self.used.most_common(2))})
+
+hall = Room("Hall", "A dusty hall.", Thing("lamp", "An old lamp", 2), Thing("statue", fixed=True))
+cave = Room("Cave", "Dark and wet.", Box("chest", weight=8, inside=[Thing("orb", weight=3), Thing("coin")], locked=True))
+attic = Room("Attic", "Spiders.", Thing("key"), Box("bag", inside=[]))
+hall.link(Dir.NORTH, cave).link(Dir.EAST, attic)
+g = Game(hall)
+@g.after(4)
+def thunder(game): return f"Thunder rolls over the {game.room.name.lower()}."
+@g.after(6)
+def nothing(game): game.limit += 1
+for line in ["look", "get lamp", "take statue", "n", "open chest", "s", "e", "take the key", "open bag", "w", "north", "open chest", "take orb", "take", "dance", "i", "take chest", "drop lamp", "l", "west", "", "take coin", "open lamp"]:
+    print(">", line); print(g.run(line))
+print(g.save(), list(g.history), Room.count, g.limit)
+print(json.loads(g.save())["bag"], cave.things[0].total(), [str(t) for t in cave.things], sorted(d.name for d in Dir))
+try: g.run("quit")
+except GameOver as e: print("over:", e)

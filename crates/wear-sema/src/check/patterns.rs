@@ -1394,7 +1394,22 @@ impl<'a> Checker<'a> {
         if !required {
             return false;
         }
+        let inner = match self.t.get(ty) {
+            TyK::Optional(t) => t,
+            _ => ty,
+        };
+        let kinds = match self.t.get(inner) {
+            TyK::Bool => Some(true),
+            // `class Color(Enum)` has `__of__`, which finds the member with a value.
+            TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Enum => Some(self.d.ty(d).methods.contains_key("__of__")),
+            _ => None,
+        };
+        // In Python the program goes on behind a `match` without a fitting case. Only an `enum` is there to have them all.
+        let lenient = !self.strict && !self.cxr().env.is_std && kinds != Some(false);
         let cases: Vec<String> = self.missing(rows, &[ty], &mut { MATCH_WORK }).into_iter().map(|w| format!("`{}`", w[0])).collect();
+        if lenient && kinds.is_none() && cases[..] != ["`none`"] {
+            return false;
+        }
         if cases.is_empty() {
             self.diag(
                 Diag::error(
@@ -1408,8 +1423,16 @@ impl<'a> Checker<'a> {
         }
         let more = if cases.len() > 6 { ", ..." } else { "" };
         let list = format!("{}{more}", cases[..cases.len().min(6)].join(", "));
+        let (en, id) = (format!("this `match` does not cover {list}"), format!("`match` (`cocokkan`) ini belum mencakup {list}"));
+        if lenient {
+            self.diag(Diag::warning(span, en, id).help(
+                "nothing happens then; if that is meant, write `case _: pass`",
+                "jika itu terjadi, tidak ada kasus yang dijalankan; jika memang begitu maksudnya, tulis `kasus _: lewati`",
+            ));
+            return false;
+        }
         self.diag(
-            Diag::error(span, format!("this `match` does not cover {list}"), format!("`match` (`cocokkan`) ini belum mencakup {list}"))
+            Diag::error(span, en, id)
                 .help("add the missing cases or `case _:`", "tambahkan kasus yang kurang atau `kasus _:`"),
         );
         true

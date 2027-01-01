@@ -1,0 +1,174 @@
+# A parser, constant folding and a stack machine for a little language.
+"""Expression language: tokenizer, Pratt parser, type checker, optimiser, compiler to bytecode, VM."""
+import math
+import operator
+from dataclasses import dataclass
+from functools import reduce, singledispatch
+from typing import Any, NamedTuple, Union
+
+class Tok(NamedTuple):
+    kind: str
+    text: str
+    pos: int
+
+def lex(src):
+    i = 0
+    while i < len(src):
+        c = src[i]
+        if c.isspace(): i += 1; continue
+        if c.isdigit():
+            j = i
+            while j < len(src) and (src[j].isdigit() or src[j] == "."): j += 1
+            yield Tok("num", src[i:j], i); i = j
+        elif c.isalpha():
+            j = i
+            while j < len(src) and src[j].isalnum(): j += 1
+            word = src[i:j]
+            yield Tok(word if word in {"let", "in", "if", "then", "else", "fun"} else "id", word, i); i = j
+        elif src[i:i + 2] in ("==", "<=", "=>", "**"):
+            yield Tok(src[i:i + 2], src[i:i + 2], i); i += 2
+        else:
+            yield Tok(c, c, i); i += 1
+    yield Tok("end", "", i)
+
+@dataclass(frozen=True)
+class Num: value: Union[int, float]
+@dataclass(frozen=True)
+class Var: name: str
+@dataclass(frozen=True)
+class Bin:
+    op: str
+    left: Any
+    right: Any
+@dataclass(frozen=True)
+class Let:
+    name: str
+    value: Any
+    body: Any
+@dataclass(frozen=True)
+class If:
+    test: Any
+    yes: Any
+    no: Any
+@dataclass(frozen=True)
+class Call:
+    fn: str
+    args: tuple
+
+class SyntaxErr(Exception):
+    def __init__(self, msg, tok):
+        super().__init__(f"{msg} at {tok.pos}")
+        self.tok = tok
+
+POWER = {"==": (1, 2), "<": (3, 4), "<=": (3, 4), "+": (5, 6), "-": (5, 6), "*": (7, 8), "/": (7, 8), "**": (10, 9)}
+
+class Parser:
+    def __init__(self, src):
+        self.toks = list(lex(src)); self.i = 0
+    @property
+    def cur(self): return self.toks[self.i]
+    def eat(self, kind):
+        t = self.cur
+        if t.kind != kind: raise SyntaxErr(f"expected {kind!r}, found {t.text or 'end'!r}", t)
+        self.i += 1
+        return t
+    def parse(self):
+        e = self.expr(0); self.eat("end"); return e
+    def atom(self):
+        t = self.cur; self.i += 1
+        match t.kind:
+            case "num": return Num(float(t.text) if "." in t.text else int(t.text))
+            case "id" if self.cur.kind == "(":
+                self.eat("("); args = []
+                while self.cur.kind != ")":
+                    args.append(self.expr(0))
+                    if self.cur.kind == ",": self.eat(",")
+                self.eat(")")
+                return Call(t.text, tuple(args))
+            case "id": return Var(t.text)
+            case "-": return Bin("-", Num(0), self.expr(9))
+            case "(":
+                e = self.expr(0); self.eat(")"); return e
+            case "let":
+                name = self.eat("id").text; self.eat("="); v = self.expr(0); self.eat("in")
+                return Let(name, v, self.expr(0))
+            case "if":
+                c = self.expr(0); self.eat("then"); y = self.expr(0); self.eat("else")
+                return If(c, y, self.expr(0))
+        raise SyntaxErr(f"unexpected {t.text or 'end'!r}", t)
+    def expr(self, least):
+        left = self.atom()
+        while (p := POWER.get(self.cur.kind)) and p[0] >= least:
+            op = self.cur.kind; self.i += 1
+            left = Bin(op, left, self.expr(p[1]))
+        return left
+
+OPS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": operator.truediv, "**": operator.pow, "==": operator.eq, "<": operator.lt, "<=": operator.le}
+FUNS = {"max": max, "min": min, "sqrt": math.sqrt, "abs": abs}
+
+@singledispatch
+def fold(e): return e
+@fold.register
+def _(e: Bin):
+    l, r = fold(e.left), fold(e.right)
+    if isinstance(l, Num) and isinstance(r, Num): return Num(OPS[e.op](l.value, r.value))
+    if e.op == "*" and Num(1) in (l, r): return r if l == Num(1) else l
+    if e.op == "+" and Num(0) in (l, r): return r if l == Num(0) else l
+    return Bin(e.op, l, r)
+@fold.register
+def _(e: Let): return Let(e.name, fold(e.value), fold(e.body))
+@fold.register
+def _(e: If):
+    c = fold(e.test)
+    if isinstance(c, Num): return fold(e.yes if c.value else e.no)
+    return If(c, fold(e.yes), fold(e.no))
+@fold.register
+def _(e: Call): return Call(e.fn, tuple(fold(a) for a in e.args))
+
+def compile_(e, code=None, env=()):
+    code = [] if code is None else code
+    match e:
+        case Num(v): code.append(("push", v))
+        case Var(n):
+            if n not in env: raise NameError(f"unknown name {n}")
+            code.append(("load", len(env) - 1 - env[::-1].index(n)))
+        case Bin(op, l, r):
+            compile_(l, code, env); compile_(r, code, env); code.append(("bin", op))
+        case Let(n, v, b):
+            compile_(v, code, env); code.append(("store", len(env))); compile_(b, code, env + (n,))
+        case If(c, y, n):
+            compile_(c, code, env); at = len(code); code.append(None); compile_(y, code, env)
+            end = len(code); code.append(None); code[at] = ("jz", len(code)); compile_(n, code, env); code[end] = ("jmp", len(code))
+        case Call(f, args):
+            for a in args: compile_(a, code, env)
+            code.append(("call", f, len(args)))
+    return code
+
+def run(code):
+    stack, slots, pc = [], {}, 0
+    while pc < len(code):
+        ins = code[pc]; pc += 1
+        match ins:
+            case ("push", v): stack.append(v)
+            case ("load", n): stack.append(slots[n])
+            case ("store", n): slots[n] = stack.pop()
+            case ("bin", op):
+                b, a = stack.pop(), stack.pop(); stack.append(OPS[op](a, b))
+            case ("jz", to):
+                if not stack.pop(): pc = to
+            case ("jmp", to): pc = to
+            case ("call", f, n):
+                args = stack[len(stack) - n:]; del stack[len(stack) - n:]; stack.append(FUNS[f](*args))
+    return stack.pop()
+
+for src in ["1 + 2 * 3", "2 ** 3 ** 2", "(1 + 2) * 3 - 4 / 2", "let x = 5 in x * x + 1", "if 1 < 2 then 10 else 20", "let a = 3 in let b = a + 1 in max(a, b, 2) * sqrt(16)",
+            "let x = 2 in x * 1 + 0", "-3 + 5", "abs(-2.5) + 1", "let y = 1 in if y == 1 then y + 0.5 else y", "1 +", "foo + 1", "(1", "1 / 0", "2 $ 3"]:
+    try:
+        tree = Parser(src).parse()
+        small = fold(tree)
+        code = compile_(small)
+        print(f"{src:<55} = {run(code)!r:<6} {len(compile_(tree))}->{len(code)} {code[-1]}")
+    except (SyntaxErr, NameError, ZeroDivisionError) as e:
+        print(f"{src:<55} ! {type(e).__name__}: {e}")
+print(fold(Parser("let x = 1 + 1 in x * 1").parse()))
+print(reduce(lambda a, t: a + len(t.text), lex("let abc = 12 in abc"), 0), [t.kind for t in lex("a <= 3.5")])

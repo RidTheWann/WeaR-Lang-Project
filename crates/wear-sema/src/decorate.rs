@@ -1694,7 +1694,7 @@ impl Pass<'_> {
         let mut value = name(&raw_name, at);
         if silent {
             // `result = func(*args)` works for a function without a result: it gives none.
-            let none = TypeExpr { kind: TypeExprKind::Optional(Box::new(named_type("bool", at))), span: at };
+            let none = TypeExpr { kind: TypeExprKind::Optional(Box::new(named_type("__Nothing", at))), span: at };
             let mut run = raw.clone();
             run.name = ident(format!("{base}.none"), at);
             run.decorators = vec![];

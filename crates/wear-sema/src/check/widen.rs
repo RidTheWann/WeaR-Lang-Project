@@ -401,6 +401,22 @@ impl<'a> Checker<'a> {
         shared.any(|s| Some(s) != first)
     }
 
+    /// `{"get": fetch, "drop": delete}` where `delete` has no result: its calls give none.
+    pub(super) fn value_or_none(&mut self, value: Ty, to: Ty, span: Span) -> bool {
+        if self.strict || self.cxr().env.is_std || !self.can_be_any(value) || self.pass > MAX_PASSES || self.is_hopeless(span) {
+            return false;
+        }
+        let Some(root) = self.t.root(to).filter(|r| self.is_shared_root(*r)) else { return false };
+        let Some(site) = self.first_site(root) else { return false };
+        let value = self.concrete(value);
+        if self.t.mentions(value, root) {
+            return false;
+        }
+        let new = if matches!(self.t.get(value), TyK::NoneT) { return false } else { self.t.optional(value) };
+        self.new_type(root, site, new, span);
+        true
+    }
+
     /// `OPS["+"](2, 3)` and `OPS["+"](2.5, 1)`: the parameter takes both, as an int and as a float. And
     /// `{"+": lambda a, b: a + b, "/": lambda a, b: a / b}`: every function keeps the type of its result.
     fn takes_numbers(&mut self, from: Ty, to: Ty, why: &Why, span: Span) -> bool {

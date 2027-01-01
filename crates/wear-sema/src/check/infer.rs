@@ -711,7 +711,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A value that may be none for a place that only takes values, if everything else fits.
-    fn present(&mut self, e: TExpr, to: Ty, why: &Why) -> Result<TExpr, TExpr> {
+    pub(super) fn present(&mut self, e: TExpr, to: Ty, why: &Why) -> Result<TExpr, TExpr> {
         let TyK::Optional(t) = self.t.get(e.ty) else { return Err(e) };
         if !self.lenient() || matches!(self.t.get(to), TyK::Optional(_)) {
             return Err(e);
@@ -797,6 +797,11 @@ impl<'a> Checker<'a> {
                 return Ok(e);
             }
             return Ok(self.no_value(e));
+        }
+        // `return func(*args)` in a decorator, where `func` has no result and others give a text
+        if matches!(kt, TyK::Optional(_)) && self.is_nothing(sfrom) && !self.is_nothing(sto) && !self.t.has_vars(sto) {
+            let span = e.span;
+            return Ok(exprs::block(vec![TStmt { kind: TS::Expr(e), span }], TExpr::new(TK::None, to, span)));
         }
         // The target is the type of a variable that started as an int literal.
         if self.t.lit_var(to).is_some() {
@@ -1135,8 +1140,10 @@ impl<'a> Checker<'a> {
                         self.t.unify(*p, *q);
                     }
                 }
+                // `def hit(): score += 1` among functions that give a `str?`: it gives none.
+                let gives_none = self.is_unit(*r) && !self.strict && !self.cxr().env.is_std && matches!(self.t.get(*q), TyK::Optional(_));
                 let fits = ps.len() == qs.len()
-                    && (*q == UNIT || self.stands_for(*r, *q))
+                    && (*q == UNIT || gives_none || self.stands_for(*r, *q))
                     && qs.iter().zip(ps.iter()).all(|(q, p)| self.stands_for(*q, *p));
                 if !fits {
                     self.t.rollback(mark);
@@ -1155,12 +1162,17 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn is_unit(&self, t: Ty) -> bool {
+        self.t.get(t) == TyK::Unit
+    }
+
     /// Every value of type `a` can be used as a `b`.
     fn stands_for(&mut self, a: Ty, b: Ty) -> bool {
         let (a, b) = (self.t.zonk(a), self.t.zonk(b));
         match (self.t.get(a), self.t.get(b)) {
             _ if a == b => true,
             (TyK::Unit | TyK::Var(_), _) | (_, TyK::Unit | TyK::Var(_)) => false,
+            (_, TyK::Optional(_)) if self.is_nothing(a) => true,
             (TyK::Optional(a), TyK::Optional(b)) => self.stands_for(a, b),
             (_, TyK::Optional(b)) => self.stands_for(a, b),
             (TyK::Int(a), TyK::Int(b)) => Self::int_fits(a, b),
@@ -1289,6 +1301,10 @@ impl<'a> Checker<'a> {
             (_, TyK::NoneT) => Some(self.t.optional(a)),
             (TyK::Var(_), _) if !la => self.t.unify(a, b).then_some(a),
             (_, TyK::Var(_)) if !lb => self.t.unify(a, b).then_some(a),
+            (TyK::Optional(_), TyK::Optional(_)) if self.is_nothing(sa) => Some(b),
+            (TyK::Optional(_), TyK::Optional(_)) if self.is_nothing(sb) => Some(a),
+            (TyK::Optional(_), _) if self.is_nothing(sa) && self.can_be_any(b) => Some(self.t.optional(b)),
+            (_, TyK::Optional(_)) if self.is_nothing(sb) && self.can_be_any(a) => Some(self.t.optional(a)),
             (TyK::Optional(x), TyK::Optional(y)) => {
                 let j = self.join_types(*x, *y)?;
                 Some(self.t.optional(j))
@@ -1342,6 +1358,15 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 let r = self.join_types(r, q)?;
+                Some(self.t.func(x.to_vec(), r))
+            }
+            // One gives a value and the other nothing, which is none.
+            (TyK::Func(x, r), TyK::Func(y, q)) if x.len() == y.len() && self.is_unit(*r) != self.is_unit(*q) && !self.strict && !self.cxr().env.is_std => {
+                let (x, y, r) = (x.clone(), y.clone(), if self.is_unit(*r) { *q } else { *r });
+                if !self.can_be_any(r) || !x.iter().zip(y.iter()).all(|(p, q)| self.t.unify(*p, *q)) {
+                    return None;
+                }
+                let r = self.t.optional(r);
                 Some(self.t.func(x.to_vec(), r))
             }
             // One gives an int and the other a float or a str: closures around them convert the results.

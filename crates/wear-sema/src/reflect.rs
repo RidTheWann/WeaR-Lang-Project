@@ -262,7 +262,8 @@ impl Pass {
             _ => branches.pop().map(|b| b.1).unwrap_or_default(),
         };
         let body = if branches.is_empty() { last } else { vec![stmt(StmtKind::If { branches, orelse: Some(last) }, span)] };
-        let inner = lambda(names.iter().map(|n| param(n.clone(), None, span)).collect(), body, span);
+        // What the checker learns about a function belongs to its place, so the two have different ones.
+        let inner = lambda(names.iter().map(|n| param(n.clone(), None, span)).collect(), body, key.span);
         // The name is the one of now, also when the function is called later.
         let outer = lambda(vec![param(KEY, None, span)], vec![stmt(StmtKind::Return(Some(inner)), span)], span);
         match default {
