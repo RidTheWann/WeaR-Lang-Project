@@ -2363,7 +2363,8 @@ impl Pass<'_> {
         // What a base class that is no data class has is not a parameter.
         // The fields of several base classes are in another order in memory.
         let plain_base = c.base.is_some() && (!inherits || !c.more.is_empty()) && !all.is_empty();
-        if !has(c, "__init__") && (post.is_some() || plain_base || self.base_has_init(c) || all.iter().any(|f| !f.init || f.named)) {
+        let sets = !on("frozen") && self.has_setattr(c);
+        if !has(c, "__init__") && (post.is_some() || plain_base || sets || self.base_has_init(c) || all.iter().any(|f| !f.init || f.named)) {
             let mut params = vec![me()];
             let mut body = vec![];
             let (last, first): (Vec<_>, Vec<_>) = all.iter().filter(|f| f.init).partition(|f| f.named);
@@ -2462,6 +2463,38 @@ impl Pass<'_> {
             };
             self.mods[m.0 as usize].ast.body.iter().any(|s| has_init(s, n))
         })
+    }
+
+    /// The class or one above it has `__setattr__`, which also sees the values that the constructor sets.
+    fn has_setattr(&self, c: &ClassDef) -> bool {
+        let sets = |c: &ClassDef| c.methods.iter().any(|m| &*m.name.name == crate::attr_hooks::SET && m.params.len() == 3);
+        let (mut at, mut module) = (c, None::<ModId>);
+        for _ in 0..100 {
+            if sets(at) {
+                return true;
+            }
+            let Some(TypeExprKind::Name { path, .. }) = at.base.as_ref().map(|b| &b.kind) else { return false };
+            let (m, n) = match self.own.get(&path[0].name) {
+                Some(What::From(m, n)) if module.is_none() && path.len() == 1 => (Some(*m), n),
+                Some(What::Module(m)) if module.is_none() && path.len() == 2 => (Some(*m), &path[1].name),
+                _ if path.len() == 1 => (module, &path[0].name),
+                _ => return false,
+            };
+            let there = |m: ModId| {
+                self.mods[m.0 as usize].ast.body.iter().find_map(|s| match &s.kind {
+                    StmtKind::Class(c) if c.name.name == *n => Some(&**c),
+                    _ => None,
+                })
+            };
+            let Some(next) = (match m {
+                Some(m) => there(m),
+                None => self.classes.get(n).map(|c| &**c),
+            }) else {
+                return false;
+            };
+            (at, module) = (next, m);
+        }
+        false
     }
 
     /// The `__post_init__` that the constructor of a data class has to run.

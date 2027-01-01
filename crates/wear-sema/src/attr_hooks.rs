@@ -88,7 +88,7 @@ fn hook_above(body: &mut Block) {
         };
         let line: Vec<Rc<ClassDef>> = std::iter::successors(above(c), above).take(known.len()).collect();
         let top = line.last().filter(|_| !line.iter().any(|c| sets(c) || frozen(c)));
-        tops.extend(top.filter(|t| t.base.is_none() && t.more.is_empty() && !t.is_struct).map(|t| t.name.name.clone()));
+        tops.extend(top.filter(|t| !t.is_struct).map(|t| t.name.name.clone()));
     }
     for s in body {
         let StmtKind::Class(c) = &mut s.kind else { continue };
@@ -131,7 +131,8 @@ pub fn run(l: &mut Loaded, hooks: Vec<Hook>, diags: &mut Vec<Diag>) {
     if hooks.is_empty() {
         return;
     }
-    let mut names = Names::default();
+    let of_program = l.mods.iter().filter(|m| !m.is_std).flat_map(|m| classes(&m.ast.body));
+    let mut names = Names { classes: of_program.map(|c| c.name.name.clone()).collect(), ..Names::default() };
     for m in l.mods.iter().filter(|m| !m.is_std) {
         names.block(&m.ast.body);
     }
@@ -324,6 +325,7 @@ struct Names {
     /// than in `x in xs`, `xs[i]`, `for x in xs` and `xs.items()`.
     loose: BTreeSet<Name>,
     stored: BTreeSet<Name>,
+    classes: BTreeSet<Name>,
 }
 
 impl Names {
@@ -368,8 +370,11 @@ impl Names {
 
     fn target(&mut self, t: &Expr) {
         match &t.kind {
-            ExprKind::Attr { name, .. } => {
-                self.set.insert(name.name.clone());
+            ExprKind::Attr { obj, name, .. } => {
+                // `Shape.count += 1` changes the class and asks no method.
+                if !matches!(&obj.kind, ExprKind::Name(n) if &**n == "cls" || self.classes.contains(n)) {
+                    self.set.insert(name.name.clone());
+                }
                 self.loosen(t);
             }
             ExprKind::Index { obj, .. } | ExprKind::Slice { obj, .. } => self.loosen(obj),
