@@ -3135,7 +3135,10 @@ impl<'a> Checker<'a> {
         self.cx().collecting = None;
         // `seen.update(new if new else [0])`
         let (x, y) = match want.filter(|_| collecting) {
-            Some(w) if matches!(self.t.get(w), TyK::Dict(..)) => (self.as_dict(x, true), self.as_dict(y, true)),
+            Some(w) if matches!(self.t.get(w), TyK::Dict(..)) => {
+                let (x, y) = (self.as_dict(x, true), self.as_dict(y, true));
+                (self.wider_values(x, w), self.wider_values(y, w))
+            }
             Some(w) => (self.collected(x, w), self.collected(y, w)),
             None => (x, y),
         };

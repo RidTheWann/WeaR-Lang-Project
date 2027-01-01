@@ -1,0 +1,76 @@
+# `text.format(...)` and `text % values` for a text in a constant, a variable, a parameter or a field
+ROW = "{:<10}{:>5}"
+LINE = "%-10s|%5d|%6.2f"
+SEP = "+" + "-" * 3
+print(ROW.format("name", "qty"))
+print(ROW.format("bolt", 12))
+print(LINE % ("bolt", 12, 1.5))
+print(SEP.format())
+def table(rows, fmt):
+    for r in rows:
+        print(fmt.format(*r))
+        print(fmt.format(r[0], r[1]))
+table([("a", 1), ("bb", 22)], "{:>4}-{:<4}|")
+table([["x", "y"]], "{1:>4}-{0:<4}|")
+def old(rows, fmt):
+    for r in rows:
+        print(fmt % r)
+old([("a", 1, 2.5), ("bb", 22, -0.5)], "%5s %-4d %08.3f")
+old([1, 2], "<%03d>")
+fmt = "{}"
+fmt += " {}"
+print(fmt.format(1, None), fmt.format([1, "a"], {"k": 2.5}))
+def greet(name, template="Hi {name}, you are {age:>4}!"):
+    return template.format(name=name, age=30)
+print(greet("Ana"), greet("Bo", "{name!r:>6} {age:{w}}|") if False else "")
+user = {"name": "Cy", "age": 5}
+print(greet("Cy", "{name!r:>6}{{x}}{age:+}"))
+def fill(t, **kw): return t.format(**kw)
+print(fill("{a}-{b}", a=1, b="x"))
+print(fill("{a:>5.1f}", a=1.25))
+class Report:
+    HEAD = "{:^11}|"
+    def __init__(self, fmt): self.fmt = fmt
+    def show(self, x): return self.fmt.format(x) + self.HEAD.format(x) + Report.HEAD.format("z")
+print(Report("{:>6}").show("ab"), Report("{0}{0}").show(7))
+d = {"n": 3, "s": "q"}
+t = "%(n)d %(s)s %(n)05.1f"
+t = t + "%%"
+print(t % d, t % {"n": 4, "s": "w"})
+parts = "%s," * 3
+print(parts % (1, 2.0, "x"), ("%s," * 2) % ("a", "b"))
+def trouble(f):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, e)
+n = str(2)
+bad = "{} {}"[:5]
+trouble(lambda: bad.format(1))
+bad2 = "{a}"[:3]
+trouble(lambda: bad2.format())
+trouble(lambda: bad2.format(a=1, b=2))
+p = "%d"[:2]
+trouble(lambda: p % "x")
+trouble(lambda: p % (1, 2))
+trouble(lambda: p % ())
+trouble(lambda: p % 3.99)
+trouble(lambda: "{0} {}"[:6].format(1, 2))
+trouble(lambda: "{} {0}"[:6].format(1, 2))
+trouble(lambda: "{:d}"[:4].format("a"))
+trouble(lambda: "%x"[:2] % 1.5)
+trouble(lambda: "%q"[:2] % 1.5)
+trouble(lambda: "%"[:2] % 1.5)
+trouble(lambda: "%*d|%-*d|%.*f"[:20] % (5, 1, 4, 2, 2, 3.14159))
+import json
+row = json.loads('{"name": "ann", "n": 12, "x": 2.5, "tags": ["a"]}')
+f = "{name:>5}|{n:>5}|{x:.2f}|{tags}"[:60]
+print(f.format(**row))
+print("{name} {n:03}".format(**row), "%(name)s %(n)03d %(x).1f" % row)
+g = "%(name)s %(n)03d %(x).1f"[:60]
+print(g % row)
+for line in ["%s is %s", "%s=%s"]:
+    print(line % ("a", 1))
+class P:
+    def __init__(self, x): self.x = x
+    def __str__(self): return f"P({self.x})"
+    def __format__(self, s): return f"<{self.x}:{s}>"
+print("{} {:abc} {!s} {!r:.3}"[:30].format(P(1), P(2), P(3), "text"), "%s"[:2] % P(4))

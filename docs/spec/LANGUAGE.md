@@ -289,8 +289,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   `fn(*args, **options)` calls a function value, which has no names, so `options` must be empty then (TypeError), unless the function is a value of any kind (8.3). `extern` and `export` functions have neither `*args` nor `**options`.
 * `lambda *args, sep=" ", **options: ...` is a function in front of the statement, so it cannot stand behind the `for` of a comprehension. `/` in a list of parameters is read and has no effect.
 * `inc = twice(inc)` after `def inc` means the same as `@twice` above it (6.1); the lines between the two still call the undecorated function.
-* `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program are translated to the f-string machinery;
-  the result is Python's. The number of values and their types are checked by the compiler. A format that is a variable is an error: use an f-string.
+* `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program, there or as the only value of a name (`ROW = "{:<10}{:>5}"`),
+  are translated to the f-string machinery; the result is Python's. The number of values and their types are checked by the compiler. Any other text is read when the program runs, and mistakes raise Python's errors;
+  its fields are names and numbers, without `.attribute` and `[index]` (ValueError).
 * Closures capture variables, not values: a change after the capture is visible on both sides.
 * Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`);
   their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).

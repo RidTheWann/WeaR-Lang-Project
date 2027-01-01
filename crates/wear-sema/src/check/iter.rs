@@ -691,6 +691,7 @@ impl<'a> Checker<'a> {
                 match (&target.kind, &elem.kind) {
                     (ExprKind::Name(n), TK::Var(v)) if *v == var => {
                         var = self.declare(n, INT, target.span, VarKind::Block);
+                        self.note_counter(var, &start, step);
                         self.flow().set_var(var);
                     }
                     _ => self.bind_target(target, elem, &mut b),

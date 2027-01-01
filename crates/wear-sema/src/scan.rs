@@ -365,6 +365,8 @@ pub fn pattern_names(p: &Pattern, out: &mut Vec<Name>) {
 pub struct Writes {
     /// How many times each name is assigned (declarations included).
     pub names: HashMap<Name, u32>,
+    /// How often a `for` does this.
+    pub loops: HashMap<Name, u32>,
     /// Names assigned inside nested functions and generator expressions.
     pub in_closures: HashSet<Name>,
     /// How many times each name is assigned inside generator expressions.
@@ -426,7 +428,12 @@ fn writes_block(b: &Block, w: &mut Writes, nested: bool) {
             StmtKind::Decl { target, .. } => note_write(target, w, nested),
             StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| note_write(t, w, nested)),
             StmtKind::AugAssign { target, .. } => note_write(target, w, nested),
-            StmtKind::For { target, .. } => note_write(target, w, nested),
+            StmtKind::For { target, .. } => {
+                if let ExprKind::Name(n) = &target.kind {
+                    *w.loops.entry(n.clone()).or_insert(0) += 1;
+                }
+                note_write(target, w, nested)
+            }
             StmtKind::Func(f) => writes_block(&f.body, w, true),
             StmtKind::Del(Expr { kind: ExprKind::Name(n), .. }) if !nested => drop(w.dels.insert(n.clone())),
             _ => {}

@@ -1,0 +1,21 @@
+[1, 2, 3, 9]
+[1, 2, 3, 7, 8, 9, 10]
+[1, 5, 5, 0, 1, 2]
+a a, b true {2, 3}
+[1.5, 1.0, 0.5]
+{1, 2} {1} ['a', 'b', 'c']
+{'a': 1, 'b': 2, 'c': 3} [2, 3, 7, 8, 9, 10] true
+{'n': 1, 'fs': frozenset({1})}
+[1, frozenset({'a'}), 'x']
+[1, frozenset({'a'}), 'x', frozenset({2.5})] false true
+{'a': 1, 'b': frozenset({'x'})} frozenset({'x'})
+frozenset({3})
+2 frozenset({1})
+{'a': Fraction(1, 2), 'b': 'x', 'c': Decimal('1.5'), 'd': 1.5, 'e': 1j, 'f': b'ab', 'g': 3}
+1 1/2
+true true true frozenset({1, 2, 3}) [1, 2, 3] frozenset({1}) frozenset({2}) true frozenset({1, 2, 5}) true
+2 true
+y
+frozenset({1, 2}) frozenset()
+true
+[1, 2, 9] true true true

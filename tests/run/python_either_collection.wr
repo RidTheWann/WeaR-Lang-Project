@@ -1,0 +1,67 @@
+# A list on one side of `if`/`else` where a method takes anything that can be iterated, and frozensets among other values
+s = {1}
+new = [2, 3]
+nothing = []
+s.update(new or [0])
+s.update(nothing or [9])
+print(sorted(s))
+s.update(new if new else [0])
+s.update(nothing if nothing else (7, 8))
+s.update(nothing if nothing else {10} if s else [11])
+print(sorted(s))
+xs = [1]
+xs.extend({5} if s else {6})
+xs.extend([5] if s else (6, 7))
+xs.extend(range(3) if s else [5])
+print(xs)
+print(", ".join({"a": 1} if s else ["b"]), ", ".join(c for c in "ab") if s else "", s.union(new if new else (1,)) == s, s & set(new if s else []))
+fs = [1.5]
+fs.extend([1.0] if s else [2.5])
+fs.extend({0.5: 1} if s else [])
+print(fs)
+def merge(s, more=None):
+    s.update(more if more is not None else [])
+    return s
+print(merge({1}, [2]), merge({1}), sorted(merge({"a"}, "bc")))
+d = {"a": 1}
+d.update({"b": 2} if s else [("c", 3)])
+d.update([("c", 3)] if s else {"b": 2})
+print(d, sorted(s.difference([1] if s else [2])), s.issuperset([1] if s else {2}))
+j = {"n": 1, "fs": frozenset([1])}
+print(j)
+k = [1, frozenset(["a"]), "x"]
+print(k)
+k.append(frozenset([2.5]))
+print(k, frozenset([1]) in k, {1: "a", "b": frozenset([1, 2])} == {1: "a", "b": frozenset([2, 1])})
+d = {}
+d["a"] = 1
+d["b"] = frozenset("x")
+print(d, d["b"])
+x = 1
+x = frozenset([3])
+print(x)
+def f(n):
+    return n if n else frozenset([1])
+print(f(2), f(0))
+from fractions import Fraction
+from decimal import Decimal
+m = {"a": Fraction(1, 2), "b": "x", "c": Decimal("1.5"), "d": 1.5, "e": 1j, "f": b"ab", "g": 3}
+print(m)
+v = [1, Fraction(1, 2)]
+print(v[0], v[1])
+a = frozenset([1, 2])
+print(a == {1, 2}, {1, 2} == a, a == frozenset([2, 1]), a | {3}, sorted({3} | a), a & {1}, a - {1}, a < {1, 2, 3}, a.union([5]), a.issubset({1, 2, 3}))
+groups = {frozenset("ab"), frozenset("ba"), frozenset("c")}
+print(len(groups), frozenset("ab") in groups)
+d = {frozenset([1]): "x", frozenset([2, 3]): "y"}
+print(d[frozenset([3, 2])])
+def pick(c):
+    return a if c else frozenset()
+print(pick(True), pick(False))
+def norm(x):
+    if isinstance(x, list): return frozenset(norm(y) for y in x)
+    return x
+print(norm([1, 2]) == frozenset([1, 2]))
+s = {1, 2}
+s |= frozenset([9])
+print(sorted(s), s.isdisjoint(frozenset([4])), isinstance(a, frozenset), hash(a) == hash(frozenset([2, 1])))

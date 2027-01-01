@@ -17,6 +17,7 @@ mod copying;
 mod data;
 mod dynamic;
 mod direct;
+mod exact;
 mod expected;
 pub(crate) mod exprs;
 mod format;
@@ -331,6 +332,8 @@ pub struct Ctx<'a> {
     pub as_text: Option<Span>,
     /// The library takes anything that can be iterated for the expression at this place, a list or a set is made of it.
     pub collecting: Option<Span>,
+    /// Variables that count the rounds of a loop, see `exact.rs`.
+    pub counters: HashSet<VarId>,
     /// The next expression is the result of this function, whose return type is not known yet.
     pub result: Option<Name>,
     first_var: usize,
@@ -1036,6 +1039,7 @@ impl<'a> Checker<'a> {
                 tested: vec![],
                 as_text: None,
                 collecting: None,
+                counters: HashSet::new(),
                 result: None,
                 first_var: self.t.vars.len(),
                 first_site: snap.sites,
