@@ -331,6 +331,7 @@ impl<'a> Checker<'a> {
                 out.push(st(TS::Let(v, Some(x)), span));
                 out
             }
+            StmtKind::Class(c) if self.at_module_top() && crate::nested::is_inner(c) => vec![],
             StmtKind::Class(c) if self.at_module_top() => self.class_consts(c, span),
             StmtKind::Import(_)
             | StmtKind::Class(_)
@@ -365,6 +366,16 @@ impl<'a> Checker<'a> {
                 vec![]
             }
         }
+    }
+
+    /// `class C:` stood in a function here: the values in its body are computed now.
+    pub(super) fn class_body(&mut self, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        let module = self.cxr().env.module;
+        let Some(CallArg { value: Av::E(Expr { kind: ExprKind::Name(n), .. }), .. }) = args.first() else { return TExpr::error(span) };
+        let mut classes = self.loaded.mods[module.0 as usize].ast.body.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some(c) } else { None });
+        let Some(c) = classes.find(|c| c.name.name == *n) else { return super::calls::nothing(span) };
+        let values = self.in_module(module, vec![], |s| s.class_consts(c, span));
+        block(values, super::calls::nothing(span))
     }
 
     /// `const` members of a class get their values where the class is defined.

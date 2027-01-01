@@ -734,6 +734,9 @@ impl Parser<'_> {
                 return self.expected("a value after `=`", "nilai setelah `=`");
             }
             default = Some(self.expr()?);
+            if self.here(Op::Eq) && ty.is_none() && !constant {
+                return self.same_fields(name, default.take(), fields);
+            }
         }
         // Python's `LIMIT: Final = 10` and `LIMIT: Final[int] = 10`
         let mut ty = ty;
@@ -772,6 +775,26 @@ impl Parser<'_> {
         let mut ty = ty;
         ty.iter_mut().for_each(|t| super::stmt::special_dict(t, default.as_ref()));
         fields.push(FieldDef { name, ty, default });
+        Ok(())
+    }
+
+    /// `low = high = 0` in a class body, where `first` has been read: every further name gets the value of the first one.
+    fn same_fields(&mut self, first: Ident, second: Option<Expr>, fields: &mut Vec<FieldDef>) -> P<()> {
+        let mut parts: Vec<Expr> = second.into_iter().collect();
+        while self.eat(Op::Eq) {
+            parts.push(self.expr()?);
+        }
+        let Some(value) = parts.pop() else { return Ok(()) };
+        let simple = matches!(value.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None);
+        let same = if simple { value.clone() } else { Expr { kind: ExprKind::Name(first.name.clone()), span: Span { lo: value.span.hi, ..value.span } } };
+        fields.push(FieldDef { name: first, ty: None, default: Some(value) });
+        for p in parts {
+            let ExprKind::Name(n) = &p.kind else {
+                self.error(p.span, "only names of fields can stand before this `=`", "sebelum `=` ini hanya boleh ada nama field");
+                return Err(Reported);
+            };
+            fields.push(FieldDef { name: Ident { name: n.clone(), span: p.span }, ty: None, default: Some(same.clone()) });
+        }
         Ok(())
     }
 

@@ -2153,6 +2153,10 @@ impl Pass<'_> {
             self.roots.insert(c.name.name.clone(), root);
         }
         for d in std::mem::take(&mut c.decorators) {
+            if d.path() == crate::nested::INNER {
+                c.decorators.push(d);
+                continue;
+            }
             let known = match self.target(&d) {
                 Target::Known(k) => k,
                 Target::Unknown => {

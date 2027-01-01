@@ -2701,6 +2701,7 @@ impl<'a> Checker<'a> {
             Bi::DataReplace => return self.data_replace("replace", args, span),
             Bi::DataDict => return self.data_dict("asdict", args, span),
             Bi::DataTuple => return self.data_tuple(args, span),
+            Bi::ClassBody => return self.class_body(args, span),
             Bi::Top => {
                 let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
                 return self.as_top(x, span);
@@ -2806,7 +2807,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf | Bi::ClassBody => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

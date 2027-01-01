@@ -76,6 +76,8 @@ pub enum Bi {
     DictOf,
     OwnAttrs(Attrs),
     MoreOf,
+    /// The values in the body of a class that stood here, see `nested.rs`.
+    ClassBody,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -134,6 +136,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__own_set", Bi::OwnAttrs(Attrs::Set)),
     ("__own_has", Bi::OwnAttrs(Attrs::Has)),
     (crate::open_attrs::GET_MORE, Bi::MoreOf),
+    (crate::nested::BODY, Bi::ClassBody),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -822,7 +825,12 @@ impl<'a> Collector<'a, '_> {
         }
         let mut consts = vec![];
         let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));
-        for (name, ty, value, is_const) in own.chain(shared) {
+        let mut all: Vec<_> = own.chain(shared).collect();
+        if all.iter().any(|(n, ..)| n.name.contains(crate::class_bodies::ONCE)) {
+            // In the order of the program: `n = len(items)` comes after `items = [1]`.
+            all.sort_by_key(|(_, _, value, _)| value.span.lo);
+        }
+        for (name, ty, value, is_const) in all {
             let g = GlobId(self.d.globals.len() as u32);
             self.d.globals.push(GlobDecl {
                 module: m,
@@ -831,7 +839,7 @@ impl<'a> Collector<'a, '_> {
                 is_const,
                 ty,
                 value: Some(value),
-                assigned_in_funcs: !is_const,
+                assigned_in_funcs: !is_const || crate::nested::is_inner(c),
             });
             consts.push((name.name.clone(), g));
         }
