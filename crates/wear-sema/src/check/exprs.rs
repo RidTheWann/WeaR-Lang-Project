@@ -1743,7 +1743,9 @@ impl<'a> Checker<'a> {
         let mut t = common.unwrap_or(ERROR);
         let functions = items.iter().any(|x| matches!(self.t.get(x.ty), TyK::Func(..)));
         if known.is_none() && self.is_json(t) && (functions || xs.iter().any(is_mixture)) {
-            // `[[1, 2.5], "a"]`: everything inside keeps its own type.
+            // `[[1, 2.5], "a"]`: everything inside keeps its own type. A variable that stands for the common type would
+            // be open again after `go_back`.
+            let t = self.t.shallow(t);
             self.go_back(&before);
             return self.elements(xs, Some(t), span);
         }
@@ -1864,6 +1866,7 @@ impl<'a> Checker<'a> {
         if let (Some(k), Some(v), false) = (kt, vt, fixed_v) {
             let functions = items.iter().any(|x| matches!(self.t.get(x.1.ty), TyK::Func(..)));
             if self.is_json(v) && (functions || kvs.iter().any(|e| is_mixture(&e.1))) {
+                let (k, v) = (self.t.shallow(k), self.t.shallow(v));
                 self.go_back(&before);
                 let ty = self.t.dict(k, v);
                 return self.dict_literal(kvs, Some(ty), span);
