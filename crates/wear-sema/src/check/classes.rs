@@ -1415,7 +1415,7 @@ impl<'a> Checker<'a> {
                         format!("`{m}` reads the field `{name}`, which has no value yet"),
                         format!("`{m}` membaca atribut `{name}`, yang belum bernilai"),
                     );
-                } else if !self.has_zero(*ty) {
+                } else if !self.has_zero(*ty) && !self.comes_later(i.class, *f, name) {
                     self.err(
                         *span,
                         format!("field `{name}` must be assigned before `self` is used here"),
@@ -1434,6 +1434,22 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+    }
+
+    /// The field has no value when `self` is used as a whole: everything starts again with one that may be read too early,
+    /// see `late_fields.rs`. False: that is not possible.
+    fn comes_later(&mut self, class: Ty, index: u32, name: &Name) -> bool {
+        let Some((owner, _)) = self.field_decl(class, index) else { return false };
+        let TyK::Nom(d, _) = self.t.get(owner) else { return false };
+        let t = self.d.ty(d);
+        let open = !self.strict && t.kind == TypeKind::Class && !t.frozen && !self.is_std_mod(t.module);
+        if !open || self.outside.iter().any(|o| o.0 == d && o.1 == *name) {
+            return false;
+        }
+        let span = t.span;
+        self.outside.push((d, name.clone(), span));
+        self.start_again = true;
+        true
     }
 
     // ----------------------------------------------------------- constants

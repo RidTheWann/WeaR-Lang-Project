@@ -80,6 +80,11 @@ function $fnName(f) {
   return f.$called ?? "<function>";
 }
 
+/** The name of the function `f`, or `f` if it is a name. */
+function $nameOf(f) {
+  return typeof f === "string" ? f : $fnName(f);
+}
+
 function $sameFn(a, b) {
   return a === b || a.$name !== undefined && a.$name === b.$name && a.$object === b.$object;
 }

@@ -277,7 +277,7 @@ impl<'a> Checker<'a> {
         }
         if self.reads_thing(to) {
             if let TyK::Func(..) = self.t.get(to) {
-                return Ok(self.json_as_function(e, to, span));
+                return Ok(self.called_object(e, to, span));
             }
             let shown = self.show(to);
             // `Decimal("1.5") + j` with an int in `j`

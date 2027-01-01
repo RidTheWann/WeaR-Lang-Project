@@ -21,6 +21,14 @@ pub fn add<'a>(d: &mut Decls<'a>, l: &'a Loaded, ids: &[usize], outside: &[Outsi
     ids.sort_by_key(|&i| std::iter::successors(d.ty(i).base_decl, |b| d.ty(*b).base_decl).take(d.types.len()).count());
     let mut read = None;
     for i in ids {
+        // `self.state = self.idle` in `__init__`: the method is given away before the field has its value.
+        for o in outside.iter().filter(|o| o.0 == i) {
+            let own = d.types[i.0 as usize].fields.iter_mut().find(|f| f.name == o.1 && f.default.is_none());
+            if let Some(f) = own {
+                f.late = !f.ty.is_some_and(may_be_none);
+                f.default = Some(nothing(l, f.span));
+            }
+        }
         let mut fns: Vec<FnId> = d.ty(i).methods.iter().filter(|m| &**m.0 != "__init__").flat_map(|m| m.1.iter().copied()).collect();
         fns.sort_by_key(|f| f.0);
         let mut found = vec![];
@@ -55,11 +63,18 @@ pub fn add<'a>(d: &mut Decls<'a>, l: &'a Loaded, ids: &[usize], outside: &[Outsi
                 }
                 below.extend(&c.children);
             }
-            let default = Some(l.nothing.get_or_init(|| Expr { kind: ExprKind::None, span }));
-            let maybe = ty.is_some_and(|t| matches!(t.kind, TypeExprKind::Optional(_) | TypeExprKind::Weak(_)));
-            d.types[i.0 as usize].fields.push(FieldDecl { name, ty, default, span, late: !maybe });
+            let default = Some(nothing(l, span));
+            d.types[i.0 as usize].fields.push(FieldDecl { name, ty, default, span, late: !ty.is_some_and(may_be_none) });
         }
     }
+}
+
+fn nothing(l: &Loaded, span: Span) -> &Expr {
+    l.nothing.get_or_init(|| Expr { kind: ExprKind::None, span })
+}
+
+fn may_be_none(t: &TypeExpr) -> bool {
+    matches!(t.kind, TypeExprKind::Optional(_) | TypeExprKind::Weak(_))
 }
 
 /// A subclass has a method, property or constant of this name: `shape.side = 5` runs the setter of `Square` then.

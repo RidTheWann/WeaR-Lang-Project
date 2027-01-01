@@ -1260,6 +1260,10 @@ impl Pass<'_> {
                     continue;
                 }
             };
+            if let (Place::Nested, true, [Arg { value: of @ Expr { kind: ExprKind::Name(_), .. }, .. }]) = (&place, &*known == "wraps", d.args()) {
+                outer.push(Decorator { expr: call(name("called", d.span), vec![of.clone()], d.span), span: d.span });
+                continue;
+            }
             if let Some(mark) = self.known(&f, &d, &known, &place) {
                 let mut mark = Decorator { expr: name(mark, d.span), span: d.span };
                 if let Some(limit) = cache_limit(&d, &known) {

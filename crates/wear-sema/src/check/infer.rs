@@ -897,6 +897,10 @@ impl<'a> Checker<'a> {
             Err(e) => e,
             done => return done,
         };
+        if self.is_called_object(e.ty, to) {
+            let span = e.span;
+            return Ok(self.called_object(e, to, span));
+        }
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
         let span = e.span;
         if self.waits_for_keys(&e, to) {

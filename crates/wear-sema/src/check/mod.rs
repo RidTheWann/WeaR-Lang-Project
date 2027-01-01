@@ -449,6 +449,8 @@ pub struct Lam<'a> {
     pub origin: Option<String>,
     /// `__qualname__`
     pub called: String,
+    /// The function in this variable gives it its name.
+    pub called_as: Option<VarId>,
     /// Not 0: one more closure of a local function, see `versions.rs`.
     pub version: u64,
 }

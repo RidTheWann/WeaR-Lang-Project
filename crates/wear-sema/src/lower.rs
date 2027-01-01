@@ -472,6 +472,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             is_closure: false,
             origin: None,
             called: None,
+            called_as: None,
             export: None,
             defaults: vec![],
             span,
@@ -1788,6 +1789,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let lam = &self.c.lambdas[l.ix()];
                 let (name, ret, params, at) = (lam.name.clone(), lam.ret, lam.param_vars.clone(), lam.span);
                 let (yields, is_async, origin, called) = (lam.yields(), lam.is_async(), lam.origin.clone(), lam.called.clone());
+                let named_as = lam.called_as;
                 let ret = self.ty(ret);
                 let f = self.reserve(name, vec![], ret, at);
                 self.funcs[f.0 as usize].is_closure = true;
@@ -1804,10 +1806,13 @@ impl<'c, 'a> Lower<'c, 'a> {
                     None => self.bug(span, "a closure without a body"),
                 }
                 let captured = &self.funcs[f.0 as usize];
+                let has_name = |i: &usize| matches!(self.types.get(captured.locals[captured.captures[*i].0 as usize].ty), Type::Func { .. } | Type::Str);
+                let called_as = named_as.and_then(|v| captures.iter().position(|c| *c == v)).filter(has_name);
                 let object = captured.captures.first().map(|l| captured.locals[l.0 as usize].ty);
                 let bound = object.is_some_and(|t| matches!(self.types.get(t), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)));
                 let through = origin.as_deref() == Some(crate::check::THROUGH);
                 let bound = if through { object.is_some_and(|t| matches!(self.types.get(t), Type::Func { .. })) } else { bound };
+                self.funcs[f.0 as usize].called_as = called_as.map(|i| i as u32);
                 self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none() && !through).map(|name| wear_ir::Origin { name, bound, through });
                 f
             }
