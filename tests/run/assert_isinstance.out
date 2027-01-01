@@ -1,0 +1,7 @@
+1
+AE ('neg', -1)
+AE need int, got str
+9
+AE AssertionError()
+4 0
+AE text

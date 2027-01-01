@@ -8,7 +8,6 @@ mod branch_defs;
 mod callables;
 mod check;
 mod class_attrs;
-mod error_args;
 mod containers;
 mod decls;
 mod decorate;
@@ -175,14 +174,24 @@ pub fn compile(
     let mut named_params = std::collections::HashSet::new();
     let mut valid: Option<(Program, Vec<Diag>)> = None;
     let mut rounds = 0;
+    let mut error_values = false;
     let result = loop {
         // Every round makes the program better or ends the search, as far as we know.
         rounds += 1;
         if rounds > MAX_ROUNDS {
             break valid.take().ok_or(worst.unwrap_or_default());
         }
-        let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), ..Wishes::default() };
-        let more = match with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes)) {
+        let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), error_values, ..Wishes::default() };
+        let found = with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes));
+        if wishes.wants_error_values && !error_values && !options.strict {
+            error_values = true;
+            valid = found.ok().or(valid);
+            if let Some(at) = modules::mix(&mut loaded, &[], map, loader, options, &mut diags) {
+                unions.insert(at);
+            }
+            continue;
+        }
+        let more = match found {
             Ok(r) if !wishes.loses_names.is_subset(&named_params) => {
                 named_params.extend(wishes.loses_names);
                 valid = Some(r);
@@ -363,6 +372,9 @@ struct Wishes {
     loses_names: std::collections::HashSet<wear_syntax::source::Span>,
     /// The program compiles, but a call of a function value with a dict of names would stop it.
     wants_any_functions: bool,
+    /// The program asks for the arguments of errors that are more than one text, see `check/errors.rs`.
+    wants_error_values: bool,
+    error_values: bool,
 }
 
 fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
@@ -380,6 +392,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.mix = wishes.mix_variables;
         c.share = wishes.share;
         c.any_functions = wishes.any_functions;
+        c.error_values = wishes.error_values;
         c.named_params = wishes.named_params.clone();
         c.global_promos = floats.clone();
         c.global_dynamic = dynamic.clone();
@@ -398,6 +411,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
                 continue;
             }
         }
+        wishes.wants_error_values |= c.errors.needs_values();
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();

@@ -1,0 +1,11 @@
+['FB', 'F', 'B', 1]
+go north go north
+go west gowest
+get a b ['a', 'b']
+get get
+say nothing
+x y ! shout
+ none
+quit quit
+origin far 7 1 9
+1 2

@@ -1,0 +1,34 @@
+# `except Exception` lets a `class Abort(BaseException)` pass; `pop(i)` of an empty list.
+class Abort(BaseException): pass
+class Stopped(Abort):
+    def __init__(self, why):
+        super().__init__(why)
+        self.why = why
+def run(what):
+    try:
+        if what == 1: raise Abort("a", 3)
+        if what == 2: raise Stopped("s")
+        if what == 3: raise ValueError("v")
+        return "ok"
+    except Exception as e: return f"exception {e}"
+def outer(what):
+    try: return run(what)
+    except BaseException as e: return f"base {e!r}"
+    finally: print("done", what)
+for w in range(4): print(outer(w))
+def mixed(what):
+    try: return run(what)
+    except Stopped as e: return "stopped " + e.why
+    except Exception: return "never"
+    except Abort: return "abort"
+print(mixed(1), mixed(2), mixed(3))
+def passes(what):
+    try: return run(what)
+    except Stopped as e: return "stopped " + e.why
+    except (ValueError, Exception): return "never"
+for w in range(3):
+    try: print(passes(w))
+    except Abort as e: print("out", e.args)
+for xs, i in [([], 0), ([1], 3), ([1], -2)]:
+    try: print(xs.pop(i))
+    except IndexError as e: print(e)

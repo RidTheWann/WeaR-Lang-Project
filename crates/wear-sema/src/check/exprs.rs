@@ -650,7 +650,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -1446,6 +1446,9 @@ impl<'a> Checker<'a> {
             }
             TyK::Nom(d, _) if &*name.name == "value" && self.d.stop_classes.is_some_and(|c| c[0] == d) => return self.stop_value(o, span),
             TyK::Nom(d, _) => {
+                if let Some(x) = self.error_part(&o, ty, &name.name) {
+                    return x;
+                }
                 if let Some((i, mut fty)) = self.field(ty, &name.name) {
                     if self.t.open_var(fty).is_some() && self.infer_fields(ty, span) {
                         if let Some((_, t)) = self.field(ty, &name.name) {
@@ -1995,6 +1998,7 @@ impl<'a> Checker<'a> {
             TyK::Dict(k, v) => {
                 let i = self.expr_to(index, k, why);
                 self.need(Op::Repr, k, span);
+                self.note_key(i.ty);
                 TExpr::new(TK::DictIndex(o.boxed(), i.boxed()), v, span)
             }
             TyK::Str => {
@@ -2028,12 +2032,16 @@ impl<'a> Checker<'a> {
                 let n = ts.len() as i128;
                 let i = if v < 0 { v + n } else { v };
                 if i < 0 || i >= n {
-                    self.err(
+                    let d = Diag::error(
                         index.span,
                         format!("index {v} is outside this tuple of {n}"),
                         format!("indeks {v} di luar tuple yang berisi {n} elemen ini"),
                     );
-                    return TExpr::error(span);
+                    let x = self.mistake(Raised::Index, false, "tuple index out of range".into(), d, span);
+                    return match ts.first() {
+                        Some(t) => self.mistake_as(x, *t),
+                        None => x,
+                    };
                 }
                 TExpr::new(TK::TupleField(o.boxed(), i as u32), ts[i as usize], span)
             }

@@ -2,7 +2,9 @@ s = {3, 1, 2, 3, 1}
 print(s, len(s), 1 in s, 9 in s, 9 not in s)
 s.add(5)
 s.add(3)
-print(s, s.remove(1), s.remove(1))
+s.remove(1)
+try: s.remove(1)
+except KeyError as e: print(s, "no", e)
 s.discard(100)
 print(s)
 a = {1, 2, 3, 4}

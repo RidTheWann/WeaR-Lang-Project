@@ -5,7 +5,7 @@ use super::calls::{Av, CallArg};
 use super::exprs::{block, str_lit};
 use super::*;
 use crate::attr_hooks::{CALL, GET};
-use wear_syntax::ast::{Handler, TypeExprKind};
+use wear_syntax::ast::{ExprKind, Handler, TypeExprKind};
 
 /// The error that Python raises.
 #[derive(Clone, Copy, PartialEq)]
@@ -14,6 +14,8 @@ pub(super) enum Raised {
     Attribute,
     Frozen,
     Name,
+    Index,
+    Value,
 }
 
 impl<'a> Checker<'a> {
@@ -24,6 +26,8 @@ impl<'a> Checker<'a> {
             Raised::Type => &["TypeError"],
             Raised::Attribute => &["AttributeError"],
             Raised::Name => &["NameError"],
+            Raised::Index => &["IndexError", "LookupError"],
+            Raised::Value => &["ValueError"],
             Raised::Frozen => &["AttributeError", "FrozenInstanceError"],
         };
         let takes = |h: &&Handler| {
@@ -60,6 +64,8 @@ impl<'a> Checker<'a> {
         let (module, function, name) = match (error, of_data) {
             (Raised::Type, _) => (0, "__raise_type", "TypeError"),
             (Raised::Name, _) => (0, "__raise_name", "NameError"),
+            (Raised::Index, _) => (0, "__raise_index", "IndexError"),
+            (Raised::Value, _) => (0, "__raise_value", "ValueError"),
             (Raised::Frozen, Some(m)) => (m, "__raise_frozen", "FrozenInstanceError"),
             _ => (0, "__raise_attribute", "AttributeError"),
         };
@@ -119,6 +125,37 @@ impl<'a> Checker<'a> {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
             _ => self.show(ty),
         }
+    }
+
+    /// `len(5)`, `sum(5)` and `abs("x")` where a `try` waits for a TypeError. Elsewhere the library itself refuses them.
+    pub(super) fn refused_by_library(&mut self, en: &crate::decls::Entry, name: &str, args: &[CallArg<'a>], span: Span) -> Option<TExpr> {
+        let [CallArg { name: None, value: Av::E(e) }] = args else { return None };
+        let plain = matches!(e.kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::None);
+        let walks = matches!(name, "sum" | "sorted" | "list" | "tuple" | "set" | "frozenset" | "min" | "max" | "any" | "all" | "enumerate" | "iter" | "reversed");
+        let same = |own: &crate::decls::Entry| own.funcs == en.funcs && own.ty == en.ty;
+        let known = self.d.scopes[0].get(name).is_some_and(same);
+        if !plain || !(walks || matches!(name, "len" | "abs")) || !known || self.cxr().env.is_std || !self.is_expected(Raised::Type, false) {
+            return None;
+        }
+        let before = self.moment();
+        let x = self.expr(e, None);
+        let ty = self.t.shallow(x.ty);
+        self.go_back(&before);
+        let (kind, shown) = (self.t.get(ty), self.python_name(ty));
+        let number = matches!(kind, TyK::Int(_) | TyK::Float(_) | TyK::Bool) || self.t.open_lit(ty);
+        let (text, result) = match name {
+            "len" if number || matches!(kind, TyK::NoneT | TyK::Func(..)) => (format!("object of type '{shown}' has no len()"), INT),
+            "abs" if matches!(kind, TyK::Str | TyK::NoneT | TyK::List(_) | TyK::Dict(..) | TyK::Set(_) | TyK::Tuple(_)) => (format!("bad operand type for abs(): '{shown}'"), INT),
+            "len" | "abs" => return None,
+            _ if number || matches!(kind, TyK::NoneT | TyK::Func(..)) => {
+                let what = if name == "reversed" { "reversible" } else { "iterable" };
+                (format!("'{shown}' object is not {what}"), STR)
+            }
+            _ => return None,
+        };
+        let d = Diag::error(span, format!("`{name}()` does not take `{}`", self.show(ty)), format!("`{name}()` tidak menerima `{}`", self.show(ty)));
+        let r = self.mistake(Raised::Type, false, text, d, span);
+        Some(self.mistake_as(r, result))
     }
 
     /// What Python says about `a sign b`.

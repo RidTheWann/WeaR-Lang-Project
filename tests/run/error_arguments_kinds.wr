@@ -1,0 +1,59 @@
+# Arguments of errors in threads of calls, in several shapes of classes and with a `try` that looks at them.
+from dataclasses import dataclass
+from enum import Enum
+from decimal import Decimal
+class Kind(Enum):
+    A = 1
+class Mixin:
+    def hint(self): return f"hint {len(self.args)}"
+class Net(Mixin, Exception): pass
+class Timed(Net):
+    def __init__(self, host, seconds):
+        self.host, self.seconds = host, seconds
+class Wrapped(Exception):
+    def __init__(self, inner, *rest):
+        super().__init__(inner, *rest)
+        self.inner = inner
+@dataclass
+class P:
+    x: int
+def show(e): print([str(e), repr(e)])
+for e in [Net("h", 3), Timed("h", 2.5), Net(), Wrapped(ValueError("in")), Wrapped(ValueError(1), 2)]: show(e)
+print(Net("h", 3).hint(), Net().hint(), Timed("h", 1).hint())
+show(ValueError(Kind.A)); show(ValueError(P(3))); show(ValueError(Decimal("1.50"))); show(ValueError(b"ab"))
+def make(kind, *args): return kind(*args)
+def risky(x):
+    if x == 0: raise ValueError(x)
+    if x == 1: raise KeyError(x)
+    if x == 2: raise TypeError("two", x)
+    if x == 3: raise Timed("h3", x)
+    return x
+for i in range(5):
+    try: print(risky(i))
+    except (ValueError, KeyError) as e: print("first", e, repr(e), e.args)
+    except Exception as e: print("other", e, repr(e), e.args)
+def total(xs):
+    n = 0
+    for x in xs:
+        try:
+            if x < 0: raise ValueError(x)
+            n += x
+        except ValueError as e: n += -e.args[0]
+    return n
+print(total([1, -2, 3]))
+class Stop(Exception): pass
+def find(rows):
+    try:
+        for i, r in enumerate(rows):
+            for j, x in enumerate(r):
+                if x == 5: raise Stop(i, j)
+    except Stop as s:
+        i, j = s.args
+        return i, j
+    return None
+print(find([[1, 2], [3, 5]]), find([[1]]))
+def again():
+    try: raise Stop("a", 1)
+    except Stop: raise
+try: again()
+except Stop as e: show(e)

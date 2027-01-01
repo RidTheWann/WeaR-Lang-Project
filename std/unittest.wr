@@ -532,7 +532,7 @@ class TestResult:
         try:
             f()
             return true
-        except SkipTest as e: self.__skip(t, e.message)
+        except SkipTest as e: self.__skip(t, str(e))
         except Error as e: self.__error(t, e, "", __site_of(e))
         return false
 
@@ -561,7 +561,7 @@ class TestResult:
         steps: list[fn()] = [() => t.run(a), () => a.end(), () => a.clean()]
         for step in steps:
             try: step()
-            except SkipTest as e: skipped = e.message
+            except SkipTest as e: skipped = str(e)
             except Error as e: bad.append((e, __site_of(e)))
         _now = outer
         a.case = none

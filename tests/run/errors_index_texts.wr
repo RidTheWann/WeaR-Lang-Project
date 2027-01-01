@@ -1,0 +1,33 @@
+# The texts of wrong indexes of tuples, bytes and the like.
+t = (1, 2)
+def n(x): return x
+try: print(t[n(5)])
+except IndexError as e: print(e)
+try: print(tuple([1,2])[n(5)])
+except IndexError as e: print(e)
+try: print("ab"[n(5)])
+except IndexError as e: print(e)
+try: print(b"ab"[n(5)], b"ab"[n(-3)])
+except IndexError as e: print(e)
+b = bytearray(b"ab")
+try: print(b[n(5)])
+except IndexError as e: print(e)
+try: b[n(5)] = 3
+except IndexError as e: print(e)
+try: del b[n(5)]
+except IndexError as e: print(e)
+try: b.pop(n(5))
+except IndexError as e: print(e)
+try: print((1, 2).index(9))
+except ValueError as e: print(e)
+try: print(tuple([1, 2]).index(9))
+except ValueError as e: print(e)
+from collections import namedtuple, deque
+P = namedtuple("P", "x y")
+try: print(P(1, 2)[n(5)])
+except IndexError as e: print(e)
+try: print(deque([1])[n(5)])
+except IndexError as e: print(e)
+try: (1, 2)[n(2)] 
+except IndexError as e: print(e)
+print(t[n(-1)], b"ab"[n(-1)], b[n(0)], tuple([1,2])[n(-2)], tuple([1, 2]).index(2))

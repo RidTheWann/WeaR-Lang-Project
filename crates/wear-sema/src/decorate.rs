@@ -703,7 +703,10 @@ pub fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
         }
         StmtKind::Match { subject, arms } => {
             f(subject);
-            arms.iter_mut().filter_map(|a| a.guard.as_mut()).for_each(f);
+            for a in arms {
+                a.patterns.iter_mut().for_each(|p| pattern_values_mut(p, f));
+                a.guard.iter_mut().for_each(&mut *f);
+            }
         }
         StmtKind::Return(e) | StmtKind::Yield(e) => e.iter_mut().for_each(f),
         StmtKind::YieldFrom(e) => f(e),
@@ -712,6 +715,19 @@ pub fn exprs_mut(s: &mut Stmt, f: &mut dyn FnMut(&mut Expr)) {
             f(cond);
             msg.iter_mut().for_each(f);
         }
+        _ => {}
+    }
+}
+
+/// `Config.LIMIT` in `case Config.LIMIT:`
+fn pattern_values_mut(p: &mut Pattern, f: &mut dyn FnMut(&mut Expr)) {
+    match &mut p.kind {
+        PatternKind::Variant { value: Some(e), .. } => f(e),
+        PatternKind::Variant { args: Some(ps), .. } | PatternKind::Tuple(ps) | PatternKind::List(ps) | PatternKind::Or(ps) => {
+            ps.iter_mut().for_each(|p| pattern_values_mut(p, f))
+        }
+        PatternKind::Field(_, p) | PatternKind::As(p, _) => pattern_values_mut(p, f),
+        PatternKind::Dict(ps) => ps.iter_mut().for_each(|p| pattern_values_mut(&mut p.1, f)),
         _ => {}
     }
 }
@@ -2323,6 +2339,8 @@ impl Pass<'_> {
             }
         }
         let on = |n: &str| on.get(n).copied().unwrap_or(false);
+        // `kind = "x"` above `name: str`: the first argument is `name`.
+        c.fields.sort_by_key(|f| f.ty.is_none());
         let mut all = self.inherited_all(c);
         let inherits = !all.is_empty();
         let mut named = on("kw_only");
@@ -2343,6 +2361,14 @@ impl Pass<'_> {
             }
         }
         c.fields.retain(|f| f.ty.as_ref().is_none_or(|t| !is_type(t, "KW_ONLY")));
+        // `case Token("num", n)`: fields that are no arguments by position have none here, those of any type do.
+        let positions = c.fields.iter().any(|f| &*f.name.name == "__match_args__") || c.consts.iter().any(|k| &*k.0.name == "__match_args__");
+        if !positions && all.iter().any(|f| f.named || !f.init || f.ty.is_none()) {
+            let names: Vec<_> = all.iter().filter(|f| f.init && !f.named).map(|f| Expr { kind: ExprKind::Str(f.name.name.clone()), span: at }).collect();
+            if !names.is_empty() {
+                c.consts.push((ident("__match_args__", at), None, Expr { kind: ExprKind::Tuple(names), span: at }));
+            }
+        }
         let has = |c: &ClassDef, n: &str| c.methods.iter().any(|m| &*m.name.name == n);
         let this = match c.generics.is_empty() {
             true => named_type(&c.name.name, at),

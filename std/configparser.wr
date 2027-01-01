@@ -78,7 +78,7 @@ class ParsingError(Error):
         self.source = source
     def append(self, lineno: int, line: str):
         self.errors.append((lineno, line))
-        self.message += f"\n\t[line {lineno:2d}]: {repr(line)}"
+        self.__say(self.__text + f"\n\t[line {lineno:2d}]: {repr(line)}")
 
 class MissingSectionHeaderError(ParsingError):
     lineno: int

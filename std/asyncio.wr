@@ -51,7 +51,7 @@ class _Soon(_Caller):
             _callback_failed(e)
 
 # A function that the program gave to the loop has raised an error. The loop goes on, as in Python.
-def _callback_failed(e: Error): eprint(f"Exception in callback: {type(e)}: {e.message}")
+def _callback_failed(e: Error): eprint(f"Exception in callback: {type(e)}: {e}")
 
 # An `async for` left the asynchronous generator `g`. The compiler puts this at the end of loops that made their generator.
 def __leave(g):
@@ -360,7 +360,7 @@ class EventLoop(__Keeper):
             e = t._error
             if e is not none and not t._seen:
                 t._seen = true
-                eprint(f"Task exception was never retrieved: {t.get_name()}: {type(e)}: {e.message}")
+                eprint(f"Task exception was never retrieved: {t.get_name()}: {type(e)}: {e}")
         self._failed.clear()
 
     def _note_failed(self, t: AnyTask):
@@ -496,7 +496,7 @@ class _Waitable(_Caller):
         if self._state == _PENDING:
             raise InvalidStateError("Result is not set.")
 
-    def _cancel_error(self) -> Error: return CancelledError(self._message)
+    def _cancel_error(self) -> Error: return CancelledError(self._message) if self._message != "" else CancelledError()
 
     # What `result` raises.
     def _outcome(self) -> Error?:
@@ -697,7 +697,7 @@ class AnyTask(_Waitable):
                     if self._must_cancel and w.cancel(self._message):
                         self._must_cancel = false
         except CancelledError as c:
-            self._message = c.message
+            self._message = c.__text
             self._end(_CANCELLED, none)
         except (KeyboardInterrupt, SystemExit) as c:
             self._end(_FINISHED, c)

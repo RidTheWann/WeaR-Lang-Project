@@ -811,6 +811,14 @@ impl<'a> Checker<'a> {
         self.static_entry(e).is_some_and(|en| en.ty.is_some())
     }
 
+    /// `ValueError`: it takes any values, but none with names.
+    fn names_error(&mut self, f: &AnyFn<'a>) -> bool {
+        let AnyFn::Expr(e) = f else { return false };
+        let Some(d) = self.static_entry(e).and_then(|en| en.ty).filter(|d| self.d.ty(*d).generics.is_empty()) else { return false };
+        let ty = self.t.mk(TyK::Nom(d, Rc::from([])));
+        self.takes_anything(ty)
+    }
+
     /// The names of the parameters if the program declares the function: `None` stands for `*args`.
     pub(super) fn any_params(&mut self, f: &AnyFn<'a>) -> Option<Vec<Shape<'a>>> {
         let (id, skip) = match f {
@@ -820,6 +828,7 @@ impl<'a> Checker<'a> {
                 let ty = self.var_ty(*v);
                 (self.find_method(ty, name, None)?.0, true)
             }
+            _ if self.names_error(f) => return None,
             AnyFn::Expr(e) => {
                 let en = match &e.kind {
                     ExprKind::Name(n) => match self.resolve(n) {
@@ -901,7 +910,7 @@ impl<'a> Checker<'a> {
                 }
                 run(self, given)
             }
-            None if matches!(f, AnyFn::Value(_)) => {
+            None if matches!(f, AnyFn::Value(_)) || self.names_error(f) => {
                 let check = self.json_call("__no_names", vec![str_lit(&name, span), names], span);
                 out.push(TStmt { kind: TS::Expr(check), span });
                 run(self, vec![CallArg { name: None, value: Av::Rest(args, true) }])

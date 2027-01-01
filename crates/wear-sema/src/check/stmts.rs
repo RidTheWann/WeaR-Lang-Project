@@ -58,8 +58,11 @@ fn is_with(value: &Expr) -> bool {
 
 /// `except:` and `except BaseException:` catch `SystemExit` and `KeyboardInterrupt`, too.
 fn takes_all(h: &Handler) -> bool {
-    let is_base = |t: &ast::TypeExpr| matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "BaseException"));
-    h.types.is_empty() || h.types.iter().any(is_base)
+    h.types.is_empty() || h.types.iter().any(is_base_exception)
+}
+
+fn is_base_exception(t: &ast::TypeExpr) -> bool {
+    matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "BaseException"))
 }
 
 fn st(kind: TS, span: Span) -> TStmt {
@@ -1914,11 +1917,22 @@ impl<'a> Checker<'a> {
         }
         let rt = self.t.shallow(ret.ty);
         let done = |s: &mut Self| s.flow().dead = true;
+        let open = ret.inferred && !self.strict && !self.cxr().env.is_std;
+        let lenient = open && !self.frame().ret.is_async;
         let Some(e) = e else {
             done(self);
             return match self.t.get(rt) {
                 TyK::Unit | TyK::Error => vec![st(TS::Return(None), span)],
                 TyK::Optional(_) => vec![st(TS::Return(Some(TExpr::new(TK::None, rt, span))), span)],
+                // As in Python an `__exit__` without an answer lets the error go on.
+                TyK::Bool | TyK::Var(_) if matches!(&*name, "__exit__" | "__aexit__") && self.t.unify(rt, BOOL) => {
+                    vec![st(TS::Return(Some(boolean(false, span))), span)]
+                }
+                // `return` and elsewhere `return 5`: checked again with an optional result.
+                _ if open && own => {
+                    self.cx().want_ret_opt = true;
+                    vec![]
+                }
                 k => {
                     let mut d = Diag::error(
                         span,
@@ -1965,7 +1979,6 @@ impl<'a> Checker<'a> {
         if self.t.get(rt) == TyK::Unit && self.frame().ret.is_async && self.is_nothing(from) {
             return vec![st(TS::Expr(x), span), st(TS::Return(None), span)];
         }
-        let lenient = ret.inferred && !self.strict && !self.cxr().env.is_std && !self.frame().ret.is_async;
         match self.t.get(from) {
             TyK::Never => return vec![st(TS::Expr(x), span)],
             // `return await done()` where `done` gives nothing back
@@ -2086,7 +2099,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `SystemExit` and `KeyboardInterrupt`, if something in the program can raise them.
+    /// What `except Exception` lets pass: `SystemExit` and `KeyboardInterrupt`, if something in the program can raise them, and
+    /// `class Abort(BaseException)`.
     fn exit_classes(&mut self) -> Vec<Ty> {
         let mut names = self.loaded.exits.clone();
         // It comes out of every `yield` of an asynchronous generator, without being named anywhere.
@@ -2095,7 +2109,11 @@ impl<'a> Checker<'a> {
             names.push("GeneratorExit");
         }
         let known = names.iter().filter_map(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty));
-        known.collect::<Vec<_>>().into_iter().map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
+        let own = (0..self.d.types.len() as u32).map(DeclId).filter(|d| {
+            let t = self.d.ty(*d);
+            !self.is_std_mod(t.module) && t.generics.is_empty() && t.base.is_some_and(is_base_exception)
+        });
+        known.chain(own).collect::<Vec<_>>().into_iter().map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
     }
 
     fn raise_stmt(&mut self, e: Option<&'a Expr>, cause: Option<&'a Expr>, span: Span) -> TBlock {
@@ -2125,6 +2143,15 @@ impl<'a> Checker<'a> {
         let cause = cause.map(|c| self.cause(c, base));
         self.flow().dead = true;
         let mut ty = self.concrete(x.ty);
+        // `raise table[code]("text")`
+        let thing = if self.is_json(ty) { self.thing_as(x.clone(), base, Unfit::Type("BaseException")) } else { None };
+        let x = match thing {
+            Some(x) => {
+                ty = base;
+                x
+            }
+            None => x,
+        };
         let x = match self.t.get(ty) {
             // `raise last` after a loop that may not have failed: none cannot be raised.
             TyK::Optional(t) if self.is_class(t) && self.upcast_path(t, base).is_some() => {
@@ -2277,8 +2304,9 @@ impl<'a> Checker<'a> {
         let mut parts: Vec<(Vec<Ty>, VarId, TBlock)> = vec![];
         let mut covered: Vec<Ty> = vec![];
         let exits = self.exit_classes();
-        // An `except Exception` did not take these; a handler that does can stand before all others.
+        // An `except Exception` did not take these; a handler that does can stand before it, at `place`.
         let mut left_out: Vec<Ty> = vec![];
+        let mut place = 0;
         for (h, block) in &handlers {
             self.cx().flow = middle.clone();
             let mut types = vec![];
@@ -2337,6 +2365,7 @@ impl<'a> Checker<'a> {
             let (late, rest): (Vec<Ty>, Vec<Ty>) = left_out.iter().partition(|x| is_late(x));
             left_out = rest;
             if late.is_empty() && types.contains(&base) && !takes_all(h) {
+                place = parts.len();
                 left_out = exits.iter().copied().filter(|x| !covered.iter().any(|c| self.is_subtype(*x, *c))).collect();
             }
             covered.extend(&fresh);
@@ -2367,11 +2396,21 @@ impl<'a> Checker<'a> {
             if !fresh.is_empty() {
                 match late[..] {
                     [] => parts.push((types, v, b)),
-                    _ => parts.insert(0, (late, v, b)),
+                    _ => {
+                        parts.insert(place, (late, v, b));
+                        place += 1;
+                    }
                 }
             }
         }
         self.cx().ended.pop();
+        // `except Stopped`, a subclass of `class Abort(BaseException)`, may stand in front of the `except Exception`.
+        let (of_library, own): (Vec<Ty>, Vec<Ty>) = left_out.iter().partition(|x| self.d_of(**x).is_some_and(|d| self.is_std_mod(self.d.ty(d).module)));
+        for x in own {
+            let v = self.new_var("e", x, span, VarKind::Temp);
+            let again = st(TS::Raise(TExpr::new(TK::Var(v), x, span)), span);
+            parts.insert(place, (vec![x], v, vec![again]));
+        }
         // A handler for more than its class, as `except:` after `except Exception`, needs the wider variable.
         let wide = parts.iter().any(|(types, v, _)| types.len() > 1 || self.t.zonk(self.var_ty(*v)) != self.t.zonk(types[0]));
         let mut catches = if wide {
@@ -2379,7 +2418,7 @@ impl<'a> Checker<'a> {
         } else {
             parts.into_iter().map(|(t, v, body)| TCatch { class: t[0], var: Some(v), body }).collect()
         };
-        for x in left_out {
+        for x in of_library {
             let v = self.new_var("e", x, span, VarKind::Temp);
             let again = st(TS::Raise(TExpr::new(TK::Var(v), x, span)), span);
             catches.insert(0, TCatch { class: x, var: Some(v), body: vec![again] });
@@ -2537,6 +2576,7 @@ impl<'a> Checker<'a> {
                 out.extend(s1.into_iter().chain(s2));
                 let kt = self.concrete(key.ty);
                 self.need(Op::Repr, kt, span);
+                self.note_key(kt);
                 let gone = builtin(Builtin::DictRemove, vec![o, key.clone()], BOOL, span);
                 let text = TExpr::new(TK::Repr(TExpr { ty: kt, ..key }.boxed()), STR, span);
                 let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Key, text.boxed()), NEVER, span)), span);
@@ -2571,6 +2611,11 @@ impl<'a> Checker<'a> {
             None => str_lit("", span),
         };
         self.cx().flow = c.yes;
+        if c.known == Some(false) && !matches!(cond.kind, ExprKind::Bool(_)) {
+            // `assert isinstance(n, int)` in a call with a text: the rest may not fit.
+            self.flow().dead = true;
+            self.cx().quiet = true;
+        }
         let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text.boxed()), NEVER, span)), span);
         vec![st(TS::If(not(c.expr), vec![panic], vec![]), span)]
     }

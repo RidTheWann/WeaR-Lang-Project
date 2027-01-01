@@ -1,0 +1,30 @@
+# Classes of errors as values: in lists, dicts and parameters, called with the arguments of an error.
+class AppErr(Exception): pass
+class NetErr(AppErr): pass
+class Coded(Exception):
+    def __init__(self, msg, code=7):
+        super().__init__(msg)
+        self.code = code
+TABLE = {1: AppErr, 2: NetErr}
+def fail(code):
+    raise TABLE[code](f"code {code}")
+for c in (1, 2, 3):
+    try: fail(c)
+    except NetErr as e: print("net", e)
+    except AppErr as e: print("app", e, repr(e))
+    except KeyError as e: print("unknown", e)
+BY_STATUS = {400: ValueError, 404: KeyError}
+try: raise BY_STATUS[404]("k")
+except KeyError as e: print("KE", e)
+for kind in [ValueError, AppErr, OverflowError]:
+    for e in [kind("text"), kind("a", 2), kind()]:
+        print(type(e).__name__, [str(e), repr(e)], isinstance(e, ValueError))
+def check(kind, *args):
+    try: raise kind(*args)
+    except Exception as e: return type(e).__name__, str(e)
+print(check(ValueError, "x"), check(AppErr, 1, "y"), check(NetErr), check(Coded, "c"), check(Coded, "c", 9))
+mixed = [ValueError("a"), 5, AppErr("b", 2), "text"]
+for m in mixed:
+    try: raise m
+    except TypeError as e: print("no error")
+    except Exception as e: print(type(e).__name__, e)
