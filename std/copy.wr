@@ -43,7 +43,8 @@ def _refuse[T](x: T) -> T:
         kind = type(x)
     raise TypeError(f"cannot pickle '{kind}' object")
 
-# `__parts(x, v)` in the compiler goes through the parts of a value with `v.copy` and `v.object`.
+# `__parts(x, v)` in the compiler goes through the parts of a value with `v.copy` and `v.object`. For a value of any
+# kind it is `v.inside` with the list, dict or object in it, and `v.held` with the place of such an object.
 class _Shallow:
     def copy[T](self, x: T) -> T: return x
     # The class of x is T, not one below it.
@@ -54,6 +55,14 @@ class _Shallow:
             return _refuse(x)
         else:
             return __clone(x)
+    def inside[T](self, x: T) -> T: return copy(x)
+    def held[T](self, x: T) -> T:
+        new = __clone(x)
+        __refill(new, _Single())
+        return new
+
+class _Single:
+    def copy[T](self, x: T) -> T: return copy(x)
 
 _count = 0
 
@@ -91,6 +100,12 @@ class _Memo:
             known[k] = (x, new)
             __refill(new, self)
             return new
+
+    def inside[T](self, x: T) -> T: return _deep(x, self)
+    def held[T](self, x: T) -> T:
+        new = __clone(x)
+        __refill(new, self)
+        return new
 
     # Original and copy of the objects of one type. The originals stay alive, so that no id is used twice.
     def _known[T](self, x: T) -> dict[int, (T, T)]:

@@ -2439,8 +2439,15 @@ impl<'a> Checker<'a> {
         }
         if let Some((i, t)) = self.field(plain, m) {
             if v.is_simple() && self.late_field(plain, i).is_some() {
-                let o = if ty == plain { v } else { unwrap(v, plain, true) };
-                return self.cond_of_test(TExpr::new(TK::Field(o.boxed(), i), t, span));
+                if ty == plain {
+                    return self.cond_of_test(TExpr::new(TK::Field(v.boxed(), i), t, span));
+                }
+                let no = self.cxr().flow.clone();
+                if let Some(p) = self.test_path(&v) {
+                    self.set_narrow(p, plain);
+                }
+                let c = self.cond_of_test(TExpr::new(TK::Field(unwrap(v.clone(), plain, false).boxed(), i), t, span));
+                return Cond { expr: TExpr { span, ..and(not(is_none(v)), c.expr) }, no, ..c };
             }
         }
         if m == "__dict__" && self.is_json(ty) && !self.strict {
@@ -2477,7 +2484,8 @@ impl<'a> Checker<'a> {
         }
         let path = self.test_path(&v);
         let no = self.cxr().flow.clone();
-        if below.is_empty() && (has || ty == plain) {
+        // `hasattr(p, "x")` for a `p` that may be none has to look.
+        if below.is_empty() && (!has || ty == plain) {
             let here = std::mem::take(self.flow());
             return Cond { expr: boolean(has, span), yes: here.clone(), no: here, known: Some(has) };
         }

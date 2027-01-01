@@ -42,18 +42,18 @@ fn decorated(e: &Expr) -> Option<&Expr> {
 }
 
 impl<'a> Checker<'a> {
-    fn json_entry(&self, name: &str) -> Option<&crate::decls::Entry> {
+    pub(super) fn json_entry(&self, name: &str) -> Option<&crate::decls::Entry> {
         let module = self.d.ty(self.d.json.iter().copied().flatten().next()?).module;
         self.d.scopes[module.0 as usize].get(name)
     }
 
-    fn held_type(&mut self, t: Ty) -> Option<Ty> {
+    pub(super) fn held_type(&mut self, t: Ty) -> Option<Ty> {
         let held = self.json_entry("_Held")?.ty?;
         Some(self.t.mk(TyK::Nom(held, Rc::from([t]))))
     }
 
     /// The types of the values that the program puts into a `Json`, except for plain data.
-    fn held(&mut self) -> Vec<Ty> {
+    pub(super) fn held(&mut self) -> Vec<Ty> {
         self.asked_held = true;
         if self.held_known.0 != self.t.count() {
             let all = self.find_held();
