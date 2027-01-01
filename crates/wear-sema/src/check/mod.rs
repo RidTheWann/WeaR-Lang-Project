@@ -584,7 +584,15 @@ pub struct Checker<'a> {
     /// A list that is changed after it got into a `Json` holds such values itself. `may_share`: there is one.
     pub share: bool,
     pub may_share: bool,
-    changed_later: Option<HashSet<Span>>,
+    /// What the program does with variables that get into values of any kind, see `aliases.rs`.
+    aliases: Option<Rc<crate::aliases::Aliases>>,
+    /// Lists and dicts that were copied into a `Json` although their variable is used afterwards, and the ways to
+    /// values of any kind that change, see `shares.rs`.
+    copied: Vec<Span>,
+    inner_changes: Vec<crate::ways::Key>,
+    /// Places where such a copy would make a difference. `share_placed`: they can be shared without errors.
+    pub placed: HashSet<Span>,
+    pub share_placed: bool,
     /// A function value is called in a way that only an object with `__call__` allows.
     pub wants_callables: bool,
     pub globals: Vec<GlobState>,
@@ -648,6 +656,8 @@ pub struct Checker<'a> {
     pub mix_anyway: bool,
     /// What to say about places where values of several types got a common type.
     mixtures: HashMap<Span, Diag>,
+    /// The warnings about copies, see `shares.rs`.
+    copies: HashMap<Span, Diag>,
     /// Functions that return an `int` in one place and a `float` in another, with the note about it.
     floats: HashMap<String, Diag>,
     /// Globals that functions read.
@@ -772,7 +782,11 @@ impl<'a> Checker<'a> {
             typed_store: false,
             share: true,
             may_share: false,
-            changed_later: None,
+            aliases: None,
+            copied: vec![],
+            inner_changes: vec![],
+            placed: HashSet::new(),
+            share_placed: true,
             wants_callables: false,
             late_none: HashSet::new(),
             outside: vec![],
@@ -808,6 +822,7 @@ impl<'a> Checker<'a> {
             loose_tests: HashSet::new(),
             mix_anyway: false,
             mixtures: HashMap::new(),
+            copies: HashMap::new(),
             floats: HashMap::new(),
             read_in_fns: HashSet::new(),
             put_off: vec![],
@@ -1654,6 +1669,7 @@ impl<'a> Checker<'a> {
         // One for every file will do.
         mixtures.dedup_by_key(|d| d.span.file);
         mixtures.extend(std::mem::take(&mut self.floats).into_values());
+        mixtures.extend(std::mem::take(&mut self.copies).into_values());
         mixtures.sort_by_key(|d| (d.span.file, d.span.lo));
         out.extend(mixtures);
         let mut seen = HashSet::new();

@@ -90,6 +90,9 @@ impl<'a> Checker<'a> {
     pub(super) fn change_any(&mut self, op: BinOp, old: &TExpr, y: TExpr, span: Span) -> TExpr {
         let changes = matches!(op, BinOp::Add | BinOp::Mul | BinOp::Sub | BinOp::BitOr | BinOp::BitAnd | BinOp::BitXor);
         let plain = matches!(self.kind(y.ty), TyK::Int(_) | TyK::Float(_) | TyK::Bool) && op != BinOp::Mul;
+        if changes && !plain && !matches!(self.kind(y.ty), TyK::Str) {
+            self.changes_inside(old);
+        }
         let mut setup = vec![];
         let y = self.hold(y, &mut setup);
         let method = super::ops::op_name(op).1.replacen("__", "__i", 1);

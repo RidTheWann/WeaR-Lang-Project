@@ -1702,6 +1702,9 @@ impl<'a> Checker<'a> {
         }
         let mut args = args;
         if self.is_json(ty) {
+            if crate::aliases::CHANGES.contains(&name) {
+                self.changes_inside(&o);
+            }
             if let Some(x) = self.thing_method(&o, name, at, &mut args, want, span) {
                 return x;
             }
@@ -2538,7 +2541,9 @@ impl<'a> Checker<'a> {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return self.cx().miscounted.take().unwrap_or(failed) };
                 let mut params = b.params;
                 params.insert(0, owner);
+                let given: Vec<Ty> = b.args.iter().map(|a| a.ty).collect();
                 let init = self.instantiate(f, Some(owner), b.env, params, span);
+                self.widen_args(init, &given, span);
                 self.after_call();
                 let call = if kind == TypeKind::Struct {
                     TK::Call(init, b.args)

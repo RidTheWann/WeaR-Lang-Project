@@ -659,6 +659,7 @@ impl<'a> Checker<'a> {
                             );
                             return Dest::Bad;
                         }
+                        self.changes_inside(&o);
                         let i = self.value(index, None);
                         Dest::SetItem(o, i)
                     }
@@ -1259,7 +1260,24 @@ impl<'a> Checker<'a> {
             self.unpack(t, x, &mut out, &mut |s, t, x, out| out.extend(s.assign_part(t, x, span)));
             return out;
         }
-        let x = self.value(value, None);
+        let before = self.moment();
+        let mut x = self.value(value, None);
+        if let Some(json) = self.any_of_chain(targets, &x) {
+            self.go_back(&before);
+            x = self.value(value, Some(json));
+            x = self.coerce(x, json, &Why::Value);
+            let (s, r) = self.temp("v", x);
+            out.push(s);
+            for t in targets {
+                out.extend(self.assign_part(t, r.clone(), span));
+            }
+            if !self.failed_since(&before) {
+                return out;
+            }
+            out.clear();
+            self.go_back(&before);
+            x = self.value(value, None);
+        }
         let x = self.none_is_optional(x);
         let x = if x.is_literal() {
             x
@@ -1272,6 +1290,21 @@ impl<'a> Checker<'a> {
             self.unpack(t, x.clone(), &mut out, &mut |s, t, x, out| out.extend(s.assign_part(t, x, span)));
         }
         out
+    }
+
+    /// `d["k"] = d["l"] = [3]` for a `d` with values of any kind: both have the same list, so it has to be one of such values.
+    fn any_of_chain(&mut self, targets: &'a [Expr], x: &TExpr) -> Option<Ty> {
+        if self.strict || self.cxr().env.is_std || !matches!(self.kind(x.ty), TyK::List(_) | TyK::Dict(..) | TyK::Set(_)) {
+            return None;
+        }
+        let before = self.moment();
+        let places = targets.iter().filter(|t| matches!(t.kind, ExprKind::Index { .. } | ExprKind::Attr { .. }));
+        let any = places.into_iter().any(|t| {
+            let d = self.dest(t);
+            self.dest_type(&d).is_some_and(|t| self.is_json(t))
+        });
+        self.go_back(&before);
+        if any { self.json_type() } else { None }
     }
 
     fn assign_part(&mut self, t: &'a Expr, x: TExpr, span: Span) -> TBlock {
@@ -2486,6 +2519,7 @@ impl<'a> Checker<'a> {
         };
         let o = self.value(obj, None);
         self.forget_items(None);
+        self.changes_inside(&o);
         match self.kind(o.ty) {
             TyK::Error => vec![],
             TyK::List(_) if self.slice_in(index).is_some() => {

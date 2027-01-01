@@ -1259,6 +1259,9 @@ impl<'a> Checker<'a> {
         }
         if inner.is_some_and(|t| self.is_json(t)) && !self.strict {
             let json = inner.unwrap_or(ERROR);
+            for x in [&a, &b] {
+                self.changes_inside(x);
+            }
             let [a, b] = [a, b].map(|x| self.coerce(x, json, &Why::Value));
             let e = self.method_call_typed(a, "__is", vec![b], span);
             return if negated { not(e) } else { e };
