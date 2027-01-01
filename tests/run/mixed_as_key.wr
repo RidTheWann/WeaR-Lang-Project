@@ -1,0 +1,63 @@
+# A mixed value asked for in dicts, sets, lists and tuples of one kind: in, get, [], pop, index, count
+OPS = {"+": 1, "*": 2}
+LOW = {"-", "+"}
+NUMS = {1: "one", 2: "two"}
+REAL = {0.5: "half", 2.0: "two"}
+FLAGS = {True: "yes"}
+CELLS = {(0, 1): "a", (2, 3): "b"}
+names = ["+", "x"]
+counts = [1, 2, 2]
+def look(tok):
+    print(tok, tok in OPS, tok in LOW, tok in NUMS, tok in REAL, tok in FLAGS, tok in CELLS, tok in names, tok in counts, tok not in OPS)
+    print(OPS.get(tok), OPS.get(tok, 0), NUMS.get(tok), NUMS.get(tok, "none"), REAL.get(tok, "-"), CELLS.get(tok), CELLS.get(tok, "?"))
+    print(names.count(tok), counts.count(tok))
+    for f in [lambda: OPS[tok], lambda: NUMS[tok], lambda: CELLS[tok], lambda: names.index(tok)]:
+        try:
+            print(f())
+        except KeyError as e:
+            print("KeyError", e)
+        except ValueError as e:
+            print("ValueError", e)
+for t in [3, "+", 2, 2.0, 0.5, True, None, (0, 1), "x", (2, "a")]:
+    look(t)
+left = {"a", "-", "*"}
+todo = {"a": 1, "b": 2}
+xs = ["a", "b", "a"]
+for t in [1, "b", None]:
+    left.discard(t)
+    print(todo.pop(t, -1), todo.pop(t, None))
+    try:
+        xs.remove(t)
+    except ValueError as e:
+        print(e)
+    try:
+        del todo[t]
+    except KeyError as e:
+        print("del", e)
+print(sorted(left), todo, xs)
+try:
+    print({"a": [3, "+"], "b": 1}["a"] in OPS)
+except TypeError as e:
+    print(e)
+def rpn(toks):
+    ops = {"+": lambda a, b: a + b, "*": lambda a, b: a * b}
+    st = []
+    for t in toks:
+        if t in ops:
+            b = st.pop(); a = st.pop()
+            st.append(ops[t](a, b))
+        else:
+            st.append(t)
+    return st[0]
+print(rpn([3, 4, "+", 2, "*"]))
+class P:
+    def __init__(self, n): self.n = n
+p = P(1)
+ages = {p: 5}
+for v in [p, 3, "x", P(2)]:
+    print(v in ages, ages.get(v) if not isinstance(v, str) else "s")
+for m in [3, None, "+"]:
+    print(m in ("+", 3, None), m in ["+", 3, None], m == None, None == m, m != None)
+def opt(k):
+    return 3 if k else None
+print([m == opt(k) for m in [3, None, "+"] for k in (0, 1)])

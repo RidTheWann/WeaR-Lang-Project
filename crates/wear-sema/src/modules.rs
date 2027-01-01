@@ -359,6 +359,7 @@ impl ModuleLoader<'_> {
             crate::lasting::module(&mut ast.body);
             crate::typing::open_checks(&mut ast.body);
             crate::annotations::aliases(&mut ast.body);
+            crate::branch_defs::variables_first(&mut ast.body);
             crate::branch_defs::module(&mut ast.body);
             crate::outlive::module(&mut ast.body);
             crate::rebind::own_variables(&mut ast.body, self.diags);

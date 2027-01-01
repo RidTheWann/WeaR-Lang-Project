@@ -127,7 +127,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence" | "__may_be_data"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence" | "__may_be_data" | "__takes_none" | "__adds_zero" | "__some_have"),
                 _ => false,
             };
             if is_test {
@@ -769,6 +769,16 @@ impl<'a> Checker<'a> {
             let first = self.call_fns(fs, None, targs, args, want, span);
             return self.binary(ast::BinOp::BitOr, first, named, span);
         }
+        let copies_dict = decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "dict" && args.len() == 1;
+        if copies_dict && self.holds_any_keys() {
+            let before = self.moment();
+            let x = self.av(&args[0].value, None);
+            if let Some(d) = self.copied_any_dict(&x) {
+                return d;
+            }
+            self.go_back(&before);
+        }
+        let decl = self.d.func(f);
         // `list(x for x in xs)` is a list comprehension.
         if decl.module == crate::modules::PRELUDE && owner.is_none() && &**decl.name() == "list" {
             if let [CallArg { name: None, value: Av::E(Expr { kind: ExprKind::GenExp { elt, clauses }, span }) }] = &args[..] {
@@ -1280,6 +1290,9 @@ impl<'a> Checker<'a> {
                 }
                 None => x,
             };
+            if !is_std {
+                self.keeps_default(x.ty, types[p].unwrap_or(ERROR), params[p].ty.as_ref());
+            }
             let x = match types[p] {
                 Some(t) => {
                     let x = match self.t.get(t) {
@@ -1678,6 +1691,7 @@ impl<'a> Checker<'a> {
                 Some(d) => self.or_default(&a.value, x, &mut Some(ps[p]), &why, |s, w| s.expr(d, w)),
                 None => x,
             };
+            self.keeps_default(x.ty, ps[p], def.params[p].ty.as_ref());
             order.push((p, self.coerce(x, ps[p], &why)));
         }
         for (p, param) in def.params.iter().enumerate() {
@@ -1716,6 +1730,12 @@ impl<'a> Checker<'a> {
         }
         let mut args = args;
         if self.is_json(ty) {
+            if crate::aliases::CHANGES.contains(&name) {
+                self.changes_inside(&o);
+            }
+            if matches!(name, "setdefault" | "update") {
+                self.takes_key_of(&o, name, &args);
+            }
             if let Some(x) = self.thing_method(&o, name, at, &mut args, want, span) {
                 return x;
             }
@@ -1737,6 +1757,10 @@ impl<'a> Checker<'a> {
         let args = match self.set_call(&o, name, at, args, span) {
             Ok(r) => return r,
             Err(args) => args,
+        };
+        let (o, args) = match self.any_key_call(o, name, args, want, span) {
+            Ok(r) => return r,
+            Err(call) => call,
         };
         let (name, args) = self.none_default(ty, name, args);
         let args = match self.other_default(&o, ty, name, args, want, span) {
@@ -1865,7 +1889,8 @@ impl<'a> Checker<'a> {
     /// the dict, which keep theirs.
     fn other_default(&mut self, o: &TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Result<TExpr, Vec<CallArg<'a>>> {
         let TyK::Dict(_, v) = self.t.get(ty) else { return Err(args) };
-        let [CallArg { name: None, value: Av::E(key) }, CallArg { name: None, value: Av::E(e) }] = args[..] else { return Err(args) };
+        let [CallArg { name: None, value: key @ (Av::E(_) | Av::T(_)) }, CallArg { name: None, value: Av::E(e) }] = &args[..] else { return Err(args) };
+        let (key, e) = (key.clone(), *e);
         // Only `float("inf")`: another text may be a mistake, which is one with every key.
         let is_float = |e: &Expr| {
             matches!(&e.kind, ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "float")
@@ -1901,7 +1926,7 @@ impl<'a> Checker<'a> {
             self.go_back(&before);
             return Err(args);
         };
-        let key = CallArg { name: None, value: Av::E(key) };
+        let key = CallArg { name: None, value: key };
         let got = self.method_call(o.clone(), "get", span, vec![key], None, span);
         let (st, got) = self.temp("got", got);
         let found = unwrap(got.clone(), v, false);
@@ -2463,6 +2488,7 @@ impl<'a> Checker<'a> {
             if self.forget_guess(x.ty, t, span) {
                 return None;
             }
+            self.field_keeps_default(x.ty, ty, p as u32);
             let x = self.coerce(x, t, &why);
             self.share_literals(t);
             failed |= matches!(x.kind, TK::Error);
@@ -2550,7 +2576,9 @@ impl<'a> Checker<'a> {
                 let Some(b) = self.bind(f, Some(owner), &[], args, None, span) else { return self.cx().miscounted.take().unwrap_or(failed) };
                 let mut params = b.params;
                 params.insert(0, owner);
+                let given: Vec<Ty> = b.args.iter().map(|a| a.ty).collect();
                 let init = self.instantiate(f, Some(owner), b.env, params, span);
+                self.widen_args(init, &given, span);
                 self.after_call();
                 let call = if kind == TypeKind::Struct {
                     TK::Call(init, b.args)
@@ -2724,6 +2752,7 @@ impl<'a> Checker<'a> {
             Bi::DataDict => return self.data_dict("asdict", args, span),
             Bi::DataTuple => return self.data_tuple(args, span),
             Bi::ClassBody => return self.class_body(args, span),
+            Bi::Ask => return self.ask(args, span),
             Bi::Top => {
                 let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
                 return self.as_top(x, span);
@@ -2837,7 +2866,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody | Bi::Ask => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

@@ -3444,9 +3444,10 @@ extend int:
     def __plain_hash(self) -> int:
         n = self
         if not __is_js():
+            # The divisor is written out: a variable could be 0, and the hash of a key must not raise errors.
             m = 2305843009213693951
-            if n >= m: n = n % m
-            elif n <= -m: n = -(-(n + m) % m)
+            if n >= m: n = n % 2305843009213693951
+            elif n <= -m: n = -(-(n + m) % 2305843009213693951)
         return -2 if n == -1 else n
     def __format__(self, spec: str) -> str: return __format_int(self, spec)
 
@@ -5724,12 +5725,19 @@ def __is_sorted[T](xs: list[T]) -> bool:
             return false
     return true
 
+# Equality of elements: an object is equal to itself without asking its `__eq__`, and so is a nan.
+def __alike(a, b) -> bool:
+    if __is_class(a) and __has_method(a, "__eq__"): return a is b or a == b
+    elif a is float: return a == b or a != a and b != b
+    elif __has_method(a, "__alike__"): return a.__alike__(b)
+    else: return a == b
+
 extend list[T]:
     def __len__(self) -> int: return __list_len(self)
 
     def __contains__(self, x: T) -> bool:
         for y in self:
-            if y == x:
+            if __alike(y, x):
                 return true
         return false
 
@@ -5738,7 +5746,7 @@ extend list[T]:
         if n != __list_len(o):
             return false
         for i in range(n):
-            if self[i] != o[i]:
+            if not __alike(self[i], o[i]):
                 return false
         return true
 
@@ -5821,6 +5829,15 @@ extend list[T]:
     def pop(self, i: int) -> T: return __list_remove_at(self, i)
     def insert(self, i: int, x: T): __list_insert(self, i, x)
     def extend(self, xs: list[T]): __list_extend(self, xs)
+    # `xs *= n`
+    def __times(self, n: int):
+        if n < 1:
+            __list_clear(self)
+            return
+        once = __list_copy(self)
+        __list_reserve(self, n * __list_len(once))
+        for _ in range(1, n):
+            __list_extend(self, once)
     def clear(self): __list_clear(self)
     def reserve(self, n: int): __list_reserve(self, n)
     def copy(self) -> list[T]: return __list_copy(self)
@@ -5836,7 +5853,7 @@ extend list[T]:
 
     def remove(self, x: T):
         for i in range(__list_len(self)):
-            if self[i] == x:
+            if __alike(self[i], x):
                 __list_remove_at(self, i)
                 return
         raise ValueError("list.remove(x): x not in list")
@@ -5844,14 +5861,14 @@ extend list[T]:
     def index(self, x: T, start: int = 0) -> int:
         n = __list_len(self)
         for i in range(start if start >= 0 else (start + n if start + n > 0 else 0), n):
-            if self[i] == x:
+            if __alike(self[i], x):
                 return i
         raise ValueError(repr(x) + " is not in list")
 
     def count(self, x: T) -> int:
         var n = 0
         for y in self:
-            if y == x:
+            if __alike(y, x):
                 n += 1
         return n
 
@@ -5960,10 +5977,17 @@ extend list[T]:
                 nothing: T = 0
                 return nothing
             raise ValueError("sum() of an empty list")
-        var total = self[0]
-        for i in range(1, n):
-            total = total + self[i]
-        return total
+        # `sum([a])` is `0 + a`, a new object.
+        if __adds_zero(self[0]):
+            var total = 0 + self[0]
+            for i in range(1, n):
+                total = total + self[i]
+            return total
+        else:
+            var total = self[0]
+            for i in range(1, n):
+                total = total + self[i]
+            return total
 
     def min(self, key=none) -> T:
         n = __list_len(self)
@@ -6097,7 +6121,7 @@ extend dict[K, V]:
         if __dict_len(self) != __dict_len(o):
             return false
         for k, v in self.items():
-            if not __dict_has(o, k) or o[k] != v:
+            if not __dict_has(o, k) or not __alike(o[k], v):
                 return false
         return true
 

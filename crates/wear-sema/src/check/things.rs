@@ -43,18 +43,18 @@ fn decorated(e: &Expr) -> Option<&Expr> {
 }
 
 impl<'a> Checker<'a> {
-    fn json_entry(&self, name: &str) -> Option<&crate::decls::Entry> {
+    pub(super) fn json_entry(&self, name: &str) -> Option<&crate::decls::Entry> {
         let module = self.d.ty(self.d.json.iter().copied().flatten().next()?).module;
         self.d.scopes[module.0 as usize].get(name)
     }
 
-    fn held_type(&mut self, t: Ty) -> Option<Ty> {
+    pub(super) fn held_type(&mut self, t: Ty) -> Option<Ty> {
         let held = self.json_entry("_Held")?.ty?;
         Some(self.t.mk(TyK::Nom(held, Rc::from([t]))))
     }
 
     /// The types of the values that the program puts into a `Json`, except for plain data.
-    fn held(&mut self) -> Vec<Ty> {
+    pub(super) fn held(&mut self) -> Vec<Ty> {
         self.asked_held = true;
         self.held_now()
     }
@@ -71,11 +71,28 @@ impl<'a> Checker<'a> {
         let Some(held) = self.json_entry("_Held").and_then(|e| e.ty) else { return vec![] };
         let mut out = vec![];
         for t in self.t.arguments_of(held) {
-            if !out.contains(&t) {
+            // A `Json` in a `Json` is no kind of its own.
+            if !self.is_json(t) && !out.contains(&t) {
                 out.push(t);
             }
         }
         out
+    }
+
+    /// `dict(j)` and `{**j}` with a `Json` in `x`, which may be a dict with keys of any kind: a copy of that one.
+    pub(super) fn copied_any_dict(&mut self, x: &TExpr) -> Option<TExpr> {
+        if !self.is_json(x.ty) || !self.holds_any_keys() {
+            return None;
+        }
+        Some(self.method_call_typed(x.clone(), "__copied_dict", vec![], x.span))
+    }
+
+    /// Something puts a dict whose keys are no texts into a value of any kind.
+    pub(super) fn holds_any_keys(&mut self) -> bool {
+        let any_keys = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Dict(k, _) if s.t.get(k) != TyK::Str);
+        let env = &self.cxr().env;
+        let mixes = !env.is_std && self.d.json[env.module.0 as usize].is_some();
+        mixes && self.held().into_iter().any(|t| any_keys(self, t))
     }
 
     /// Something puts an object into a value of any kind.
@@ -270,32 +287,43 @@ impl<'a> Checker<'a> {
     }
 
     /// The types among them that have an attribute: `T` itself or, where only some subclasses have it, those.
-    fn held_with(&mut self, name: &str, call: bool) -> Vec<Ty> {
+    pub(super) fn held_with(&mut self, name: &str, call: bool) -> Vec<Ty> {
         let asks = hook(GET, name);
         self.held_where(&mut |s, t| s.has_own(t, name, call) || s.find_method(t, &asks, Some(0)).is_some())
+    }
+
+    /// The type of an object or the classes below it that have the method `name`.
+    pub(super) fn classes_with(&mut self, t: Ty, name: &str) -> Vec<Ty> {
+        let mut out = vec![];
+        self.nearest(t, &mut |s, t| s.has_own(t, name, true), &mut out);
+        out
     }
 
     fn held_where(&mut self, fits: &mut dyn FnMut(&mut Self, Ty) -> bool) -> Vec<Ty> {
         let mut out = vec![];
         for t in self.held() {
-            let mut todo = vec![t];
-            while let Some(t) = todo.pop() {
-                if fits(self, t) {
-                    if !out.contains(&t) {
-                        out.push(t);
-                    }
-                } else if self.is_class(t) {
-                    let TyK::Nom(d, _) = self.t.get(t) else { continue };
-                    for c in self.d.real_children(d) {
-                        if self.d.ty(c).generics.is_empty() {
-                            let c = self.t.mk(TyK::Nom(c, Rc::from([])));
-                            todo.push(c);
-                        }
+            self.nearest(t, fits, &mut out);
+        }
+        out
+    }
+
+    fn nearest(&mut self, t: Ty, fits: &mut dyn FnMut(&mut Self, Ty) -> bool, out: &mut Vec<Ty>) {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            if fits(self, t) {
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            } else if self.is_class(t) {
+                let TyK::Nom(d, _) = self.t.get(t) else { continue };
+                for c in self.d.real_children(d) {
+                    if self.d.ty(c).generics.is_empty() {
+                        let c = self.t.mk(TyK::Nom(c, Rc::from([])));
+                        todo.push(c);
                     }
                 }
             }
         }
-        out
     }
 
     /// Tests whether `j` is an object with the attribute, one for every class. What only all subclasses have does not
@@ -340,6 +368,11 @@ impl<'a> Checker<'a> {
 
     pub(super) fn object_field(&mut self, j: &TExpr, name: &ast::Ident, span: Span, want: Option<Ty>) -> Option<TExpr> {
         let all = self.held_with(&name.name, false);
+        // `max(j["sizes"], key=j["sizes"].get)`: what `j` is counts when the function is called.
+        let has_field = |c: &mut Self, t: Ty| c.field(t, &name.name).is_some() || c.getter(t, &name.name).is_some();
+        if self.is_data_method(j, &name.name) && !all.iter().any(|t| has_field(self, *t)) {
+            return Some(self.method_value(j.clone(), name, span, want));
+        }
         if let [t] = all[..] {
             let o = self.thing_as(j.clone(), t, Unfit::Attr(&name.name))?;
             return Some(self.field_of(o, name, span, want));
@@ -348,6 +381,11 @@ impl<'a> Checker<'a> {
             let x = s.field_of(o, name, span, None);
             s.rvalue(x)
         })
+    }
+
+    /// A text, list, set or dict in a `Json` has this method.
+    fn is_data_method(&mut self, j: &TExpr, name: &str) -> bool {
+        self.find_method(j.ty, name, None).is_some() || self.json_inside(j, name).is_some()
     }
 
     /// `state["player"].hit(3)`, `j.items()`. None: it is a method of plain data, or nothing has it.
@@ -363,7 +401,7 @@ impl<'a> Checker<'a> {
         if all.is_empty() {
             return None;
         }
-        let plain = name != "__call__" && (self.find_method(j.ty, name, None).is_some() || self.json_inside(j, name).is_some());
+        let plain = name != "__call__" && self.is_data_method(j, name);
         if let ([t], false) = (&all[..], plain || name == "__call__") {
             let o = self.thing_as(j.clone(), *t, Unfit::Attr(name))?;
             return Some(self.method_call(o, name, at, std::mem::take(args), want, span));
@@ -400,7 +438,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Asks which of the types `all` the value in `j` has and does `act` with it. `plain`: if none of them, with `j` itself.
-    fn by_thing(&mut self, j: TExpr, all: &[Ty], unfit: Unfit, plain: bool, span: Span, act: &mut dyn FnMut(&mut Self, TExpr) -> TExpr) -> Option<TExpr> {
+    pub(super) fn by_thing(&mut self, j: TExpr, all: &[Ty], unfit: Unfit, plain: bool, span: Span, act: &mut dyn FnMut(&mut Self, TExpr) -> TExpr) -> Option<TExpr> {
         if all.is_empty() {
             return None;
         }
@@ -454,12 +492,14 @@ impl<'a> Checker<'a> {
             self.json_type()?
         } else {
             let json = self.json_type()?;
+            // `j.get("a")` gives a `Json?`, that of a `Counter` an `int?`.
+            let any = |c: &Self, t: Ty| c.is_json(t) || matches!(c.t.get(t), TyK::Optional(t) if c.is_json(t));
             let mut ty = None;
             for (_, x) in &parts {
                 let t = if self.t.get(x.ty) == TyK::Unit { NONE_T } else { self.settle(x.ty) };
                 ty = Some(match ty {
                     None => t,
-                    Some(c) if self.is_json(c) || self.is_json(t) => json,
+                    Some(c) if any(self, c) || any(self, t) => json,
                     Some(c) => self.join_types(c, t).unwrap_or(json),
                 });
             }
@@ -494,16 +534,25 @@ impl<'a> Checker<'a> {
         Some(self.held_where(&mut |s, t| s.has_own(t, name, false))).filter(|all| !all.is_empty())
     }
 
+    /// In `std/json.wr` an operator means the data. The rest of the library adds up objects, too: `accumulate(rows)`.
+    fn in_json(&self) -> bool {
+        let env = &self.cxr().env;
+        env.is_std
+            && self.json_entry("_Held").and_then(|e| e.ty).is_some_and(|d| self.d.ty(d).module == env.module)
+            && !matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).name().starts_with("__any_"))
+    }
+
     /// `row["price"] * row["n"]`, `today - row["when"]`: the operator of the object that the `Json` holds.
     pub(super) fn thing_binary(&mut self, op: ast::BinOp, a: &TExpr, b: &TExpr, span: Span) -> Option<TExpr> {
-        if std::mem::take(&mut self.plain_json) || self.cxr().env.is_std || self.strict {
+        if std::mem::take(&mut self.plain_json) || self.strict || self.in_json() {
             return None;
         }
         let (sign, method, reflected) = super::ops::op_name(op);
         let has = |s: &mut Self, t: Ty, m: &str| s.find_method(t, m, Some(1)).is_some();
         let with = |s: &mut Self, x: &TExpr, m: &str| -> Vec<Ty> {
             let all = if s.is_json(x.ty) { s.held() } else { vec![] };
-            all.into_iter().filter(|t| has(s, *t, m)).collect()
+            // `Json.__or__` itself knows dicts.
+            all.into_iter().filter(|t| !matches!(s.t.get(*t), TyK::Dict(..)) && has(s, *t, m)).collect()
         };
         let (left, right) = (with(self, a, method), with(self, b, reflected));
         let typed = !self.is_json(a.ty) && !matches!(self.t.get(a.ty), TyK::List(_) | TyK::Dict(..)) && has(self, a.ty, method);
@@ -529,7 +578,7 @@ impl<'a> Checker<'a> {
             self.pairs(op, [a.clone(), y], 0, reflected, test, &mut parts, span);
         }
         let json = self.json_type()?;
-        let plain = |s: &Self, x: &TExpr| s.is_json(x.ty) || s.is_data(x.ty);
+        let plain = |s: &Self, x: &TExpr| s.is_json(x.ty) || s.is_data(x.ty) || matches!(s.t.get(x.ty), TyK::Set(_));
         let last = if plain(self, &a) && plain(self, &b) {
             self.plain_json = true;
             let [a, b] = [a, b].map(|x| self.coerce(x, json, &Why::Value));

@@ -17,4 +17,4 @@ half: an int is needed here, not 2.5
 add: can only concatenate str (not "int") to str
 join: a str is needed here, not 5
 cut: 'int' object is not subscriptable
-none: a str is needed here, not none
+none: can only concatenate str (not "NoneType") to str

@@ -1,0 +1,38 @@
+# A mixed value that contains itself is written as [...] and {...}, json.dumps refuses it
+import json
+d = {"name": "a", "kids": []}
+d["kids"].append(d)
+print(len(d["kids"]))
+print(d)
+a = [1, "x"]
+a.append(a)
+print(a, a[2] is a, a[2][2][0])
+b = [a, a]
+print(b)
+p = {"name": "p", "kids": [], "up": None}
+c = {"name": "c", "kids": [], "up": p}
+p["kids"].append(c)
+print(p)
+print(c)
+try:
+    json.dumps(d)
+except ValueError as e:
+    print(e)
+m = {1: "a", "k": 2}
+m["me"] = m
+print(m)
+class N:
+    def __init__(self): self.data = {"n": 1, "s": "x"}
+    def __repr__(self): return f"N({self.data})"
+n = N()
+n.data["me"] = n.data
+print(n, [n, 1, "x"])
+same = [1, "b"]
+print([same, same], {"x": same, "y": same})
+# Nothing keeps itself alive at the end.
+d["kids"].clear()
+a.pop()
+p["kids"].clear()
+del m["me"]
+n.data.clear()
+print(d, a, p, m, n)

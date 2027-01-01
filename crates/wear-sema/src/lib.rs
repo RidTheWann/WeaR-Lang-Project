@@ -64,6 +64,7 @@ mod unittest;
 mod uses;
 mod views;
 mod walk;
+mod ways;
 
 pub use check::MAY_BE_NONE;
 pub use modules::{module_files, normalize, std_module_names, std_source};
@@ -170,6 +171,8 @@ pub fn compile(
     let mut grow = false;
     let mut mix_variables = false;
     let mut share = true;
+    // Copies that are noticed only through the container, see `check/shares.rs`, and whether sharing them makes no errors.
+    let (mut placed, mut share_placed) = (std::collections::HashSet::new(), true);
     let mut callables = false;
     let mut any_functions = false;
     // The program without the `**kwargs` of inner functions, if it is being checked with them.
@@ -186,6 +189,8 @@ pub fn compile(
             break valid.take().ok_or(worst.unwrap_or_default());
         }
         let mut wishes = Wishes { grow, mix_variables, share, any_functions, named_params: named_params.clone(), error_values, ..Wishes::default() };
+        wishes.placed = placed.clone();
+        wishes.share_placed = share_placed;
         let found = with_big_stack(|stack| analyze(&loaded, options, stack, &mut wishes));
         if wishes.wants_error_values && !error_values && !options.strict {
             error_values = true;
@@ -208,6 +213,10 @@ pub fn compile(
                 continue;
             }
             Ok(r) => break Ok(r),
+            Err(_) if !wishes.placed.is_subset(&placed) => {
+                placed = wishes.placed;
+                continue;
+            }
             Err(more) => more,
         };
         if !options.strict && unions.split(&mut loaded, &wishes.open_rebinds, false) {
@@ -230,6 +239,11 @@ pub fn compile(
         }
         split = !options.strict && unions.split(&mut loaded, &wishes.rebinds, true);
         if !split && !unions.learn(&mut loaded, &wishes.apart) && !unions.float_lists(&mut loaded, &wishes.float_lists) {
+            if !placed.is_empty() && share_placed {
+                share_placed = false;
+                worst = None;
+                continue;
+            }
             if wishes.may_share && share {
                 share = false;
                 continue;
@@ -365,6 +379,9 @@ struct Wishes {
     /// errors, it is copied.
     may_share: bool,
     share: bool,
+    /// The same for lists that change only as a part of such a value: `state["rows"].append(x)`.
+    placed: std::collections::HashSet<wear_syntax::source::Span>,
+    share_placed: bool,
     /// A function value is called with names or with another number of arguments, see `callables.rs`.
     callables: bool,
     /// If objects in their place did not help: a function in a list, a dict or a variable is a value of any kind,
@@ -395,6 +412,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.grow = wishes.grow;
         c.mix = wishes.mix_variables;
         c.share = wishes.share;
+        c.share_placed = wishes.share_placed;
+        c.placed = wishes.placed.clone();
         c.any_functions = wishes.any_functions;
         c.error_values = wishes.error_values;
         c.named_params = wishes.named_params.clone();
@@ -419,6 +438,7 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         diags.extend(c.report());
         if diags.iter().any(Diag::is_error) {
             wishes.callables |= c.wants_callables || c.judge_unsure_counts();
+            wishes.placed.extend(c.unshared());
             let name = |d: ty::DeclId| (c.d.ty(d).module, c.d.ty(d).name.clone());
             wishes.rebinds.append(&mut c.rebinds);
             wishes.open_rebinds.append(&mut c.open_rebinds);
@@ -432,6 +452,11 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         }
         if c.mix_anyway {
             wishes.mix.extend(c.wants_mix.iter());
+            return Err(diags);
+        }
+        let unshared = c.unshared();
+        if !unshared.is_subset(&wishes.placed) {
+            wishes.placed.extend(unshared);
             return Err(diags);
         }
         let program = match finish::finish(&mut c, loaded.std_modules.clone()) {

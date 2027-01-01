@@ -50,9 +50,11 @@ impl<'a> Checker<'a> {
         let mut values = values.into_iter();
         let Some(o) = values.next() else { return TExpr::error(span) };
         let ty = self.concrete(o.ty);
-        let o = match self.t.get(ty) {
-            TyK::Optional(t) => unwrap(o, t, true),
-            _ => o,
+        // `getattr(p, name, 0)` and `hasattr(p, name)` for a `p` that may be none
+        let asks = what == Attrs::Has || values.len() == 2;
+        let (o, there) = match self.t.get(ty) {
+            TyK::Optional(t) => (unwrap(o.clone(), t, !asks), asks.then(|| not(is_none(o)))),
+            _ => (o, None),
         };
         if self.t.open_var(ty).is_some() && self.put_off(ty, span) {
             return TExpr::error(span);
@@ -74,6 +76,7 @@ impl<'a> Checker<'a> {
             (Attrs::Get, Some(key), Some(other)) => {
                 let other = self.coerce(other, json, &Why::Value);
                 let has = run(self, Attrs::Has, vec![key.clone()]);
+                let has = there.into_iter().chain([has]).reduce(and).unwrap_or(boolean(false, span));
                 let x = run(self, Attrs::Get, vec![key]);
                 if matches!(x.kind, TK::Error) {
                     return x;
@@ -84,7 +87,10 @@ impl<'a> Checker<'a> {
                 let x = self.coerce(x, json, &Why::Value);
                 run(self, Attrs::Set, vec![key, x])
             }
-            (_, key, _) => run(self, what, key.into_iter().collect()),
+            (_, key, _) => {
+                let x = run(self, what, key.into_iter().collect());
+                there.into_iter().chain([x]).reduce(and).unwrap_or(boolean(false, span))
+            }
         };
         block(out, r)
     }

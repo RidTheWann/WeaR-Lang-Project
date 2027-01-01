@@ -26,6 +26,45 @@ pub fn module(body: &mut Block) {
     scope(body, true, &mut count);
 }
 
+/// `for f in (one, two): print(f(5))` and then `def f(x)`, or `f = None` in front of it: the variable gets a name of its own.
+/// Before `outlive.rs`, for which the calls of the function would be uses of the variable.
+pub fn variables_first(b: &mut Block) {
+    let mut count = 0;
+    first(b, &mut count);
+}
+
+fn first(b: &mut Block, count: &mut usize) {
+    for j in 1..b.len() {
+        let StmtKind::Func(f) = &b[j].kind else { continue };
+        let n = f.name.name.clone();
+        let is_def = |s: &Stmt| matches!(&s.kind, StmtKind::Func(f) if f.name.name == n);
+        let Some(i) = b[..j].iter().position(|s| gives(s, &n)).filter(|i| !is_def(&b[*i])) else { continue };
+        let own = |s: &Stmt| !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_));
+        if b[i..j].iter().any(is_def) || b[i..j].iter().any(|s| !own(s) && mentions_inside(s, &n)) {
+            continue;
+        }
+        *count += 1;
+        let new: Name = format!("{n}{MARK}v{count}").into();
+        b[i..j].iter_mut().filter(|s| own(s)).for_each(|s| everywhere(std::slice::from_mut(s), &n, &new));
+    }
+    for s in b {
+        match &mut s.kind {
+            StmtKind::Func(f) => first(&mut Rc::make_mut(f).body, count),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| first(&mut Rc::make_mut(m).body, count)),
+            _ => {}
+        }
+    }
+}
+
+/// A function or a class uses the name of something outside.
+fn mentions_inside(s: &Stmt, n: &Name) -> bool {
+    match &s.kind {
+        StmtKind::Func(f) => scan::free_names(&f.params, &f.body).contains(n),
+        StmtKind::Class(c) => c.methods.iter().any(|m| scan::free_names(&m.params, &m.body).contains(n)),
+        _ => false,
+    }
+}
+
 /// The code of one function or of the module, then the functions in it.
 fn scope(b: &mut Block, top: bool, count: &mut usize) {
     for n in replaced(b, top, count) {

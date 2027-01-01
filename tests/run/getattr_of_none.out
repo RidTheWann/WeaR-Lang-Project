@@ -1,0 +1,10 @@
+[true, false] [1, -1] [1, 'none']
+[false, false] [0, 0]
+1 none false true
+no
+yes 1
+2
+'NoneType' object has no attribute 'x'
+hi
+[true, false] [1, -1]
+2 0 false

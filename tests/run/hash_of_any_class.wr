@@ -1,0 +1,37 @@
+# Objects made through a table of classes as elements of sets and keys of dicts
+from dataclasses import dataclass
+@dataclass(frozen=True)
+class Lit:
+    v: int
+@dataclass(frozen=True)
+class Name:
+    id: str
+@dataclass(frozen=True)
+class Add:
+    a: object
+    b: object
+class Plain:
+    def __init__(self, n): self.n = n
+L, N = Lit, Name
+def key(i):
+    if i % 2: return L(1)
+    return N("x")
+print(len({key(i) for i in range(6)}))
+table = {}
+for i in range(5):
+    table[key(i)] = table.get(key(i), 0) + 1
+print(table, N("x") in table, Lit(1) in table, Lit(2) in table)
+kinds = {"lit": Lit, "plain": Plain}
+p = kinds["plain"](1)
+q = kinds["plain"](1)
+r = kinds["lit"](1)
+s = kinds["lit"](1)
+print(len({p, q}), len({r, s}), len({p, q, r, s, p}), p == q, r == s, p == r)
+xs = [r, p, s]
+print(xs.index(s), xs.count(r), s in [p, r], q in xs)
+@dataclass
+class Mut:
+    v: int
+mk = [Mut, Lit]
+m = [mk[0](1), mk[0](1), mk[1](1)]
+print(m[0] == m[1], m[0] == m[2], m[1] in m)
