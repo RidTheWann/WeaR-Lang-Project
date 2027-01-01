@@ -10,6 +10,8 @@
 //!
 //! `timer.f` is a copy of `timer` made for the parameters of `f`, so that its inner
 //! `def wrapper(*args, **kwargs)` gets parameters with types.
+//!
+//! A function with `*args` or `**options` of its own stays as it is: `f = timer(f)` stands behind it.
 
 use crate::modules::{ModId, Parsed};
 use crate::rebind::MARK;
@@ -1681,8 +1683,7 @@ impl Pass<'_> {
             (p.ty.is_none() || open) && !(*i == 0 && has_self)
         });
         // `@register("sum", kind="math")` that only keeps the function: a call behind the function does the same.
-        let options = calls.iter().any(|(_, t)| matches!(t, Target::Func(g, ..) if g.params.iter().any(|p| p.rest)));
-        if keeps && (options || f.params.iter().any(|p| p.star || p.rest)) {
+        if keeps {
             let mut own = f;
             own.decorators = outer.into_iter().chain(inner).collect();
             out.push(stmt(StmtKind::Func(Rc::new(own)), span));

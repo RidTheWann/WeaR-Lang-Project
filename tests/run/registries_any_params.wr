@@ -1,0 +1,49 @@
+# Decorators that only keep functions, which are called later with any number of arguments
+from typing import Callable, Any, Optional
+class EventBus:
+    def __init__(self): self.handlers: dict[str, list[Callable]] = {}
+    def on(self, name):
+        def deco(fn):
+            self.handlers.setdefault(name, []).append(fn)
+            return fn
+        return deco
+    def emit(self, name, *args, **kwargs):
+        return [h(*args, **kwargs) for h in self.handlers.get(name, [])]
+bus = EventBus()
+@bus.on("add")
+def add(a, b=10): return a + b
+@bus.on("add")
+def show(a, b=0, *rest, sep=","): return sep.join(map(str, [a, b, *rest]))
+@bus.on("quit")
+def bye(): return "bye"
+print(bus.emit("add", 1, 2), bus.emit("add", 1), bus.emit("quit"), bus.emit("none"))
+print(bus.emit("add", 1, b=5), add(1), show(1, 2, 3, sep="-"))
+COMMANDS: dict[str, Callable[..., Any]] = {}
+def command(fn=None, *, name=None):
+    def reg(f):
+        COMMANDS[name or f.__name__] = f
+        return f
+    return reg if fn is None else reg(fn)
+@command
+def hello(who="world"): return f"hello {who}"
+@command(name="sum")
+def total(*xs): return sum(xs)
+@command(name="up")
+def upper(s: str) -> str: return s.upper()
+def run(line):
+    name, *args = line.split()
+    f = COMMANDS.get(name)
+    if f is None: return "unknown " + name
+    return f(*args)
+for line in ["hello", "hello bob", "up abc", "nope"]: print(run(line))
+print(COMMANDS["sum"](1, 2, 3), sorted(COMMANDS))
+def apply_all(fs, x):
+    for f in fs: x = f(x)
+    return x
+print(apply_all([str, len, lambda n: n + 0.5], 12345))
+class Money:
+    def __init__(self, v, cur="EUR"): self.v, self.cur = v, cur
+    def conv(self, rates={"EUR": 1.0, "USD": 1.1}, to="USD"): return round(self.v * rates[to], 2)
+print(Money(10).conv(), Money(10).conv(to="EUR"), Money(3, "X").cur)
+def opt(f: Optional[Callable[[int], int]] = None): return f(3) if f else -1
+print(opt(), opt(lambda x: x * 2), opt(abs))

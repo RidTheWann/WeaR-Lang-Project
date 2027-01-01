@@ -605,6 +605,9 @@ pub struct Checker<'a> {
     changed_later: Option<HashSet<Span>>,
     /// A function value is called in a way that only an object with `__call__` allows.
     pub wants_callables: bool,
+    /// Places and types of `*args` and `**options` of local functions, see `is_rest`.
+    rest_places: HashSet<Span>,
+    rest_types: HashSet<Ty>,
     /// A function inside another one needs the `**options` that the parser has dropped, see `ParseOptions::keep_names`.
     pub wants_names: bool,
     pub globals: Vec<GlobState>,
@@ -802,6 +805,8 @@ impl<'a> Checker<'a> {
             may_share: false,
             changed_later: None,
             wants_callables: false,
+            rest_places: HashSet::new(),
+            rest_types: HashSet::new(),
             wants_names: false,
             late_none: HashSet::new(),
             outside: vec![],

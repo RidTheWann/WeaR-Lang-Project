@@ -1644,6 +1644,15 @@ impl<'a> Checker<'a> {
         for (i, (a, p)) in args.iter().zip(&ps).enumerate() {
             let x = self.av(&a.value, Some(*p));
             let x = self.require_value(x);
+            if self.is_rest(*p) && self.apart(x.ty, *p) {
+                self.wants_callables |= !self.strict;
+                self.err(
+                    x.span,
+                    format!("`{name}` may be a function with `*args`: as a value it takes a list for them"),
+                    format!("`{name}` mungkin fungsi dengan `*args`: sebagai nilai ia menerima sebuah list untuk itu"),
+                );
+                continue;
+            }
             self.note_misfit(x.ty, *p);
             self.note_wrong_argument(f.ty, x.ty, *p);
             out.push(self.coerce(x, *p, &Why::Arg { func: name.into(), param: (i + 1).to_string().into() }));
@@ -1655,6 +1664,19 @@ impl<'a> Checker<'a> {
             _ => TK::CallClosure(f.boxed(), out),
         };
         block(setup, TExpr::new(kind, r, span))
+    }
+
+    /// The parameter type `p` of a function value may be that of `*args`: one argument must not be taken for the list.
+    fn is_rest(&mut self, p: Ty) -> bool {
+        if self.rest_types.contains(&p) {
+            return true;
+        }
+        if self.rest_places.is_empty() {
+            return false;
+        }
+        let p = self.t.zonk(p);
+        let places: Vec<Ty> = self.sites.iter().filter(|s| s.0.2 == 0 && self.rest_places.contains(&s.0.1)).map(|s| s.1).collect();
+        places.into_iter().any(|t| self.t.zonk(t) == p)
     }
 
     /// Calls a closure that is a local function: names and defaults of its parameters count.

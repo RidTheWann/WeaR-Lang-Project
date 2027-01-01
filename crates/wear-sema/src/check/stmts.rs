@@ -212,6 +212,10 @@ impl<'a> Checker<'a> {
                         Some(te) if !super::calls::any_values(p) => self.lower_type(te),
                         _ => self.open(p.name.span, 0),
                     });
+                    if p.star || p.rest {
+                        self.rest_places.insert(p.name.span);
+                        self.rest_types.extend(params.last().filter(|_| p.ty.is_some() && !super::calls::any_values(p)));
+                    }
                 }
                 let ret = self.local_ret(f, self.trace());
                 let ty = self.t.func(params, ret);
