@@ -58,8 +58,11 @@ fn is_with(value: &Expr) -> bool {
 
 /// `except:` and `except BaseException:` catch `SystemExit` and `KeyboardInterrupt`, too.
 fn takes_all(h: &Handler) -> bool {
-    let is_base = |t: &ast::TypeExpr| matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "BaseException"));
-    h.types.is_empty() || h.types.iter().any(is_base)
+    h.types.is_empty() || h.types.iter().any(is_base_exception)
+}
+
+fn is_base_exception(t: &ast::TypeExpr) -> bool {
+    matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "BaseException"))
 }
 
 fn st(kind: TS, span: Span) -> TStmt {
@@ -2058,7 +2061,8 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// `SystemExit` and `KeyboardInterrupt`, if something in the program can raise them.
+    /// What `except Exception` lets pass: `SystemExit` and `KeyboardInterrupt`, if something in the program can raise them, and
+    /// `class Abort(BaseException)`.
     fn exit_classes(&mut self) -> Vec<Ty> {
         let mut names = self.loaded.exits.clone();
         // It comes out of every `yield` of an asynchronous generator, without being named anywhere.
@@ -2067,7 +2071,11 @@ impl<'a> Checker<'a> {
             names.push("GeneratorExit");
         }
         let known = names.iter().filter_map(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty));
-        known.collect::<Vec<_>>().into_iter().map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
+        let own = (0..self.d.types.len() as u32).map(DeclId).filter(|d| {
+            let t = self.d.ty(*d);
+            !self.is_std_mod(t.module) && t.generics.is_empty() && t.base.is_some_and(is_base_exception)
+        });
+        known.chain(own).collect::<Vec<_>>().into_iter().map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
     }
 
     fn raise_stmt(&mut self, e: Option<&'a Expr>, cause: Option<&'a Expr>, span: Span) -> TBlock {
@@ -2258,8 +2266,9 @@ impl<'a> Checker<'a> {
         let mut parts: Vec<(Vec<Ty>, VarId, TBlock)> = vec![];
         let mut covered: Vec<Ty> = vec![];
         let exits = self.exit_classes();
-        // An `except Exception` did not take these; a handler that does can stand before all others.
+        // An `except Exception` did not take these; a handler that does can stand before it, at `place`.
         let mut left_out: Vec<Ty> = vec![];
+        let mut place = 0;
         for (h, block) in &handlers {
             self.cx().flow = middle.clone();
             let mut types = vec![];
@@ -2318,6 +2327,7 @@ impl<'a> Checker<'a> {
             let (late, rest): (Vec<Ty>, Vec<Ty>) = left_out.iter().partition(|x| is_late(x));
             left_out = rest;
             if late.is_empty() && types.contains(&base) && !takes_all(h) {
+                place = parts.len();
                 left_out = exits.iter().copied().filter(|x| !covered.iter().any(|c| self.is_subtype(*x, *c))).collect();
             }
             covered.extend(&fresh);
@@ -2348,11 +2358,21 @@ impl<'a> Checker<'a> {
             if !fresh.is_empty() {
                 match late[..] {
                     [] => parts.push((types, v, b)),
-                    _ => parts.insert(0, (late, v, b)),
+                    _ => {
+                        parts.insert(place, (late, v, b));
+                        place += 1;
+                    }
                 }
             }
         }
         self.cx().ended.pop();
+        // `except Stopped`, a subclass of `class Abort(BaseException)`, may stand in front of the `except Exception`.
+        let (of_library, own): (Vec<Ty>, Vec<Ty>) = left_out.iter().partition(|x| self.d_of(**x).is_some_and(|d| self.is_std_mod(self.d.ty(d).module)));
+        for x in own {
+            let v = self.new_var("e", x, span, VarKind::Temp);
+            let again = st(TS::Raise(TExpr::new(TK::Var(v), x, span)), span);
+            parts.insert(place, (vec![x], v, vec![again]));
+        }
         // A handler for more than its class, as `except:` after `except Exception`, needs the wider variable.
         let wide = parts.iter().any(|(types, v, _)| types.len() > 1 || self.t.zonk(self.var_ty(*v)) != self.t.zonk(types[0]));
         let mut catches = if wide {
@@ -2360,7 +2380,7 @@ impl<'a> Checker<'a> {
         } else {
             parts.into_iter().map(|(t, v, body)| TCatch { class: t[0], var: Some(v), body }).collect()
         };
-        for x in left_out {
+        for x in of_library {
             let v = self.new_var("e", x, span, VarKind::Temp);
             let again = st(TS::Raise(TExpr::new(TK::Var(v), x, span)), span);
             catches.insert(0, TCatch { class: x, var: Some(v), body: vec![again] });
