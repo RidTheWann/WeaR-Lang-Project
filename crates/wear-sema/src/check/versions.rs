@@ -136,7 +136,10 @@ impl<'a> Checker<'a> {
             };
             let x = self.require_value(x);
             let x = match (&p.default, &g.value) {
-                (Some(d), Some(value)) => self.or_default(value, x, &mut Some(ty), &why, |s, w| s.expr(d, w)),
+                (Some(d), Some(value)) => self.or_default(value, x, &mut Some(ty), &why, |s, w| match s.resolve(&default_name(def, p)) {
+                    Res::Var(v) => s.read_var(v, span, false),
+                    _ => s.expr(d, w),
+                }),
                 _ => x,
             };
             if g.value.is_some() {

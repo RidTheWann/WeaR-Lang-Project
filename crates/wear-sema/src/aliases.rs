@@ -115,7 +115,11 @@ fn function(params: &[Param], body: &Block, found: &mut Aliases, fields: &mut dy
     let mut o = Order::default();
     params.iter().for_each(|p| o.sources.unknown(&p.name.name));
     o.block(body);
-    o.keep_placed(params, body, found);
+    // Others see these: the caller, other functions.
+    let mut seen = mentioned_inside(body);
+    seen.extend(scan::free_names(params, body));
+    seen.extend(params.iter().map(|p| p.name.name.clone()));
+    o.keep_placed(&seen, found);
     fields(&mut o);
     found.ways.extend(o.ways.drain());
     found.last.extend(o.last.drain());
@@ -137,7 +141,8 @@ fn function(params: &[Param], body: &Block, found: &mut Aliases, fields: &mut dy
                 What::Used(span, true) if inner.contains(name) || changed(events, e.at, &e.blocks).is_some() => _ = found.changed_later.insert(*span),
                 What::Also(other, span) => {
                     let Some(at) = o.events.get(other).and_then(|o| changed(o, e.at + 1, &e.blocks)) else { continue };
-                    if events.iter().any(|e| e.at > at && matches!(e.what, What::Used(..))) && name != other {
+                    let used = seen.contains(name) || events.iter().any(|e| e.at > at && matches!(e.what, What::Used(..)));
+                    if used && name != other {
                         found.changed_later.insert(*span);
                     }
                 }
@@ -170,11 +175,7 @@ fn each_inner(b: &Block, f: &mut dyn FnMut(&[Param], &Block)) {
 
 impl Order {
     /// Those of `placed` whose variable or field is used again afterwards.
-    fn keep_placed(&mut self, params: &[Param], body: &Block, found: &mut Aliases) {
-        // Others see these: the caller, other functions.
-        let mut seen = mentioned_inside(body);
-        seen.extend(scan::free_names(params, body));
-        seen.extend(params.iter().map(|p| p.name.name.clone()));
+    fn keep_placed(&mut self, seen: &HashSet<Name>, found: &mut Aliases) {
         for (name, events) in &self.events {
             for e in events {
                 let What::Used(span, _) = &e.what else { continue };

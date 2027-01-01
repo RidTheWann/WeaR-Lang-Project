@@ -1,0 +1,15 @@
+# The same without `@`.
+def compose(ds, f):
+    for d in reversed(ds): f = d(f)
+    return f
+def plus(fn): return lambda x: fn(x) + 1
+def times(fn): return lambda x: fn(x) * 10
+def idn(x): return x
+print(compose([plus, times], idn)(3))
+def compose3(*ds):
+    def go(f):
+        for d in ds: f = d(f)
+        return f
+    return go
+print(compose3(plus, times)(idn)(3))
+print(compose3(plus, times)(lambda x: x)(3))

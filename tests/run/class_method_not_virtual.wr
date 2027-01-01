@@ -1,0 +1,12 @@
+# `Base.area(o)` runs the method of `Base` with its own default value, whatever the class of `o` is.
+class B:
+    def area(self, k=1): return f"B{k}"
+    def name(self): return "b"
+    def both(self): return self.name() + self.area()
+class K(B):
+    def area(self, k=2): return f"K{k}"
+    def name(self): return "k"
+b = K()
+print(B.area(b), B.area(b, 5), b.area(), K.area(b), B.both(b), B.name(b))
+for o in [B(), K()]: print(B.area(o), B.name(o), o.name())
+print([B.name(o) for o in (B(), K())], list(map(B.name, [B(), K()])))

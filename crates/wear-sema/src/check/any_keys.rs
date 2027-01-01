@@ -218,7 +218,9 @@ impl<'a> Checker<'a> {
             None if name == "count" => int_lit(0, span),
             None => TExpr::new(TK::None, NONE_T, span),
         };
-        let other = self.coerce(other, found.ty, &Why::Value);
+        // `print(names.get(tok, tok))` has made a text of what was found, see `other_default`.
+        let as_text = self.cxr().as_text == Some(span) && self.t.get(found.ty) == TyK::Str;
+        let other = if as_text { self.to_str(other) } else { self.coerce(other, found.ty, &Why::Value) };
         let ty = found.ty;
         Ok(block(setup, TExpr::new(TK::Cond(is_none(key).boxed(), other.boxed(), found.boxed()), ty, span)))
     }

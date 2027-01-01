@@ -29,7 +29,7 @@ impl<'a> Checker<'a> {
     /// `o.name(...)` where `f`, the method that the type of `o` has, has other forms in classes below. `Err`: it has none.
     pub(super) fn call_forms(&mut self, o: TExpr, f: FnId, owner: Ty, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Result<TExpr, (TExpr, Vec<CallArg<'a>>)> {
         let ty = self.t.zonk(o.ty);
-        if !self.is_class(ty) || !self.has_forms(ty, f) {
+        if self.itself_at == Some(span) || !self.is_class(ty) || !self.has_forms(ty, f) {
             return Err((o, args));
         }
         let forms = self.forms(ty, f, &args);

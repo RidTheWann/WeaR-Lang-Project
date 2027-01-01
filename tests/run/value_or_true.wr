@@ -1,0 +1,16 @@
+# `opts[k] = v or True` keeps the text.
+import shlex
+def parse(line):
+    args, opts = [], {}
+    for p in line.split():
+        if p.startswith("--"):
+            k, _, v = p[2:].partition("=")
+            opts[k] = v or True
+        else: args.append(p)
+    return args, opts
+a, o = parse("milk --prio=high --urgent")
+print(a, o, o.get("urgent"), o.get("prio", "mid"))
+opts = {}
+opts["k"] = "" or True
+opts["j"] = "x" or True
+print(opts)

@@ -1,0 +1,14 @@
+5 5 true
+5
+3 none false
+KeyError 3
+y none false
+KeyError 'y'
+- false gone
+b true b
+- false gone
+- false gone
+true
+false
+{'z'}
+0

@@ -3248,14 +3248,24 @@ impl<'a> Checker<'a> {
             // Reported already, or not known in this round: a bool would fix the wrong type.
             return TExpr::error(span);
         }
-        if matches!(self.t.get(ty), TyK::Bool) && (!as_text || shown) {
+        // `name and len(name) > 3` is only true or false: an empty name counts as false. But `text or True` gives the text.
+        let plain = is_and || self.cxr().env.is_std || matches!(self.t.get(tx), TyK::Bool | TyK::Unit);
+        if matches!(self.t.get(ty), TyK::Bool) && (!as_text && plain || shown) {
             let (x, y) = (self.truthy(x), self.truthy(y));
             return TExpr { span, ..if is_and { and(x, y) } else { or(x, y) } };
         }
-        if self.t.get(tx) == TyK::Bool && matches!(self.t.get(ty), TyK::Unit | TyK::Never | TyK::NoneT) && !as_text {
-            // `ready and start()`
+        let gives_none = matches!(self.t.get(ty), TyK::Unit | TyK::NoneT) && self.lenient();
+        if self.t.get(tx) == TyK::Bool && matches!(self.t.get(ty), TyK::Unit | TyK::Never | TyK::NoneT) && !gives_none && !as_text {
+            // `ready or stop()`
             return as_bool(self);
         }
+        // `ready and start()` is false or none.
+        let (y, ty) = match self.t.get(ty) {
+            TyK::Unit if gives_none && self.t.get(tx) == TyK::Bool => {
+                (block(vec![TStmt { kind: TS::Expr(y), span }], TExpr::new(TK::None, NONE_T, span)), NONE_T)
+            }
+            _ => (y, ty),
+        };
         if self.t.get(tx) == TyK::Unit {
             // `print(x) or y`: a call without a result gives none.
             return if is_and { x } else { block(vec![TStmt { kind: TS::Expr(x), span }], y) };
@@ -3419,10 +3429,13 @@ impl<'a> Checker<'a> {
         }
         let (x, y) = (self.branch_value(x, ty), self.branch_value(y, tx));
         let known = want.filter(|w| !self.t.has_vars(*w) && self.t.get(*w) != TyK::Unit);
+        // A function with `return None` has the result `T?`, and only `T` is inferred.
+        let place = known.map(|w| if let TyK::Optional(t) = self.t.get(w) { t } else { w });
+        let fits = |t: Ty, w: Ty, inner: Ty| [w, inner].iter().any(|w| self.t.shallow(t) == self.t.shallow(*w)) || w != inner && self.t.get(t) == TyK::NoneT;
         let common = match known {
             Some(w) if self.is_json(w) => Some(w),
             // The place that expects it may still become wider.
-            Some(w) if [x.ty, y.ty].iter().any(|t| self.t.shallow(*t) != self.t.shallow(w)) && self.is_inferred(w) => {
+            Some(w) if place.is_some_and(|i| [x.ty, y.ty].iter().any(|t| !fits(*t, w, i)) && (self.is_inferred(w) || self.is_inferred(i))) => {
                 Some(self.join_types(x.ty, y.ty).or_else(|| self.mixed(x.ty, y.ty, span)).unwrap_or(w))
             }
             // `row[i] = row[i] / 2 if ok else 0`: the caller may have to give a list of floats.

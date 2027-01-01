@@ -1841,6 +1841,8 @@ impl<'a> Checker<'a> {
             Err(call) => call,
         };
         let (name, args) = self.none_default(ty, name, args);
+        let asked = matches!(name, "group" | "__getitem__") && args.len() == 1 && self.asked_none.contains(&span);
+        let name = if asked && self.find_method(ty, "__group_or_none", None).is_some() { "__group_or_none" } else { name };
         let args = match self.other_default(&o, ty, name, args, want, span) {
             Ok(x) => return x,
             Err(args) => args,

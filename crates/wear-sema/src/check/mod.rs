@@ -719,6 +719,8 @@ pub struct Checker<'a> {
     joined: u32,
     /// The call `super().f()` that is checked now.
     pub super_at: Option<Span>,
+    /// The call `Base.area(o)`: that method of `Base` runs, whatever the class of `o` is.
+    pub itself_at: Option<Span>,
     /// Modules where values of several types meet, see `modules::mix`.
     pub wants_mix: std::collections::BTreeSet<ModId>,
     /// Parameters without a type that get dicts or lists: (with elements of a plain type, of any kind).
@@ -778,6 +780,8 @@ pub struct Checker<'a> {
     cls: Option<Ty>,
     /// Defaults of fields that would never end, see `defaults.rs`.
     pub endless_defaults: HashSet<Span>,
+    /// Calls whose value the program compares with none, see `asked_none.rs`.
+    asked_none: HashSet<Span>,
     /// Defaults that are being checked, each with the function it is checked in.
     defaults: Vec<(usize, Span)>,
     /// The same around the function that is being checked, which runs later.
@@ -817,6 +821,13 @@ impl<'a> Checker<'a> {
         self.gives_none = last.gives_none;
         self.nested = last.nested;
         self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
+    }
+
+    pub fn find_asked(&mut self) {
+        if !self.strict && self.loaded.mods.iter().any(|m| m.is_std && m.name == "re") {
+            let mods = self.loaded.mods.iter().filter(|m| !m.is_std);
+            mods.for_each(|m| crate::asked_none::places(&m.ast.body, &mut self.asked_none));
+        }
     }
 
     pub fn find_numbers(&mut self) {
@@ -940,6 +951,7 @@ impl<'a> Checker<'a> {
             float_lists: vec![],
             joined: 0,
             super_at: None,
+            itself_at: None,
             wants_mix: Default::default(),
             kinds: HashMap::new(),
             any_kind: HashSet::new(),
@@ -965,6 +977,7 @@ impl<'a> Checker<'a> {
             closing: false,
             cls: None,
             endless_defaults: HashSet::new(),
+            asked_none: HashSet::new(),
             defaults: vec![],
             outer_defaults: vec![],
             nested: HashMap::new(),
