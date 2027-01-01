@@ -169,6 +169,21 @@ impl Unions {
             }
         }
         body.extend(made);
+        for g in &self.groups[m] {
+            let in_group = |c: &ClassDef| g.contains(&root(&c.name.name, &known));
+            let members = known.values().filter(|c| in_group(c));
+            let sets = members.flat_map(|c| &c.methods).map(|m| &m.name.name).filter(|n| n.starts_with(crate::attr_hooks::SET)).cloned().collect::<BTreeSet<_>>();
+            if sets.is_empty() {
+                continue;
+            }
+            for s in &mut body {
+                if let StmtKind::Class(c) = &mut s.kind {
+                    if g.contains(&c.name.name) {
+                        crate::attr_hooks::plain_sets(Rc::make_mut(c), &sets);
+                    }
+                }
+            }
+        }
         if !l.mods[m].unions {
             l.mods[m].ast.body = body;
             return;
@@ -320,7 +335,7 @@ fn mentions_union(s: &Stmt) -> bool {
 
 /// Calls `f` for every type in a block, inner ones first. `change`: functions and classes are copied if they
 /// contain a union.
-fn each_type(b: &mut Block, change: bool, f: &mut dyn FnMut(&mut TypeExpr)) {
+pub fn each_type(b: &mut Block, change: bool, f: &mut dyn FnMut(&mut TypeExpr)) {
     for s in b {
         if change && !mentions_union(s) {
             continue;

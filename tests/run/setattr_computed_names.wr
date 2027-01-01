@@ -1,0 +1,61 @@
+# setattr, getattr and hasattr with computed names go through __setattr__ and __getattr__ of the class
+class Put:
+    def __init__(self): self.__dict__["_d"] = {}
+    def __setattr__(self, k, put): self._d[k] = put
+    def __getattr__(self, k): return self._d[k]
+put = Put()
+for k in ["a", "b"]: setattr(put, k, 1)
+print(put.a)
+
+class Bag:
+    def __init__(self): self.__dict__["_d"] = {}
+    def __setattr__(self, k, bag): self._d[k] = bag
+    def __getattr__(self, k): return self._d[k]
+bag = Bag()
+bag.__setattr__("a", 1)
+for k in ["b", "c"]: bag.__setattr__(k, 2)
+print(bag.a, bag.__getattr__("b"))
+class Log:
+    def __init__(self, **kw):
+        for k, v in kw.items(): setattr(self, k, v)
+    def __setattr__(self, name, value):
+        print("set", name, value)
+        super().__setattr__(name, value)
+x = Log(a=1, b="two")
+print(x.a, x.b)
+class Ro:
+    def __init__(self, **kw):
+        for k, v in kw.items(): setattr(self, k, v)
+        self.done = True
+    def __setattr__(self, name, value):
+        if name.startswith("_"): raise AttributeError("private " + name)
+        self.__dict__[name] = value
+x = Ro(a=1, b="two")
+print(x.a, x.b, x.done)
+for n in ["a", "_z"]:
+    try: setattr(x, n, 5)
+    except AttributeError as e: print(e)
+print(x.a)
+class Opts:
+    def __init__(self, data): self.data = data
+    def __getattr__(self, name):
+        if name in self.data: return self.data[name]
+        raise AttributeError("no " + name)
+opts = Opts({"host": "h", "port": 80})
+for n in ["host", "port", "nope", "data"]:
+    print(n, getattr(opts, n, None))
+for n in ["host", "nope"]:
+    print(n, hasattr(opts, n))
+    try: print(getattr(opts, n))
+    except AttributeError as e: print("E", e)
+print(opts.host, opts.port)
+class Checked:
+    def __init__(self): self.n = 1; self.kind = "ch"
+    def __setattr__(self, name, value):
+        if name == "n" and value < 0: raise ValueError("negative")
+        object.__setattr__(self, name, value)
+ch = Checked()
+for k, v in [("n", 5), ("kind", "z"), ("n", -1)]:
+    try: setattr(ch, k, v)
+    except ValueError as e: print("bad", e)
+print(ch.n, ch.kind)

@@ -680,7 +680,7 @@ def __greatest(xs, key, other):
         return other[0]
 
 # A list of circles as a list of shapes; `other` only tells the type.
-def __as_items_of[T, U](xs: list[U], other: list[T]) -> list[T]:
+def __as_items_of[T](xs, other: list[T]) -> list[T]:
     return [x for x in xs]
 
 # The values of the members of an `IntEnum` or `StrEnum`.
@@ -1620,6 +1620,9 @@ def __raise_overflow(text: str):
 def __raise_runtime(text: str): raise RuntimeError(text)
 # For mistakes of the program text that a `try` waits for, see `check/expected.rs`. So is `__raise_type`.
 def __raise_attribute(text: str): raise AttributeError(text)
+# `of_class`: the value is the class `owner`.
+def __raise_lacks(of_class: bool, owner: str, kind: str, name: str):
+    raise AttributeError(f"type object '{owner}' has no attribute '{name}'" if of_class else f"'{kind}' object has no attribute '{name}'")
 def __raise_name(text: str): raise NameError(text)
 # `return NotImplemented` in the method of an operator, see `refusal.rs`.
 def __no_operator(sign: str, a: str, b: str) -> TypeError:
@@ -2244,7 +2247,7 @@ def __attr_of(methods, name: str):
 def __data_value(x):
     if __has_method(x, "__tuple__"):
         return x
-    elif __has_method(x, "__is_data"):
+    elif __may_be_data(x):
         return __asdict(x)
     elif x is list:
         return [__data_value(v) for v in x]
@@ -2259,7 +2262,7 @@ def __data_value(x):
 def __tuple_value(x):
     if __has_method(x, "__tuple__"):
         return x
-    elif __has_method(x, "__is_data"):
+    elif __may_be_data(x):
         return __astuple(x)
     elif x is list:
         return [__tuple_value(v) for v in x]
@@ -2272,6 +2275,9 @@ def __tuple_value(x):
 def __short_name(name: str) -> str:
     at = name.find("[")
     return name if at < 0 else name[:at]
+
+# `_Node` of `Stack._Node`, a class in the body of another
+def __last_name(name: str) -> str: return name[name.rfind(".") + 1:]
 
 # -------------------------------------------------------------------- with
 

@@ -1,0 +1,12 @@
+set a
+set pen
+set pos
+set f
+red (0, 0) 3
+b [3] 10 {'b': 3} 3.0 (0, 0) true 20
+w [3] 10 {'w': 3} 3.0 (0, 0) true 20
+p [3] 10 {'p': 3} 3.0 (0, 0) true 20
+['name', 'parent', 'items', 'meta', 'size', 'pos', 'w', 'size', 'w', 'parent', 'double', 'size']
+1 1
+set a
+1

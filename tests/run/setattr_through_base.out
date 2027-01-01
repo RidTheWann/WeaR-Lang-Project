@@ -1,0 +1,12 @@
+loud n 3
+9
+loud n 4
+4
+traced x 2
+traced tags []
+Spot(x=5, tags=['t'])
+traced x 5
+Shown(x=5, tags=['t'])
+['new', 'NEW'] 1
+a 9
+refused no 9 1

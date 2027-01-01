@@ -20,6 +20,9 @@ pub const CALL: &str = "__getattr__()";
 /// Whether `__getattr__` knows the name, for `hasattr`.
 pub const HAS: &str = "__hasattr__";
 
+/// In place of the name of an attribute: the method that takes any name.
+pub const ANY: &str = "*";
+
 /// The method for one attribute.
 pub fn hook(kind: &str, attr: &str) -> String {
     format!("{kind} {attr}")
@@ -50,6 +53,7 @@ impl Hook {
 /// Remembers the methods of a module before the other passes change `getattr` and `object.__setattr__`.
 /// They are only compiled as they are if the program calls them itself.
 pub fn take(body: &mut Block) -> Vec<Hook> {
+    hook_above(body);
     let mut out = vec![];
     for s in body {
         let StmtKind::Class(c) = &mut s.kind else { continue };
@@ -63,8 +67,63 @@ pub fn take(body: &mut Block) -> Vec<Hook> {
             let m = Rc::make_mut(m);
             m.span = m.name.span;
         }
+        if let Some(get) = Rc::make_mut(c).methods.iter().find(|m| is_hook(m) && &*m.name.name == GET) {
+            let asked = asked(ANY, get.name.span);
+            Rc::make_mut(c).methods.push(Rc::new(asked));
+        }
     }
     out
+}
+
+/// `shape.size = 3` has to call the `__setattr__` of a class below `Shape` as well. So `Shape` gets one that only sets.
+fn hook_above(body: &mut Block) {
+    let known: HashMap<Name, Rc<ClassDef>> = classes(body).map(|c| (c.name.name.clone(), c.clone())).collect();
+    let sets = |c: &ClassDef| c.methods.iter().any(|m| &*m.name.name == SET);
+    let frozen = |c: &ClassDef| c.decorators.iter().any(|d| matches!(&d.expr.kind, ExprKind::Call { args, .. } if args.iter().any(|a| a.name.as_ref().is_some_and(|n| &*n.name == "frozen"))));
+    let mut tops = BTreeSet::new();
+    for c in known.values().filter(|c| sets(c)) {
+        let above = |c: &Rc<ClassDef>| match &c.base.as_ref()?.kind {
+            TypeExprKind::Name { path, .. } if path.len() == 1 => known.get(&path[0].name).cloned(),
+            _ => None,
+        };
+        let line: Vec<Rc<ClassDef>> = std::iter::successors(above(c), above).take(known.len()).collect();
+        let top = line.last().filter(|_| !line.iter().any(|c| sets(c) || frozen(c)));
+        tops.extend(top.filter(|t| !t.is_struct).map(|t| t.name.name.clone()));
+    }
+    for s in body {
+        let StmtKind::Class(c) = &mut s.kind else { continue };
+        if tops.contains(&c.name.name) {
+            let at = c.name.span;
+            let params = ["self", "name", "value"].map(|n| crate::decorate::param(n, None, at)).into();
+            let set = call(attr_of(call(name("super", at), vec![], at), SET, at), vec![name("name", at), name("value", at)], at);
+            let set = Stmt { kind: StmtKind::Expr(set), span: at };
+            Rc::make_mut(c).methods.push(crate::decorate::method(SET, params, None, vec![set], at));
+        }
+    }
+}
+
+fn attr_of(obj: Expr, n: &str, span: Span) -> Expr {
+    Expr { kind: ExprKind::Attr { obj: obj.into(), name: ident(n, span), optional: false }, span }
+}
+
+/// `[Log(), Plain()]`, which get a common base class from the compiler: where `Log` has `__setattr__`, `t.size = 3` goes
+/// through a method of both. `others` is `Plain`, and `sets` are the compiled methods of `Log`.
+pub fn plain_sets(other: &mut ClassDef, sets: &BTreeSet<Name>) {
+    let at = other.name.span;
+    let mut fields = vec![];
+    other.methods.iter().for_each(|m| scan::init_fields(&m.body, &mut fields));
+    let mut own: BTreeSet<Name> = fields.into_iter().map(|f| f.0).collect();
+    own.extend(other.fields.iter().map(|f| f.name.name.clone()).chain(other.consts.iter().map(|c| c.0.name.clone())));
+    for n in own {
+        let key: Name = hook(SET, &n).into();
+        if !sets.contains(&key) || other.methods.iter().any(|m| m.name.name == key) {
+            continue;
+        }
+        let params = ["self", "value"].map(|n| crate::decorate::param(n, None, at)).into();
+        let place = attr_of(call(name("object", at), vec![name("self", at)], at), &n, at);
+        let set = Stmt { kind: StmtKind::Assign { targets: vec![place], value: name("value", at) }, span: at };
+        other.methods.push(crate::decorate::method(&key, params, None, vec![set], at));
+    }
 }
 
 /// Adds the methods for the names in the program.
@@ -72,7 +131,8 @@ pub fn run(l: &mut Loaded, hooks: Vec<Hook>, diags: &mut Vec<Diag>) {
     if hooks.is_empty() {
         return;
     }
-    let mut names = Names::default();
+    let of_program = l.mods.iter().filter(|m| !m.is_std).flat_map(|m| classes(&m.ast.body));
+    let mut names = Names { classes: of_program.map(|c| c.name.name.clone()).collect(), ..Names::default() };
     for m in l.mods.iter().filter(|m| !m.is_std) {
         names.block(&m.ast.body);
     }
@@ -265,6 +325,7 @@ struct Names {
     /// than in `x in xs`, `xs[i]`, `for x in xs` and `xs.items()`.
     loose: BTreeSet<Name>,
     stored: BTreeSet<Name>,
+    classes: BTreeSet<Name>,
 }
 
 impl Names {
@@ -309,8 +370,11 @@ impl Names {
 
     fn target(&mut self, t: &Expr) {
         match &t.kind {
-            ExprKind::Attr { name, .. } => {
-                self.set.insert(name.name.clone());
+            ExprKind::Attr { obj, name, .. } => {
+                // `Shape.count += 1` changes the class and asks no method.
+                if !matches!(&obj.kind, ExprKind::Name(n) if &**n == "cls" || self.classes.contains(n)) {
+                    self.set.insert(name.name.clone());
+                }
                 self.loosen(t);
             }
             ExprKind::Index { obj, .. } | ExprKind::Slice { obj, .. } => self.loosen(obj),
@@ -408,9 +472,11 @@ fn rebound(f: &FuncDef) -> bool {
     block(&f.body, key) || scan::plain_locals(&f.body, &[], false).contains_key(key)
 }
 
-/// `hasattr(x, "n")`: the method gives a value.
-fn asked(n: &Name, span: Span) -> FuncDef {
-    let get = call(attr("self", &ident(hook(GET, n), span), span), vec![], span);
+/// `hasattr(x, "n")`: the method gives a value. For [`ANY`] the name is a parameter.
+fn asked(n: &str, span: Span) -> FuncDef {
+    let key = (n == ANY).then_some("name");
+    let of: Name = if key.is_some() { GET.into() } else { hook(GET, n).into() };
+    let get = call(attr("self", &ident(of, span), span), key.iter().map(|k| name(k, span)).collect(), span);
     let give = |b: bool| Stmt { kind: StmtKind::Return(Some(Expr { kind: ExprKind::Bool(b), span })), span };
     let handler = Handler {
         types: vec![crate::decorate::named_type("AttributeError", span)],
@@ -420,7 +486,7 @@ fn asked(n: &Name, span: Span) -> FuncDef {
     };
     let body = vec![Stmt { kind: StmtKind::Expr(get), span }];
     let test = Stmt { kind: StmtKind::Try { body, handlers: vec![handler], orelse: None, finally: None }, span };
-    let params = vec![crate::decorate::param("self", None, span)];
+    let params = std::iter::once("self").chain(key).map(|p| crate::decorate::param(p, None, span)).collect();
     let m = crate::decorate::method(&hook(HAS, n), params, Some("bool"), vec![test, give(true)], span);
     (*m).clone()
 }

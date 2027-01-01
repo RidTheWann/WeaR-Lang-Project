@@ -490,7 +490,10 @@ impl<'a> Checker<'a> {
             }
         }
         match self.ctxs.iter().rposition(|c| c.first_site <= first) {
-            Some(c) => self.again_from(c, span),
+            Some(c) => {
+                self.outdated |= self.is_json(new);
+                self.again_from(c, span)
+            }
             // The code that created it is done: everything starts again.
             None => self.start_again = true,
         }

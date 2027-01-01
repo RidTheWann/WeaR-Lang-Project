@@ -79,7 +79,11 @@ pub enum Bi {
     Attrs(Attrs),
     DictOf,
     OwnAttrs(Attrs),
+    /// See [`crate::open_attrs::PUT`].
+    OwnPut,
     MoreOf,
+    /// The values in the body of a class that stood here, see `nested.rs`.
+    ClassBody,
 }
 
 pub const BUILTINS: &[(&str, Bi)] = &[
@@ -145,7 +149,9 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__own_get", Bi::OwnAttrs(Attrs::Get)),
     ("__own_set", Bi::OwnAttrs(Attrs::Set)),
     ("__own_has", Bi::OwnAttrs(Attrs::Has)),
+    (crate::open_attrs::PUT, Bi::OwnPut),
     (crate::open_attrs::GET_MORE, Bi::MoreOf),
+    (crate::nested::BODY, Bi::ClassBody),
 ];
 
 /// Everything one name can mean in a module. Variables and functions do not collide.
@@ -174,8 +180,11 @@ impl Entry {
         }
     }
 
-    /// `name` of the module or package this is.
+    /// `name` of the module or package this is, or the class `name` in the body of this class.
     pub fn member(&self, d: &Decls, name: &str) -> Option<Entry> {
+        if let Some(t) = self.ty.filter(|_| self.module.is_none()) {
+            return d.inner_class(t, name);
+        }
         let part = self.package.as_ref().and_then(|p| p.get(name));
         part.or_else(|| d.scopes[self.module?.0 as usize].get(name)).cloned()
     }
@@ -446,6 +455,7 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
         }
     }
     let mut d = c.d;
+    crate::inner_classes::replaced(&d, l, diags);
     let module = l.mods.iter().position(|m| m.is_std && m.name == "json").map(|m| ModId(m as u32));
     let json = module.and_then(|m| d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
     let sees = |s: &HashMap<Name, Entry>| s.values().any(|e| (e.module.is_some() && e.module == module) || e.ty == json);
@@ -814,6 +824,10 @@ impl<'a> Collector<'a, '_> {
                 TypeExprKind::Name { path, args } if &*path[path.len() - 1].name == "ClassVar" => Some(args.first()),
                 _ => None,
             });
+            // `name: ClassVar[str]` only says that the classes below have such a variable.
+            if class_var.is_some() && f.default.is_none() {
+                continue;
+            }
             // An annotated field without `__init__` is a parameter of the constructor. `Dog.legs` can
             // still tell its default if that is a literal.
             let is_literal = |e: &Expr| matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::None);
@@ -834,7 +848,12 @@ impl<'a> Collector<'a, '_> {
         }
         let mut consts = vec![];
         let own = c.consts.iter().map(|(name, ty, value)| (name, ty.as_ref(), value, true));
-        for (name, ty, value, is_const) in own.chain(shared) {
+        let mut all: Vec<_> = own.chain(shared).collect();
+        if all.iter().any(|(n, ..)| n.name.contains(crate::class_bodies::ONCE)) {
+            // In the order of the program: `n = len(items)` comes after `items = [1]`.
+            all.sort_by_key(|(_, _, value, _)| value.span.lo);
+        }
+        for (name, ty, value, is_const) in all {
             let g = GlobId(self.d.globals.len() as u32);
             self.d.globals.push(GlobDecl {
                 module: m,
@@ -843,7 +862,7 @@ impl<'a> Collector<'a, '_> {
                 is_const,
                 ty,
                 value: Some(value),
-                assigned_in_funcs: !is_const,
+                assigned_in_funcs: !is_const || crate::nested::is_inner(c),
             });
             consts.push((name.name.clone(), g));
         }
@@ -1230,6 +1249,29 @@ impl<'a> Decls<'a> {
             }
         }
         e
+    }
+
+    /// `_Node` in the body of the class `d` or of one above it, see `inner_classes.rs`.
+    pub fn inner_class(&self, d: DeclId, name: &str) -> Option<Entry> {
+        let line = std::iter::successors(Some(d), |c| self.ty(*c).base_decl).take(self.types.len());
+        line.into_iter().find_map(|c| self.own_inner(c, name)).cloned()
+    }
+
+    fn own_inner(&self, d: DeclId, name: &str) -> Option<&Entry> {
+        let t = self.ty(d);
+        self.scopes[t.module.0 as usize].get(&*format!("{}.{name}", t.name))
+    }
+
+    /// A class below `d` with a class `name` of its own.
+    pub fn replaces_inner(&self, d: DeclId, name: &str) -> Option<DeclId> {
+        let mut todo = self.ty(d).children.clone();
+        while let Some(c) = todo.pop() {
+            if self.own_inner(c, name).is_some() {
+                return Some(c);
+            }
+            todo.extend(&self.ty(c).children);
+        }
+        None
     }
 
     pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {

@@ -9,12 +9,16 @@
 mod advice;
 mod andor;
 mod attrs;
+mod by_class;
 mod calls;
+mod class_values;
+mod class_vars;
 mod classes;
 mod construct;
 mod coros;
 mod copying;
 mod data;
+mod data_class;
 mod dynamic;
 mod direct;
 mod errors;
@@ -35,6 +39,7 @@ mod late;
 mod lazy;
 mod mixed;
 mod ops;
+mod reflected;
 mod order;
 mod outcomes;
 mod patterns;
@@ -307,6 +312,9 @@ pub struct Ctx<'a> {
     pub next_loop: LoopCx,
     /// The expression that stands as a statement.
     pub alone: Option<Span>,
+    /// What has to run before and after the statement that is being checked, see `class_vars.rs`.
+    pub stmt_first: TBlock,
+    pub stmt_last: TBlock,
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
@@ -579,6 +587,9 @@ pub struct Checker<'a> {
     held_before: usize,
     /// A loop over a value of any kind took it for a list, see [`Checker::holds_steps`].
     missed_steps: bool,
+    /// Classes of the program that stand among values of any kind, and whether something has asked for them.
+    class_values: HashSet<DeclId>,
+    asked_class_values: bool,
     /// A method of a `Json` itself is wanted.
     plain_json: bool,
     held_known: (usize, Vec<Ty>),
@@ -627,6 +638,11 @@ pub struct Checker<'a> {
     changed_fields: Rc<HashSet<Name>>,
     /// Base classes of the program that get no objects of their own.
     unmade: HashSet<DeclId>,
+    /// Methods with other forms in classes below, see `by_class.rs`.
+    forms_known: HashMap<(DeclId, FnId), bool>,
+    /// Classes that such a call left out because there is no object, and those that an earlier pass has found objects of.
+    left_out: HashSet<DeclId>,
+    made_before: HashSet<DeclId>,
     /// Every `except` for an error that only the program itself can raise.
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
@@ -687,6 +703,8 @@ pub struct Checker<'a> {
     hints: HashMap<late::Site, late::Learned>,
     /// Places that keep ints and floats apart.
     numbers: crate::numbers::Numbers,
+    /// A place has become a `Json` in this round, and what was found out about others may depend on its old type.
+    outdated: bool,
     /// Number of arguments that function names used as values are called with.
     arities: HashMap<(u64, Span), usize>,
     /// What the functions that are done do besides returning a value.
@@ -730,10 +748,12 @@ impl<'a> Checker<'a> {
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
+        self.made_before = last.made_before;
         self.awake = last.awake;
         self.late_none = last.late_none;
         self.outside = last.outside;
         self.held_before = last.held_before;
+        self.class_values = last.class_values;
         self.gives_none = last.gives_none;
         self.nested = last.nested;
         self.nested.retain(|_, n| *n >= classes::MOST_NESTED);
@@ -790,6 +810,8 @@ impl<'a> Checker<'a> {
             asked_held: false,
             held_before: 0,
             missed_steps: false,
+            class_values: HashSet::new(),
+            asked_class_values: false,
             plain_json: false,
             held_known: (0, vec![]),
             gives_none: HashSet::new(),
@@ -822,6 +844,9 @@ impl<'a> Checker<'a> {
             arg_names: HashMap::new(),
             changed_fields: Rc::default(),
             unmade: HashSet::new(),
+            forms_known: HashMap::new(),
+            left_out: HashSet::new(),
+            made_before: HashSet::new(),
             shadows: vec![],
             valueless: HashSet::new(),
             fixed_globals: HashMap::new(),
@@ -849,6 +874,7 @@ impl<'a> Checker<'a> {
             awake: HashSet::new(),
             sites: vec![],
             hints: HashMap::new(),
+            outdated: false,
             arities: HashMap::new(),
             inst_acts: HashMap::new(),
             waiting: vec![],
@@ -1046,6 +1072,8 @@ impl<'a> Checker<'a> {
                 loops: vec![],
                 next_loop: LoopCx::default(),
                 alone: None,
+                stmt_first: vec![],
+                stmt_last: vec![],
                 fixed: HashMap::new(),
                 promos: promos.clone(),
                 want_ret_opt: false,
@@ -1291,7 +1319,11 @@ impl<'a> Checker<'a> {
             let init = self.cx().init.take();
             if let Some(i) = init {
                 self.insts[id.ix()].leaks_self = i.leaks;
-                self.check_init_uses(&i);
+                let blank = self.check_init_uses(&i);
+                if let (false, Some(me)) = (blank.is_empty(), params.first()) {
+                    let me = TExpr::new(TK::Var(*me), i.class, def.name.span);
+                    body.splice(0..0, self.blank_fields(blank, me));
+                }
             }
             return (params, body);
         }
@@ -1301,9 +1333,8 @@ impl<'a> Checker<'a> {
         }
         self.insts[id.ix()].only_raises = !falls && ret.first.is_none();
         if falls {
-            let stub = def.body.iter().all(|s| matches!(&s.kind, ast::StmtKind::Pass | ast::StmtKind::Expr(ast::Expr { kind: ast::ExprKind::Str(_), .. })));
-            if stub && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
-                // `def area(self): pass` in a base class: only the methods that override it have a result.
+            if classes::is_empty(def) && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+                // `def area(self): pass` in a base class without objects: only the methods that override it have a result.
                 let at = def.name.span;
                 let text = format!("{} returns a value only in the subclasses", self.d.func(f).name());
                 let error = self.construct_std("NotImplementedError", vec![TExpr::new(TK::Str(text.into()), STR, at)], at);

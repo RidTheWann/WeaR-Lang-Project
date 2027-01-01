@@ -132,6 +132,7 @@ pub struct Parsed {
     pub mixes: bool,
     /// Its annotations say that they do.
     pub says_mixed: bool,
+    pub inner_uses: Vec<crate::inner_classes::Use>,
 }
 
 /// `word` stands in the text, and not only as a part of another name.
@@ -208,6 +209,8 @@ pub fn load(
     }
     let hooks = std::mem::take(&mut l.hooks);
     crate::attr_hooks::run(&mut l.out, hooks, l.diags);
+    crate::attr_props::run(&mut l.out);
+    crate::class_vars::run(&mut l.out);
     crate::class_attrs::keep_places(&mut l.out);
     crate::gen_beside::run(&mut l.out);
     if l.out.reflects {
@@ -332,7 +335,9 @@ impl ModuleLoader<'_> {
                 }
             }
         }
+        let mut inner_uses = vec![];
         if !is_std {
+            inner_uses = crate::inner_classes::module(&mut ast.body, self.diags);
             if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
                 crate::sends::module(&mut ast.body, self.diags);
             }
@@ -358,6 +363,7 @@ impl ModuleLoader<'_> {
             crate::outlive::module(&mut ast.body);
             crate::rebind::own_variables(&mut ast.body, self.diags);
             crate::nested::module(&mut ast.body);
+            crate::class_bodies::lambda_methods(&mut ast.body);
             crate::func_attrs::module(&mut ast.body);
             crate::regex::module(&mut ast.body);
         }
@@ -394,6 +400,7 @@ impl ModuleLoader<'_> {
         }
         if !is_std {
             decorate::class_bodies(&mut ast.body);
+            crate::class_bodies::once(&mut ast.body);
         }
         if has(&["singledispatch", "update_wrapper"]) {
             crate::dispatch::run(&mut ast, &self.out.imports, self.diags);
@@ -451,7 +458,7 @@ impl ModuleLoader<'_> {
         self.out.redirects |= has(&["redirect_stdout"]) || has(&["sys.stdout"]) && decorate::replaced_stdout(&mut ast.body);
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
-        self.out.mods.push(Parsed { ast, name, is_std, unions, mixes: false, says_mixed });
+        self.out.mods.push(Parsed { ast, name, is_std, unions, mixes: false, says_mixed, inner_uses });
         let id = ModId(self.out.mods.len() as u32 - 1);
         self.hooks.extend(hooks.into_iter().map(|h| h.of(id)));
         self.done.insert(path, id);

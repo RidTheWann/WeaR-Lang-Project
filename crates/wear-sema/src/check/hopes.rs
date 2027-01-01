@@ -239,7 +239,7 @@ impl<'a> Checker<'a> {
             // `self.pos.x = 1` changes the struct where it is.
             return unwrap(place, t, true);
         }
-        let how = Use::Unset(self.python_name(of), f.1);
+        let how = Use::Unset(self.python_name(of), crate::attr_props::shown(&f.1).into());
         self.or_raise(place, t, &how)
     }
 

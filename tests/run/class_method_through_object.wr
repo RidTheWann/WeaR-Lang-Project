@@ -1,0 +1,28 @@
+# Static and class methods through objects, super() in class methods, type(self)().
+class Animal:
+    kind = "animal"
+    @staticmethod
+    def rule(x=1): return "any" + str(x)
+    def about(self): return "I am " + self.rule()
+    @classmethod
+    def make(cls, n=1): return [cls() for _ in range(n)]
+    @classmethod
+    def title(cls): return cls.__name__ + "/" + cls.rule()
+    @classmethod
+    def plain(cls): return 5
+    def twin(self): return self.make()[0]
+    def clone(self): return type(self)()
+    def who(self): return type(self).__name__, self.title(), self.plain()
+class Bird(Animal):
+    kind = "bird"
+    @staticmethod
+    def rule(x=2): return "flies" + str(x)
+class Owl(Bird):
+    @classmethod
+    def title(cls): return "owl " + super().title()
+class Cat(Animal): pass
+for a in [Animal(), Bird(), Owl(), Cat()]:
+    print(a.about(), a.rule(3), a.who(), type(a.twin()).__name__, len(a.make(3)), type(a.clone()).__name__)
+print(Owl.title(), Bird.make(2)[1].about())
+def name(a: Animal): return a.title() + a.rule()
+print(name(Owl()), name(Cat()))

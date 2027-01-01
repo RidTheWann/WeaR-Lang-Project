@@ -7,6 +7,7 @@ use super::calls::CallArg;
 use super::exprs::*;
 use super::things::AnyFn;
 use super::*;
+use crate::attr_hooks::{ANY, GET, HAS, SET, hook};
 use crate::open_attrs::{Attrs, MORE};
 use wear_ir::Builtin;
 use wear_syntax::ast::{CmpOp, Ident};
@@ -137,8 +138,21 @@ impl<'a> Checker<'a> {
         (None, self.rvalue(x))
     }
 
-    /// What the methods do.
-    pub(super) fn own_attrs(&mut self, what: Attrs, args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+    /// `__getattr__(self, name)` or `__setattr__(self, name, value)` of the class, for a name that only the running
+    /// program knows. None: there is no such method, or it cannot work with such a name.
+    fn run_hook(&mut self, o: &TExpr, hook: &str, args: Vec<TExpr>, span: Span) -> Option<TExpr> {
+        self.find_method(o.ty, hook, Some(args.len()))?;
+        let before = self.moment();
+        let x = self.method_call_typed(o.clone(), hook, args, span);
+        if self.failed_since(&before) {
+            self.go_back(&before);
+            return None;
+        }
+        Some(x)
+    }
+
+    /// What the methods do. `past`: the attributes themselves, also if the class has a `__setattr__`
+    pub(super) fn own_attrs(&mut self, what: Attrs, args: Vec<CallArg<'a>>, past: bool, span: Span) -> TExpr {
         let mut values = vec![];
         for a in &args {
             values.push(self.av(&a.value, None));
@@ -197,6 +211,8 @@ impl<'a> Checker<'a> {
                 if own.more {
                     let more = more(self);
                     any = or(any, builtin(Builtin::DictHas, vec![more, key], BOOL, span));
+                } else if let Some(x) = self.run_hook(&o, &hook(HAS, ANY), vec![key], span) {
+                    any = or(any, x);
                 }
                 any
             }
@@ -229,21 +245,26 @@ impl<'a> Checker<'a> {
                 let last = if own.more {
                     let more = more(self);
                     self.json_call("__more", vec![more, key, kind], span)
+                } else if let Some(x) = self.run_hook(&o, GET, vec![key.clone()], span) {
+                    self.coerce(x, json, &Why::Value)
                 } else {
                     self.json_call("__no_attr", vec![kind, key], span)
                 };
                 block(out, last)
             }
             (Attrs::Set, Some(key), Some(value)) => {
+                if let Some(x) = if past { None } else { self.run_hook(&o, SET, vec![key.clone(), value.clone()], span) } {
+                    return x;
+                }
                 let mut out = vec![];
-                let frozen = matches!(self.t.get(o.ty), TyK::Nom(d, _) if self.d.ty(d).frozen);
+                let frozen = !past && matches!(self.t.get(o.ty), TyK::Nom(d, _) if self.d.ty(d).frozen);
                 let names: Vec<Name> = own.fields.iter().map(|f| f.1.clone()).chain(own.properties.iter().cloned()).collect();
                 for n in &names {
                     let ss = if frozen {
                         vec![st(self.json_call("__is_fixed_attr", vec![kind.clone(), key.clone()], span))]
                     } else {
                         let before = self.moment();
-                        let to = self.dest_of(o.clone(), &Ident { name: n.clone(), span }, false, span);
+                        let to = self.dest_of(o.clone(), &Ident { name: n.clone(), span }, past, span);
                         let ss = self.store(to, value.clone(), span);
                         if self.failed_since(&before) {
                             self.go_back(&before);

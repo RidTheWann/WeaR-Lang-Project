@@ -1,0 +1,18 @@
+# A module with classes inside classes, for inner_classes_of_modules.wr
+from enum import Enum
+
+class Order:
+    class Kind(Enum):
+        BUY = 1
+        SELL = 2
+    class Empty(ValueError):
+        pass
+    class Line:
+        def __init__(self, name, n): self.name, self.n = name, n
+        def __repr__(self): return f"{self.name} x{self.n}"
+    def __init__(self, kind=Kind.BUY):
+        self.kind = kind
+        self.lines = []
+    def add(self, name, n):
+        if n < 1: raise Order.Empty(name)
+        self.lines.append(self.Line(name, n))

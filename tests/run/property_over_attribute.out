@@ -1,0 +1,8 @@
+(1, 'a') 1
+(5, 'a') 5
+(9, 'c') 9
+(2, 'a') 2
+(7, 'a') 1 9 2
+(10, 'c') 9
+property 'size' of 'B' object has no setter
+5

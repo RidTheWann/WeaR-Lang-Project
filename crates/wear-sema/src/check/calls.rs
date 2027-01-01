@@ -127,7 +127,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence" | "__may_be_data"),
                 _ => false,
             };
             if is_test {
@@ -241,6 +241,12 @@ impl<'a> Checker<'a> {
     }
 
     pub fn call_args(&mut self, span: Span, callee: &'a Expr, mut args: Vec<CallArg<'a>>, want: Option<Ty>) -> TExpr {
+        if let Some(x) = self.type_of(callee).filter(|_| !self.cxr().env.is_std) {
+            args = match self.make_alike(x, args, span) {
+                Ok(x) => return x,
+                Err(args) => args,
+            };
+        }
         match &callee.kind {
             ExprKind::Name(n) => match self.resolve(n) {
                 Res::Var(v) => {
@@ -306,6 +312,12 @@ impl<'a> Checker<'a> {
                 if let Some(base) = self.super_base(obj) {
                     return self.super_call(base, name, args, want, span);
                 }
+                if let Some(x) = self.type_of(obj).filter(|_| !optional && !self.cxr().env.is_std) {
+                    args = match self.call_of_type(x, name, args, want, span) {
+                        Ok(x) => return x,
+                        Err(args) => args,
+                    };
+                }
                 if !optional {
                     if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
                         return x;
@@ -338,7 +350,11 @@ impl<'a> Checker<'a> {
                             };
                         }
                         if let Some(d) = en.ty {
-                            return self.type_call(callee, d, name, args, want, span);
+                            // `Order.Line("cup")` with a class in the body of `Order`
+                            return match en.member(&self.d, &name.name) {
+                                Some(inner) => self.call_entry(&inner, &name.name, &[], args, want, span, name.span),
+                                None => self.type_call(callee, d, name, args, want, span),
+                            };
                         }
                         if let Some(a) = en.alias {
                             let (te, module) = (self.d.aliases[a.ix()].ty, self.d.aliases[a.ix()].module);
@@ -348,6 +364,9 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                }
+                if let Some(inner) = self.inner_of_self(obj, name) {
+                    return self.call_entry(&inner, &name.name, &[], args, want, span, name.span);
                 }
                 if let (ExprKind::Str(s), "format") = (&obj.kind, &*name.name) {
                     return self.str_format(s, args, obj.span, span);
@@ -1700,6 +1719,10 @@ impl<'a> Checker<'a> {
             if let Some(x) = self.thing_method(&o, name, at, &mut args, want, span) {
                 return x;
             }
+        } else if let TyK::Func(..) = self.t.get(ty) {
+            if let Some(x) = self.class_value_call(&o, name, at, &mut args, want, span) {
+                return x;
+            }
         } else if self.needs_all_params(&args) && self.find_method(ty, name, None).is_some() {
             // `player.hit(*xs, **options)`
             let (first, o) = self.temp("o", o);
@@ -1726,22 +1749,16 @@ impl<'a> Checker<'a> {
         };
         let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty, name) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
+            let (o, args) = match self.call_forms(o, f, owner, args, want, span) {
+                Ok(x) => return x,
+                Err(back) => back,
+            };
             if self.d.func(f).is_static {
-                if !self.has_override(ty, f) {
-                    // The object is only looked at for its class.
-                    let first = if o.is_simple() { vec![] } else { vec![TStmt { kind: TS::Expr(o), span }] };
-                    self.cls = Some(ty);
-                    let r = self.call_fn(f, Some(owner), None, &[], args, want, span);
-                    return block(first, r);
-                }
-                self.check_only(&args);
-                let shown = self.show(ty);
-                self.err(
-                    at,
-                    format!("`{name}` is static: write `{shown}.{name}(...)`"),
-                    format!("`{name}` bersifat statis: tulis `{shown}.{name}(...)`"),
-                );
-                return TExpr::error(span);
+                // The object is only looked at for its class.
+                let first = if o.is_simple() { vec![] } else { vec![TStmt { kind: TS::Expr(o), span }] };
+                self.cls = Some(ty);
+                let r = self.call_fn(f, Some(owner), None, &[], args, want, span);
+                return block(first, r);
             }
             if self.d.func(f).marks.getter {
                 let read = self.call_fn(f, Some(owner), Some(o), &[], vec![], None, at);
@@ -1811,47 +1828,16 @@ impl<'a> Checker<'a> {
         let TyK::Nom(d, _) = self.t.get(o.ty) else { return TExpr::error(span) };
         let (first, o) = self.temp("o", o);
         let mut setup = vec![first];
-        let mut all = vec![];
-        for a in args {
-            let value = match a.value {
-                Av::E(e) if !matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::None | ExprKind::Int(_) | ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Name(_)) => {
-                    let x = self.value(e, None);
-                    Av::T(self.hold(x, &mut setup))
-                }
-                v => v,
-            };
-            all.push(CallArg { name: a.name, value });
-        }
+        let all = self.held_args(args, &mut setup);
         let mut calls = vec![];
         for c in self.d.real_children(d) {
             let t = self.t.mk(TyK::Nom(c, Rc::from([])));
             let sub = TExpr::new(TK::Downcast(o.clone().boxed()), t, span);
             calls.push((t, self.method_call(sub, name, at, all.clone(), want, span)));
         }
-        let mut ty = calls[0].1.ty;
-        for (_, x) in &calls[1..] {
-            ty = match self.join_parts(ty, x.ty, span) {
-                Some(t) => t,
-                None => {
-                    self.mismatch(span, x.ty, ty, &Why::Value);
-                    return TExpr::error(span);
-                }
-            };
-        }
-        let test = |t: Ty| TExpr::new(TK::IsInstance(o.clone().boxed(), t), BOOL, span);
         let Some((_, last)) = calls.pop() else { return TExpr::error(span) };
-        if self.t.get(ty) == TyK::Unit {
-            let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
-            let all = calls.into_iter().rev().fold(run(last), |rest, (t, x)| vec![TStmt { kind: TS::If(test(t), run(x), rest), span }]);
-            setup.extend(all);
-            return block(setup, TExpr::new(TK::Zero, UNIT, span));
-        }
-        let mut r = self.coerce(last, ty, &Why::Value);
-        for (t, x) in calls.into_iter().rev() {
-            let x = self.coerce(x, ty, &Why::Value);
-            r = TExpr::new(TK::Cond(test(t).boxed(), x.boxed(), r.boxed()), ty, span);
-        }
-        block(setup, r)
+        calls.reverse();
+        self.choose_by_class(setup, o, calls, last, span)
     }
 
     /// `d.pop(key, none)` and `d.get(key, none)` give a `V?` and leave the type of the values alone: they
@@ -2019,23 +2005,6 @@ impl<'a> Checker<'a> {
             }
         }
         true
-    }
-
-    /// Objects of type `ty` may have another version of this static method or class method.
-    fn has_override(&self, ty: Ty, f: FnId) -> bool {
-        let TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
-        let decl = self.d.func(f);
-        let mut todo = self.d.ty(*d).children.clone();
-        if decl.def.cls.is_some() {
-            return !todo.is_empty();
-        }
-        while let Some(c) = todo.pop() {
-            if self.d.ty(c).methods.contains_key(decl.name()) {
-                return true;
-            }
-            todo.extend(self.d.ty(c).children.iter().copied());
-        }
-        false
     }
 
     /// Members that tuples, structs, enums and optionals have without defining them.
@@ -2314,6 +2283,14 @@ impl<'a> Checker<'a> {
             Res::Var(v) => Some(v),
             _ => None,
         };
+        // `super().create()` in a class method goes on with the same `cls`, as does a static method through `super()`.
+        let cls = self.cxr().env.generics.iter().find(|g| self.d.cls_names.contains(&g.0)).map(|g| g.1);
+        if let (Some(b), true) = (base, me.is_some() || cls.is_some()) {
+            if let Some((f, owner)) = self.method_for(b, &name.name, &args).filter(|(f, _)| self.d.func(*f).is_static) {
+                self.cls = cls.or(class);
+                return self.call_fn(f, Some(owner), None, &[], args, want, span);
+            }
+        }
         let (Some(class), Some(base), Some(me)) = (class, base, me) else {
             self.check_only(&args);
             self.err(
@@ -2323,7 +2300,7 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         };
-        let named = matches!(&*name.name, "__init__" | "update") && args.iter().any(|a| a.name.is_some());
+        let named = matches!(&*name.name, "__init__" | "update") && (args.iter().any(|a| a.name.is_some()) || matches!(args[..], [CallArg { value: Av::Rest(..), .. }]));
         let mut args = if named && self.takes_names(base, &name.name) { self.named_as_dict(args, span) } else { args };
         let seen = self.visible(base);
         let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), seen);
@@ -2345,6 +2322,7 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             };
             self.super_at = Some(span);
+            self.runs_empty(f);
             let r = self.call_fn(f, Some(owner), Some(me), &[], args, want, span);
             self.flow().fields.extend(gives);
             return Self::devirtualize(r);
@@ -2391,8 +2369,10 @@ impl<'a> Checker<'a> {
                 let own = self.constructor_of(base);
                 let all: Vec<Name> = self.fields(base).into_iter().map(|f| f.0).collect();
                 let at: Vec<u32> = self.fields(own).iter().filter_map(|f| all.iter().position(|n| *n == f.0)).map(|i| i as u32).collect();
-                let Some((mut ss, values)) = self.field_args(own, args, span) else { return TExpr::error(span) };
-                for (i, v) in at.iter().zip(values) {
+                let Some((mut ss, values, given)) = self.field_args(own, args, span) else { return TExpr::error(span) };
+                // `code = 101` in a subclass stays: the constructor of an error sets only what it is given.
+                let is_error = self.d_of(own).is_some_and(|d| self.d.error_class.is_some_and(|e| self.d.is_a(d, e)));
+                for ((i, v), _) in at.iter().zip(values).zip(given).filter(|(_, given)| *given || !is_error) {
                     let place = TExpr::new(TK::Field(me.clone().boxed(), *i), v.ty, span);
                     ss.push(TStmt { kind: TS::Assign(place, v), span });
                 }
@@ -2429,9 +2409,21 @@ impl<'a> Checker<'a> {
 
     // --------------------------------------------------------- constructors
 
+    /// `name@own` of a class whose property `name` does not read it, see `attr_props.rs`.
+    fn is_behind_property(&self, ty: Ty, field: &str) -> bool {
+        let shown = crate::attr_props::shown(field);
+        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let reads = |f: &FnId| self.d.func(*f).def.body.iter().any(|s| scan::stmt_exprs(s).into_iter().any(|e| matches!(&e.kind, ExprKind::Attr { name, .. } if *name.name == *field)));
+        shown != field && self.d.find_method(d, shown).is_some_and(|(_, fs)| fs.iter().all(|f| self.d.func(*f).marks.getter && !reads(f)))
+    }
+
     /// Values for all fields of a type without `__init__`, in field order.
-    pub(super) fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
-        let fields = self.fields(ty);
+    /// Also which of them the call gives.
+    pub(super) fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>, Vec<bool>)> {
+        let all = self.fields(ty);
+        // Nobody reads `name: str` of a base class below a `@property def name(self)`, so nobody has to give it.
+        let unread: Vec<bool> = (0..all.len()).map(|i| !self.has_default(ty, i as u32) && self.is_behind_property(ty, &all[i].0) && self.has_zero(all[i].1)).collect();
+        let fields: Vec<(Name, Ty)> = all.into_iter().map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect();
         let name = match self.t.get(ty) {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
             _ => String::new(),
@@ -2441,7 +2433,7 @@ impl<'a> Checker<'a> {
         let mut shown = vec![];
         for (i, (n, t)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
-            if !super::errors::HIDDEN_FIELDS.contains(&&**n) {
+            if !unread[i] && !super::errors::HIDDEN_FIELDS.contains(&&**n) {
                 given.push(i);
                 shape.push(Shape::plain(n.clone(), default));
                 shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
@@ -2478,7 +2470,10 @@ impl<'a> Checker<'a> {
         }
         for (p, s) in slots.iter().enumerate() {
             if s.is_none() {
-                let x = self.field_default(ty, p as u32)?;
+                let x = match unread[p] {
+                    true => TExpr::new(TK::Zero, fields[p].1, span),
+                    false => self.field_default(ty, p as u32)?,
+                };
                 failed |= matches!(x.kind, TK::Error);
                 order.push((p, x));
             }
@@ -2488,14 +2483,16 @@ impl<'a> Checker<'a> {
         }
         let (setup, mut values) = self.arrange(order, fields.len());
         first.extend(setup);
+        let mut passed: Vec<bool> = slots.iter().map(|s| s.is_some()).collect();
         // `Problem(message="bad", code=5)`
         let at = |n: &str| fields.iter().position(|f| &*f.0 == n);
         if let (Some(message), Some(text), Some(is)) = (at("message").filter(|i| slots[*i].is_some()), at("__text"), at("__given")) {
             values[message] = self.hold(values[message].clone(), &mut first);
             values[text] = values[message].clone();
             values[is] = boolean(true, span);
+            (passed[text], passed[is]) = (true, true);
         }
-        Some((first, values))
+        Some((first, values, passed))
     }
 
     fn construct(&mut self, ty: Ty, args: Vec<CallArg<'a>>, _want: Option<Ty>, span: Span, at: Span) -> TExpr {
@@ -2575,7 +2572,7 @@ impl<'a> Checker<'a> {
                     self.diag(d);
                     return TExpr::error(span);
                 }
-                let Some((setup, values)) = self.field_args(ty, args, span) else { return failed };
+                let Some((setup, values, _)) = self.field_args(ty, args, span) else { return failed };
                 if kind == TypeKind::Struct {
                     return block(setup, TExpr::new(TK::StructLit(values), ty, span));
                 }
@@ -2726,6 +2723,7 @@ impl<'a> Checker<'a> {
             Bi::DataReplace => return self.data_replace("replace", args, span),
             Bi::DataDict => return self.data_dict("asdict", args, span),
             Bi::DataTuple => return self.data_tuple(args, span),
+            Bi::ClassBody => return self.class_body(args, span),
             Bi::Top => {
                 let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
                 return self.as_top(x, span);
@@ -2763,7 +2761,8 @@ impl<'a> Checker<'a> {
             Bi::EachPart => return self.each_part(args, span),
             Bi::Attrs(a) => return self.attrs_call(a, name, args, span),
             Bi::DictOf => return self.attrs_call(Attrs::Vars, "vars", args, span),
-            Bi::OwnAttrs(a) => return self.own_attrs(a, args, span),
+            Bi::OwnAttrs(a) => return self.own_attrs(a, args, false, span),
+            Bi::OwnPut => return self.own_attrs(Attrs::Set, args, true, span),
             Bi::MoreOf => return self.more_of(args, span),
             _ => {}
         }
@@ -2838,7 +2837,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

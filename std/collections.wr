@@ -570,8 +570,8 @@ class OrderedDict[K, V]:
     def __held__(self) -> dict[K, V]: return self.items_
     def __repr__(self) -> str: return type(self).__name__ + "(" + (repr(self.items_) if len(self.items_) > 0 else "") + ")"
 
-# The base of classes that are a dict: `class Settings(dict)` means it too.
-class UserDict[K, V]:
+# What `class Settings(dict)` means: a method does its work without the others, also those of the subclass.
+class _Dict[K, V]:
     items_: dict[K, V] = {}
 
     def __init__(self, items = none):
@@ -586,8 +586,6 @@ class UserDict[K, V]:
 
     # The dict inside, for everything that wants a dict.
     def __held__(self) -> dict[K, V]: return self.items_
-    @property
-    def data(self) -> dict[K, V]: return self.items_
 
     def __getitem__(self, k: K) -> V: return self.items_[k] if k in self.items_ else self.__missing__(k)
     def __missing__(self, k: K) -> V: raise KeyError(k)
@@ -620,6 +618,73 @@ class UserDict[K, V]:
     def values(self) -> list[V]: return self.items_.values()
     def items(self) -> list[(K, V)]: return self.items_.items()
     def __repr__(self) -> str: return repr(self.items_)
+
+# The base of classes that are a dict where all changes go through `self[k] = v` and `del self[k]`, all
+# reading through `self[k]`: a subclass has to write only these anew.
+class UserDict[K, V]:
+    data: dict[K, V] = {}
+
+    def __init__(self, items = none):
+        if items is not none: self.update(items)
+    # Settings({"a": 1}, b=2)
+    def __init__(self, items, named: dict[K, V]):
+        self.update(items)
+        self.update(named)
+
+    # The dict inside, for everything that wants a dict.
+    def __held__(self) -> dict[K, V]: return self.data
+
+    def __getitem__(self, k: K) -> V: return self.data[k] if k in self.data else self.__missing__(k)
+    def __missing__(self, k: K) -> V: raise KeyError(k)
+    def __setitem__(self, k: K, v: V):
+        self.data[k] = v
+    def __delitem__(self, k: K):
+        del self.data[k]
+    def __contains__(self, k: K) -> bool: return k in self.data
+    def __iter__(self) -> list[K]: return self.data.keys()
+    def __len__(self) -> int: return len(self.data)
+    def __bool__(self) -> bool: return len(self) > 0
+    def __eq__(self, o) -> bool: return dict(self.items()) == dict(o)
+    # `settings | more` and what a list can do with `+` and `*` follow from `__held__`.
+    def __ior__(self, o):
+        for k, v in _pairs(o):
+            self.data[k] = v
+        return self
+    def get(self, k: K) -> V?: return self[k] if k in self else none
+    def get(self, k: K, default: V) -> V: return self[k] if k in self else default
+    def setdefault(self, k: K, default: V) -> V:
+        try: return self[k]
+        except KeyError: self[k] = default
+        return default
+    def pop(self, k: K) -> V:
+        v = self[k]
+        del self[k]
+        return v
+    def __pop_quiet(self, k: K) -> V?:
+        if k not in self: return none
+        return self.pop(k)
+    def pop(self, k: K, default: V) -> V:
+        try: v = self[k]
+        except KeyError: return default
+        del self[k]
+        return v
+    # The first entry, other than `popitem` of a dict.
+    def popitem(self) -> (K, V):
+        for k in self:
+            v = self[k]
+            del self[k]
+            return (k, v)
+        raise KeyError()
+    def update(self, o):
+        for k, v in _pairs(o):
+            self[k] = v
+    def clear(self):
+        while len(self) > 0: self.popitem()
+    def copy(self) -> dict[K, V]: return self.data.copy()
+    def keys(self) -> list[K]: return [k for k in self]
+    def values(self) -> list[V]: return [self[k] for k in self]
+    def items(self) -> list[(K, V)]: return [(k, self[k]) for k in self]
+    def __repr__(self) -> str: return repr(self.data)
 
 # The base of classes that are a list: `class Stack(list)` means it too.
 class UserList[T]:

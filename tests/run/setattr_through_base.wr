@@ -1,0 +1,55 @@
+# attributes set through a variable with the type of a base class, where a subclass has __setattr__
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+class Shape(ABC):
+    def __init__(self, n): self.n = n
+    @abstractmethod
+    def area(self): ...
+class Sq(Shape):
+    def area(self): return self.n ** 2
+class Loud(Shape):
+    def area(self): return self.n
+    def __setattr__(self, name, value):
+        print("loud", name, value)
+        super().__setattr__(name, value)
+ss: list[Shape] = [Sq(2), Loud(3)]
+for s in ss:
+    s.n += 1
+    print(s.area())
+@dataclass
+class Spot:
+    x: int
+    tags: list[str] = field(default_factory=list)
+class Shown(Spot):
+    def __setattr__(self, name, value):
+        print("traced", name, value)
+        super().__setattr__(name, value)
+for p in [Spot(1), Shown(2)]:
+    p.x = 5
+    p.tags.append("t")
+    print(p)
+class Named:
+    def __init__(self): self.title = "x"
+class Mixed(Named):
+    def __init__(self):
+        super().__init__()
+        self.own = Spot(1)
+    def __setattr__(self, k, v):
+        if k == "title": v = v.upper()
+        super().__setattr__(k, v)
+def rename(n: Named): n.title = "new"
+ns = [Named(), Mixed()]
+for n in ns: rename(n)
+print([n.title for n in ns], ns[1].own.x if isinstance(ns[1], Mixed) else None)
+class AppError(Exception):
+    def __init__(self, msg, code=1):
+        super().__init__(msg)
+        self.code = code
+class Strict(AppError):
+    def __setattr__(self, k, v):
+        if k == "code" and v == 9: raise ValueError("no 9")
+        super().__setattr__(k, v)
+def up(e: AppError, c): e.code = c
+for e in [AppError("a"), Strict("b")]:
+    try: up(e, 9); print(e, e.code)
+    except ValueError as x: print("refused", x, e.code)

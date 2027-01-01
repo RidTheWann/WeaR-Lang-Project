@@ -21,7 +21,7 @@ impl<'a> Checker<'a> {
             self.check_only(args);
             return None;
         }
-        if self.find_method(ty, "__is_data", Some(0)).is_none() {
+        if !self.may_be_data(ty) {
             self.check_only(args);
             let shown = self.show(ty);
             self.diag(
@@ -36,7 +36,7 @@ impl<'a> Checker<'a> {
     /// The fields a data class knows as such: with a type, and not those of a base class that is no
     /// data class. For other classes all of them.
     pub(super) fn data_fields(&mut self, ty: Ty) -> Vec<(Name, Ty)> {
-        let all = self.fields(ty);
+        let all: Vec<(Name, Ty)> = self.fields(ty);
         let TyK::Nom(d, _) = self.t.get(ty) else { return all };
         if self.d.find_method(d, "__is_data").is_none() {
             return all;
@@ -46,7 +46,7 @@ impl<'a> Checker<'a> {
             .filter(|t| t.methods.contains_key("__is_data"))
             .flat_map(|t| t.fields.iter().filter(|f| f.ty.is_some()).map(|f| &f.name))
             .collect();
-        all.into_iter().filter(|f| known.contains(&&f.0)).collect()
+        all.into_iter().filter(|f| known.contains(&&f.0)).map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect()
     }
 
     fn one_object(&mut self, name: &str, span: Span) {
@@ -60,7 +60,29 @@ impl<'a> Checker<'a> {
 
     /// `replace(x, a=1)`: a new object with the fields of `x`, except for those that are named.
     pub(super) fn data_replace(&mut self, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
-        let Some((setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
+        let Some((mut setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
+        let mut kinds = if self.is_class(x.ty) { self.classes_below(x.ty) } else { vec![] };
+        kinds.retain(|t| self.may_have_objects(*t));
+        // A mistake for every class.
+        let fits = |s: &mut Self, t: Ty| s.no_such_field(&TExpr { ty: t, ..x.clone() }, &args).is_none();
+        let some_fit = fits(self, x.ty) || kinds.iter().any(|t| fits(self, *t));
+        if kinds.is_empty() || !some_fit {
+            let r = self.replace_fields(name, x, args, span);
+            return block(setup, r);
+        }
+        let args = self.held_args(args, &mut setup);
+        let ty = x.ty;
+        let r = self.by_data_class(x, name, true, span, |s, x, _| match s.no_such_field(&x, &args) {
+            Some(text) => s.raise_type(&text, span),
+            None => {
+                let new = s.replace_fields(name, x, args.clone(), span);
+                s.upcast_to(new, ty)
+            }
+        });
+        block(setup, r)
+    }
+
+    fn replace_fields(&mut self, name: &str, x: TExpr, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         // Parameters behind `*` are passed by name.
         let params: Vec<(Name, Option<&'a Ident>)> = match self.find_method(x.ty, "__init__", None) {
             Some((f, _)) => {
@@ -87,8 +109,7 @@ impl<'a> Checker<'a> {
             self.check_only(&args);
             return TExpr { ty: x.ty, ..TExpr::error(span) };
         }
-        let r = self.construct_from(x.ty, all, span);
-        block(setup, r)
+        self.construct_from(x.ty, all, span)
     }
 
     /// `dict(a=1, b=2)`, `Counter(a=3)`, `d.update(a=1)`: the arguments with names become one dict.
@@ -113,6 +134,9 @@ impl<'a> Checker<'a> {
                 let none = binary(Op2::Eq, builtin(Builtin::ListLen, vec![xs], INT, span), int_lit(0, span));
                 let value = TExpr::new(TK::Cond(none.boxed(), TExpr::new(empty, item, span).boxed(), first.boxed()), item, span);
                 args.push(CallArg { name: None, value: Av::T(value) });
+            }
+            if named.is_empty() {
+                return args;
             }
         }
         for a in named {
@@ -175,7 +199,7 @@ impl<'a> Checker<'a> {
                 let owner = self.find_method(ty, method, None).map_or(ty, |f| f.1);
                 let TyK::Nom(d, _) = self.t.get(owner) else { return false };
                 let t = self.d.ty(d);
-                matches!(&*t.name, "Counter" | "OrderedDict" | "defaultdict" | "ChainMap" | "UserDict") && self.loaded.mods[t.module.0 as usize].is_std
+                matches!(&*t.name, "Counter" | "OrderedDict" | "defaultdict" | "ChainMap" | "UserDict" | "_Dict") && self.loaded.mods[t.module.0 as usize].is_std
             }
             _ => false,
         }
@@ -187,7 +211,7 @@ impl<'a> Checker<'a> {
     pub(super) fn data_dict(&mut self, name: &str, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let Some((mut setup, x)) = self.data_object(name, &mut args, span) else { return TExpr::error(span) };
         let mut each = None;
-        let mut wanted = match &args[..] {
+        let wanted = match &args[..] {
             [sample] if self.cxr().env.is_std => {
                 let sample = self.av(&sample.value, None);
                 if self.find_method(sample.ty, "__each", Some(1)).is_some() {
@@ -206,14 +230,21 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             }
         };
+        let r = self.by_data_class(x, name, false, span, |s, x, common| s.fields_as_dict(x, each.as_ref(), wanted, common, span));
+        block(setup, r)
+    }
+
+    /// The fields of `x` with their values: what `each` makes of them, as they are if they are all `wanted`, else with
+    /// data classes as dicts.
+    fn fields_as_dict(&mut self, x: TExpr, each: Option<&TExpr>, mut wanted: Option<Ty>, common: Option<Ty>, span: Span) -> TExpr {
         let mut items = vec![];
         let mixed = self.mixed_type();
-        let mut common: Option<Ty> = wanted;
         let all = wanted.is_some() || each.is_some();
+        let mut common = wanted.or(common);
         let fields = if all { self.fields(x.ty) } else { self.data_fields(x.ty) };
         for (n, _) in fields {
             let mut v = self.field_of(x.clone(), &Ident { name: n.clone(), span }, span, None);
-            if let Some(each) = &each {
+            if let Some(each) = each {
                 v = self.method_call_typed(each.clone(), "__each", vec![v], span);
                 wanted = Some(v.ty);
                 common = wanted;
@@ -254,7 +285,7 @@ impl<'a> Checker<'a> {
         let common = common.unwrap_or(INT);
         let items = items.into_iter().map(|(k, v)| (k, self.coerce(v, common, &Why::Element))).collect();
         let ty = self.t.dict(STR, common);
-        block(setup, TExpr::new(TK::DictLit(items), ty, span))
+        TExpr::new(TK::DictLit(items), ty, span)
     }
 
     /// `manager: Optional["User"]` in `User`: a function that is still being checked gives this part.
@@ -324,12 +355,19 @@ impl<'a> Checker<'a> {
             self.check_only(&args);
             return TExpr::error(span);
         }
-        let mut items = vec![];
-        for (n, _) in self.data_fields(x.ty) {
-            let v = self.field_of(x.clone(), &Ident { name: n, span }, span, None);
-            items.push(self.data_part("__tuple_value", v, span));
-        }
-        let r = self.tuple_lit(items, span);
+        let r = self.by_data_class(x, "astuple", false, span, |s, x, common| {
+            let mut items = vec![];
+            for (n, _) in s.data_fields(x.ty) {
+                let v = s.field_of(x.clone(), &Ident { name: n, span }, span, None);
+                items.push(s.data_part("__tuple_value", v, span));
+            }
+            let all = s.tuple_lit(items, span);
+            // `tuple[Json, ...]` where the classes have other fields.
+            match common.and_then(|t| s.long_type(t)) {
+                Some(long) => s.coerce(all, long, &Why::Value),
+                None => all,
+            }
+        });
         block(setup, r)
     }
 }

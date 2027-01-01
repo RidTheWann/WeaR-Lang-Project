@@ -24,6 +24,11 @@ const OPERATORS: &[&str] = &[
     "__rdiv__", "__iadd__", "__isub__", "__imul__", "__idiv__", "__iand__", "__ior__", "__ixor__", "__int__", "__float__", "__index__",
 ];
 
+/// `__setattr__ size`, see `attr_hooks.rs`
+fn is_set(n: &str) -> bool {
+    n.strip_prefix(crate::attr_hooks::SET).is_some_and(|n| n.starts_with(' ') && !n.contains('@'))
+}
+
 /// What a class has under some name.
 #[derive(Clone, Copy)]
 enum Member<'a> {
@@ -159,7 +164,7 @@ fn implied<'a>(
         }
         for (n, fs) in &t.methods {
             let f = d.func(fs[0]);
-            if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && (!n.starts_with("__") || OPERATORS.contains(&&**n)) && !f.marks.setter {
+            if fs.len() == 1 && !f.is_static && f.def.generics.is_empty() && (!n.starts_with("__") || OPERATORS.contains(&&**n) || is_set(n)) && !f.marks.setter {
                 let member = if f.marks.getter { Member::Getter } else { Member::Method };
                 own.insert(n.clone(), member(f.module, f.def));
             }

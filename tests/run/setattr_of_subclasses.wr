@@ -1,0 +1,61 @@
+# x.n = 3 where only a subclass, or only one of the classes in a list, has __setattr__
+class A:
+    def __init__(self): self.n = 0
+class B(A):
+    def __setattr__(self, name, value):
+        print("B sets", name, value)
+        super().__setattr__(name, value)
+class C(B): pass
+xs = [A(), B(), C()]
+for x in xs:
+    x.n = 3
+    x.n += 1
+    print(x.n)
+def put(x: A): x.n = 7
+for x in xs: put(x)
+print([x.n for x in xs])
+class Shape:
+    kind = "shape"
+    def __init__(self, n): self.n = n
+    def grow(self): self.n += 1
+class Mid(Shape):
+    def __init__(self, n, tag):
+        super().__init__(n)
+        self.tag = tag
+class Checked(Mid):
+    def __setattr__(self, name, value):
+        if name == "n" and value > 5: raise ValueError(f"{name} is too big")
+        object.__setattr__(self, name, value)
+class Other(Shape): pass
+shapes: list[Shape] = [Shape(1), Checked(5, "c"), Other(9)]
+for s in shapes:
+    try:
+        s.grow()
+        s.n += 1
+    except ValueError as e: print(e)
+    print(s.n, type(s).__name__)
+def reset(s: Shape, n: int) -> None: s.n = n
+for s in shapes:
+    try: reset(s, 6)
+    except ValueError as e: print(e)
+print([s.n for s in shapes], [s.kind for s in shapes])
+class Noisy:
+    def __init__(self): self.size = 0
+    def __setattr__(self, name, value):
+        print("set", name, value)
+        super().__setattr__(name, value)
+class Quiet:
+    def __init__(self): self.size = 4
+for t in [Noisy(), Quiet(), 3]:
+    try:
+        t.size = 9
+        print(t.size)
+    except AttributeError as e: print("no")
+class Counter:
+    def __init__(self): self.n = 0
+    def __getattr__(self, name):
+        def call(*a): return f"{name}{len(a)}"
+        return call
+    def hit(self): self.n += 1; return self.n
+for t in [Counter(), 5]:
+    if hasattr(t, "hit"): print(t.hit(), t.other(1, 2))

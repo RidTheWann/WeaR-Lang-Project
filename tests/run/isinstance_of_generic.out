@@ -1,0 +1,23 @@
+[false, true, true, true, false] [false, false, false, true, false] [true, true, true, true, false]
+no 1
+box 1
+box a
+box 4
+no t
+true false true false true
+box box str ? ['?', 'box', 'box', 'box', 'str']
+pair 1 a
+pair b 2.5
+some or nothing
+some or nothing
+some or nothing
+none
+other
+[3, 't']
+2 [false, false, true, true, true, true, true]
+['first', '?', 'some', 'some', '?', '?', '?']
+true true a
+a 1
+b 2
+n 3
+true

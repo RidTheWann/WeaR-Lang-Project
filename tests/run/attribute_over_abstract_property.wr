@@ -1,0 +1,13 @@
+# A class attribute takes the place of an abstract property.
+from abc import ABC, abstractmethod
+class Shape(ABC):
+    @property
+    @abstractmethod
+    def name(self) -> str: ...
+    def show(self): return "<" + self.name + ">"
+class Sq(Shape):
+    name = "sq"
+class Ci(Shape):
+    @property
+    def name(self): return "ci"
+print([s.show() for s in [Sq(), Ci()]], Sq().name)

@@ -521,7 +521,8 @@ enum Shape:
 * Without `__init__`, a class or struct gets a constructor with one parameter per field in order (base fields first),
   using the defaults. `Dog("Rex")` calls `__init__`; there is no `new`.
 * The names of a class body may be used further down in it: `SIZE = LIMIT * 2`, `def f(self, n=SIZE)`. In `width = width + 1` the second `width` is the one outside of
-  the class. Every new object evaluates the defaults of its fields, so `next = Node()` in the body of `Node` is an error. `__slots__` is accepted and means nothing.
+  the class. A value there is computed once, where the class is defined, as in Python (`size = limit * 2`, `_ids = itertools.count()`), and every object starts with it; only a list, dict or set behind a type
+  (`items: list[int] = []`) and a value that uses something defined further down are made for every object, so `next = Node()` in the body of `Node` is an error. `__slots__` is accepted and means nothing.
 * The type of a field without annotation is the type of its default or of the first value assigned in `__init__`, possibly from the
   arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
@@ -533,30 +534,36 @@ enum Shape:
   get no new fields, and with `--strict` no class does.
 * `__init__` may leave fields to methods that it calls, as in `self.reset()`. A method called before all fields have a value may only read those that have one.
 * Methods may be overridden; calls dispatch on the dynamic type. An override must have the same parameter types (unannotated ones
-  take the types of the base method) and a compatible return type. Results that are not declared grow to a common type (2.1), so
+  take the types of the base method) and a compatible return type. It may have other default values and more parameters with defaults: a call uses the defaults of the method that runs, and
+  arguments that it does not take raise a `TypeError`. Results that are not declared grow to a common type (2.1), so
   `Rect.area` returning an int gives a float when `Circle.area` does. `super().m(...)` calls the base version.
 * A method that every subclass has with the same number of parameters can be called on the base class without a declaration there
   (`class Shape: pass`, `for s in shapes: s.area()`), and a field that every subclass has can be read. The methods behind operators, loops, calls and `with` count too:
   `sorted(shapes)`, `len(self)` and `self[i]` in a mixin. On an object of the base class
-  itself that panics with `NotImplementedError`. The same holds for a method of the base class with nothing but `pass`, `...` or a text in it, when the subclasses return a value.
+  itself that panics with `NotImplementedError`. A method of the base class with nothing but `pass`, `...` or a text in it gives none, as in Python, when an object without an override may run it.
   An object of a class without `__bool__` and `__len__` counts as true, also when subclasses have them.
 * `shapes[2].side = 5` where only one subclass of the element type has `side` gets a warning, and the running program raises an `AttributeError` for other objects;
   from there on the variable has the type of the subclass. When several subclasses have the member but not all, it is an error: test with `isinstance` first.
 * A class, an enum or an import inside a function belongs to the whole file. Such a class cannot use the variables of the function.
+* A class or an enum inside a class (`class Stack:` with `class _Node:`) is `Stack._Node`, in the class also `self._Node` and `cls._Node`, and for its siblings in the class body the short name.
+  A subclass cannot replace it by another class of that name if the base class uses it through `self` or `cls`.
 * `f.calls = 0` next to `def f` keeps a value with the function, and `f.calls += 1` inside it changes it. Only the name in the `def` knows it. What a decorator gives its `wrapper` (`wrapper.calls = 0`) is read
   as `add.calls` where `@counted` stands above the function `add` of a module; methods and functions inside others have no such attributes.
 * `a == b` with objects of a base class calls the `__eq__` of the class they have, also that of a data class.
-* `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
+* `@static` methods have no `self` and are called as `Type.name(...)`, or through an object, where the class of the object decides. Class-level constants: `const MAX = 10` in a class body.
 * `legs = 4` in a class body is a field of every object, and `Dog.legs` its default; a subclass may give an inherited field another default. When the program
   changes it through the class (`Dog.count += 1`, `cls.count = 0`), or reads something there that is not a literal, and never assigns it through an object, there is
   one variable for the class, as in Python. `ClassVar[T]` asks for that. `items = []`, `table = {}` or `seen = set()` without a type is one list, dict or set for all objects too,
-  until an object gets its own (`self.items = []`). A class with a type parameter makes a new one for every object.
+  until an object gets its own (`self.items = []`). A class with a type parameter makes a new one for every object. `self.legs`, `type(self).legs` and `cls.legs` give the value of the class that the object has,
+  also where a subclass says `legs = 2`, and `type(self).count += 1` changes the variable of that class, which has its own from then on. A property of a subclass may stand for an attribute of the base class and the other way round.
+* A class in a variable (`for c in [Square, Tri]`, `kinds["s"]`, `kind: type[Shape]`) makes objects, `c.__name__` is its name, and `c.sides`, `c.make()` read its attributes and call its class methods and static methods.
+  Assigning `c.sides = 3` is not possible, and neither is calling an ordinary method as `c.area(obj)`.
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
   else `a = a + b`.
 * `return NotImplemented` in the method of an operator says that it does not know the other operand. `==` then asks the other object, and two that both do not know are equal only if they are the same;
-  `+` and the like ask the other operand if the first one does so for everything of that type; else comes Python's TypeError. As a value `NotImplemented` does not exist.
+  `+` and the like ask the other operand if the first one does so for everything of that type; else comes Python's TypeError. An operand of a subclass with its own `__radd__` is asked first. As a value `NotImplemented` does not exist.
 * `x[1:3]` of an object calls `__getitem__` with a `slice`, which has `start`, `stop`, `step` (none where nothing was written) and `indices(n)`; `isinstance(i, slice)` asks for it. `x[1, 2]` passes a tuple, `x[:, 1]` a tuple
   with a slice, and `__setitem__` and `__delitem__` get the same. `cut = slice(0, 2)` and then `xs[cut]` works for lists and strings too.
 * `class Stack(list)` and `class Settings(dict)` (the base classes `UserList` and `UserDict` of `collections`) make objects that have the methods and operators of a list or a dict
@@ -566,12 +573,13 @@ enum Shape:
 * `__init_subclass__(cls, ...)` of a base class runs at the definition of every class that inherits from it; `class Csv(Exporter, kind="csv")` passes `kind`. `cls.field = ...` is not possible there, a dict or list
   of the base class is. `__new__`, `__delattr__`, `__getattribute__`, `__class_getitem__` and the methods of descriptors (`__get__`, `__set__`, `__set_name__`) do not exist: defining one is an error
   that names the way to do it.
-* `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` too;
-  `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. Both are compiled once for every name in the program:
+* The constructor, `update()` and `setdefault()` of a class below `UserDict` go through its `__setitem__`, `get()` and `in` through `__getitem__` and `__contains__`; those of `class Settings(dict)` do not, as in Python.
+* `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` and the constructor of a data class too;
+  `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. The class of the object decides, also where the variable has the type of a base class of the same file. Both are compiled once for every name in the program:
   `name == "size"`, `name.startswith("_")` and `name in FIELDS` are known then, and `return getattr(self._target, name)` hands every attribute on with its own type and every method with
-  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. A name that `self._target` does not have raises an `AttributeError`
+  its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. `setattr(x, name, value)` and `getattr(x, name)` with a name that the program computes ask them, too; values are `Json` then. A name that `self._target` does not have raises an `AttributeError`
   where `hasattr`, a default or an `except` waits for it, elsewhere it is an error of the compiler. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
-* `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
+* `__rmul__ = __mul__` in a class body gives a method of the same class a second name, and `__repr__ = lambda self: ...` or `area = lambda self, k=2: ...` is a method.
 * `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
@@ -604,7 +612,8 @@ enum Shape:
 * `D.__mro__`, `D.mro()` and `D.__bases__` list the classes, for `[c.__name__ for c in D.__mro__]` or to print them. They cannot be called or compared, and `type(x).__mro__` does not exist.
 * `ABC`, `object`, `Generic[T]` and `Protocol` beside a base class mean nothing,
   except that the empty methods (`def draw(self): ...`) of a class with `Protocol` are abstract. A class of the same file that has all methods of the protocol
-  gets it as its base if it has no other one. A parameter with a protocol as its type accepts every class with these methods.
+  gets it as its base if it has no other one. A parameter with a protocol as its type accepts every class with these methods. An attribute (`name: str`) in a protocol may be a field, a class attribute or a property of the class; where
+  objects are stored, as in `list[Stage]`, a `float` of the protocol has to be a `float` in the class.
 
 ### 6.1 Decorators
 
@@ -616,13 +625,13 @@ The names below need no import; importing them as in Python is fine.
 * `@dataclass`: `repr` as `P(x=1, y=2)`, `==` by value, `field(default=, default_factory=, init=, repr=, compare=, hash=, kw_only=)`, `__post_init__` (which may add fields), and the options `order`, `frozen` (assigning
   to a field is an error; the object is hashable), `eq`, `repr`, `unsafe_hash`, `kw_only`; `_: KW_ONLY` too. `slots` means nothing. `object.__setattr__(self, "x", 1)` sets a field of a frozen object. A subclass may repeat a field to give it another default. Fields of a base
   class that is no data class are no parameters of the constructor.
-* `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)`. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` does not exist.
+* `dataclasses.replace(p, x=2)`, `asdict(p)`, `astuple(p)` take the fields of the class that the object has. `asdict` gives a `dict[str, T]` if all fields have the type `T`, else a `dict[str, Json]`. `fields(p)` does not exist.
 * `@cache`, `@lru_cache`, `@lru_cache(maxsize=n)`: the results are remembered, those of `lru_cache` for the last `maxsize` calls (128 without it, `none`: all). Parameters must be hashable; a method also remembers its object.
   `f.cache_info()`, `f.cache_clear()`, `f.cache_parameters()` and `f.__wrapped__(...)` need the name of the function or method (`Grid.best.cache_info()`); a variable with the function does not have them. A function that is called with
   arguments of different types has one cache of `maxsize` results for each; `f(1)` and `f(1, 2)` are one entry if 2 is the default value. `fast = cache(slow)` works for a function of the same file.
 * `@singledispatch`: `@show.register` above `def _(x: int):`, `@show.register(int)` and `show.register(int, function)` in the same file, outside functions, choose the function by the type of the first argument, the closest class first. `show.dispatch` and `singledispatchmethod`
   do not exist.
-* `@cached_property`: a property that is computed when it is read for the first time and then kept. It cannot be assigned or deleted.
+* `@cached_property`: a property that is computed when it is read for the first time and then kept, for every object on its own. It cannot be assigned or deleted.
 * `functools.partial(f, 1, end="!")` is a function that needs only the other parameters of `f`. A name that stands for it at the top of a file (`g = partial(f, 1, end="!")`) keeps
   their names and defaults, and `g(2, end="?")` replaces a value that was given by name; inside a function and passed on as a value it takes the ones without a default, by position. `f` must be a function, class or method that the compiler can see; of others it is taken that one parameter is left.
 * `@contextmanager` (`@asynccontextmanager` for an `async def`): a function with one `yield` becomes something for `with` (`async with`). The block runs where the function waits at its `yield`, and an error of the block is raised there.

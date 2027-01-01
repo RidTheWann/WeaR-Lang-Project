@@ -687,7 +687,7 @@ impl<'a> Checker<'a> {
             Ok(e) => e,
             // Checked again later with the right type.
             Err(e) if self.grows_to_float(e.ty, to, why) => TExpr { ty: to, ..e },
-            Err(e) if is_new_list(self, &e) && self.fits_items(e.ty, to) => self.collected(e, to),
+            Err(e) if self.fits_copied(&e, to) => self.collected(e, to),
             Err(e) if self.widen(e.ty, to, why, e.span) => {
                 let span = e.span;
                 self.try_coerce(e, to).unwrap_or(TExpr::error(span))
@@ -731,6 +731,11 @@ impl<'a> Checker<'a> {
             }
             Err(_) => Err(e),
         }
+    }
+
+    /// `list(circles)` where a `list[Shape]` is expected.
+    pub(super) fn fits_copied(&mut self, e: &TExpr, to: Ty) -> bool {
+        is_new_list(self, e) && self.fits_items(e.ty, to)
     }
 
     /// A `list[Circle]` whose elements can be put into a `list[Shape]`.
@@ -1648,6 +1653,9 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// Library functions whose result is a new list with the elements that they got.
+pub(super) const NEW_LISTS: [&str; 4] = ["list", "sorted", "reversed", "filter"];
+
 /// A list that a function of the library has just made, so nobody else can hold it.
 fn is_new_list(c: &Checker, e: &TExpr) -> bool {
     match &e.kind {
@@ -1655,7 +1663,7 @@ fn is_new_list(c: &Checker, e: &TExpr) -> bool {
         TK::Builtin(b, _) => matches!(b, Builtin::ListCopy | Builtin::ListSlice | Builtin::ListConcat | Builtin::ListRepeat),
         TK::Call(i, _) => matches!(c.insts[i.ix()].kind, InstKind::Fn(f) if {
             let f = c.d.func(f);
-            f.is_std && f.owner == FnOwner::None && matches!(&**f.name(), "list" | "sorted" | "reversed" | "filter")
+            f.is_std && f.owner == FnOwner::None && NEW_LISTS.contains(&&**f.name())
         }),
         _ => false,
     }

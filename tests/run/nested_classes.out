@@ -1,0 +1,9 @@
+2 1 _Node Stack._Node _Node
+caught empty! Empty
+State.RED State.GREEN State.GREEN green RED [<State.RED: 1>, <State.GREEN: 2>] <State.RED: 1>
+Shape.Point(x=9, y=0) [Shape.Point(x=0, y=0), Shape.Point(x=1, y=2), Shape.Point(x=2, y=4), Shape.Point(x=9, y=0)] 4 true
+Shape.Line(a=Shape.Point(x=1, y=0), b=Shape.Point(x=5, y=0))
+406 [5, 200]
+(['a', 'b'], 3, 5, 5) ['a', 'b']
+hi
+2 1
