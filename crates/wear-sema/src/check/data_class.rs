@@ -15,7 +15,7 @@ impl<'a> Checker<'a> {
 
     /// The type of `x` with the classes below it, a class before those below it: all with another set of fields than
     /// the one above, or `all` of them.
-    fn data_kinds(&mut self, ty: Ty, all: bool) -> Vec<Ty> {
+    pub(super) fn data_kinds(&mut self, ty: Ty, all: bool) -> Vec<Ty> {
         if !self.is_class(ty) {
             return vec![ty];
         }

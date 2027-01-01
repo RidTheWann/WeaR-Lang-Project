@@ -1,0 +1,14 @@
+['id', 'name', 'tags'] 3 name
+id=1, name='Ann', tags=['x']
+id 1
+name Ann
+tags ['x']
+true true false false false
+{'id': 1, 'name': 'Ann', 'tags': ['x']}
+['id'] true
+['id', 'name', 'tags'] true
+['id', 'name', 'tags'] false true
+{'id': 1, 'name': 'Ann', 'tags': ['x']} {"id": 7}
+asdict() should be called on dataclass instances
+[{'id': 1, 'name': 'Ann', 'tags': ['x']}, 2, 's', {'id': 8}]
+User(id=9, name='Zoe', tags=[])

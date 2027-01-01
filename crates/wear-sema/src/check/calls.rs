@@ -126,8 +126,8 @@ impl<'a> Checker<'a> {
         }
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
-                Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence" | "__may_be_data" | "__takes_none" | "__adds_zero" | "__some_have"),
+                Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable | Bi::IsData)) && args.len() == 1,
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__unpacks_data" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence" | "__may_be_data" | "__takes_none" | "__adds_zero" | "__some_have"),
                 _ => false,
             };
             if is_test {
@@ -1226,6 +1226,15 @@ impl<'a> Checker<'a> {
                 // `def get[T]() -> T`: nothing but the use of the result can say what T is.
                 TyK::Var(v) if !known.contains(&v) && !self.t.has_error(w) => drop(self.t.unify(r, w)),
                 _ => self.hint(r, w),
+            }
+        }
+        // `Table(User)` with `kind: type[T]`
+        for (p, slot) in params.iter().zip(&slots) {
+            let Some(t) = self.loaded.classes.get(&p.name.span) else { continue };
+            let Some(Av::E(e)) = slot.map(|i| &args[i].value) else { continue };
+            if let (Some(d), Some(g)) = (self.static_entry(e).and_then(|en| en.ty), full.iter().find(|g| g.0 == *t)) {
+                let class = self.open_type(d, None, e.span);
+                self.t.unify(g.1, class);
             }
         }
         // The functions of heapq change the list they are given; a copy would be of no use.
@@ -2751,6 +2760,12 @@ impl<'a> Checker<'a> {
             Bi::DataReplace => return self.data_replace("replace", args, span),
             Bi::DataDict => return self.data_dict("asdict", args, span),
             Bi::DataTuple => return self.data_tuple(args, span),
+            Bi::DataFields => return self.field_list(args, span),
+            Bi::IsData => {
+                self.one_object("is_dataclass", span);
+                self.check_only(&args);
+                return TExpr { ty: BOOL, ..TExpr::error(span) };
+            }
             Bi::ClassBody => return self.class_body(args, span),
             Bi::Ask => return self.ask(args, span),
             Bi::Top => {
@@ -2866,7 +2881,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody | Bi::Ask => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::DataFields | Bi::IsData | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody | Bi::Ask => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {

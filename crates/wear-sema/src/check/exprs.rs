@@ -2449,6 +2449,9 @@ impl<'a> Checker<'a> {
                     if let (Some(Bi::HasAttr), [x, ast::Arg { value: Expr { kind: ExprKind::Str(m), .. }, .. }]) = (builtin, &args[..]) {
                         return self.has_attr(&x.value, m, span);
                     }
+                    if let (Some(Bi::IsData), [ast::Arg { name: None, value }]) = (builtin, &args[..]) {
+                        return self.data_test(value, e.span);
+                    }
                     if let (Some(Bi::Callable), [ast::Arg { name: None, value }]) = (builtin, &args[..]) {
                         return self.callable(value, span);
                     }
@@ -2699,6 +2702,7 @@ impl<'a> Checker<'a> {
                 })
             }
             ("__holds_any", []) => Some(self.holds_any()),
+            ("__unpacks_data", []) => Some(self.loaded.unpacks),
             // Some object that the program puts into a `Json` has this method.
             ("__some_have", [m]) => {
                 let ExprKind::Str(m) = &m.value.kind else { return None };

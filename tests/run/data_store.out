@@ -1,0 +1,11 @@
+invalid: name is empty; bad email 'q' 2
+invalid: bad email '' 1
+['Ann', 'Bob'] 2
+['Cy', 'Bob'] none
+User(id=2, name='Bobby', email='bob@x.org', tags=['x', 'y'], active=true) [('Ann', {1}), ('Bob', set()), ('Bobby', {2}), ('Cy', {3})]
+no User with id 99
+[('Ann', 7.0, '2024-01-01T00:00:00'), ('Ann', 0, '2024-01-01T00:00:00'), ('Bobby', 15.0, '2024-02-03T04:05:00')]
+[{"id": 1, "name": "Ann", "email": "ann@x.org", "tags": ["admin"], "active": true}, {"id": 2, "name": "Bobby", "email": "bob@x.org", "tags": ["x", "y"], "active": true}, {"id": 3, "name": "Cy", "email": "cy@y.net", "tags": [], "active": false}]
+true ['id', 'name', 'email', 'tags', 'active'] false
+Cy false 2 ['add Ann', 'add Bob', 'add Cy', 'update Bobby', 'remove Cy']
+red 3 true

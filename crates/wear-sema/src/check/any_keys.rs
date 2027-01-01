@@ -53,9 +53,48 @@ impl<'a> Checker<'a> {
         self.method_call_typed(x, reader, vec![], span)
     }
 
+    /// `(3, 4) in points` with `Point` objects and `Point(3, 4) in cells` with tuples: a named tuple is equal to the
+    /// tuple with the same parts.
+    pub(super) fn tuple_like(&mut self, x: TExpr, k: Ty) -> TExpr {
+        let parts = |s: &Self, t: Ty| if let TyK::Tuple(ts) = s.t.get(t) { Some(ts.to_vec()) } else { None };
+        match (parts(self, x.ty), parts(self, k)) {
+            (None, Some(ts)) if self.is_named_tuple(x.ty) => {
+                let y = self.plain_tuple(x.clone());
+                if parts(self, y.ty).is_some_and(|us| self.same_parts(&us, &ts)) { y } else { x }
+            }
+            (Some(ts), None) if self.is_named_tuple(k) && self.has_plain_eq(k) => {
+                let all: Vec<Ty> = self.fields(k).into_iter().map(|f| f.1).collect();
+                if !self.same_parts(&ts, &all) {
+                    return x;
+                }
+                let span = x.span;
+                let (first, x) = self.temp("x", x);
+                let args = ts.iter().enumerate().map(|(i, t)| CallArg { name: None, value: Av::T(TExpr::new(TK::TupleField(x.clone().boxed(), i as u32), *t, span)) });
+                let args = args.collect();
+                let made = self.construct_from(k, args, span);
+                block(vec![first], made)
+            }
+            _ => x,
+        }
+    }
+
+    /// The named tuple compares its parts and nothing else.
+    fn has_plain_eq(&mut self, k: Ty) -> bool {
+        self.find_method(k, "__eq__", Some(1)).is_none_or(|(f, _)| {
+            let def = self.d.func(f).def;
+            self.is_implied(f) || def.span == def.name.span
+        })
+    }
+
+    fn same_parts(&mut self, xs: &[Ty], ys: &[Ty]) -> bool {
+        let int = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(IntKind::I64));
+        xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| int(self, *x) && int(self, *y) || self.t.zonk(*x) == self.t.zonk(*y))
+    }
+
     /// `tok in OPS`. `Err`: an ordinary test.
     pub(super) fn any_among(&mut self, x: TExpr, c: TExpr, span: Span) -> Result<TExpr, (TExpr, TExpr)> {
         let found = self.key_type(c.ty).or_else(|| Some((self.library_key(c.ty, "__contains__")?, true)));
+        let x = if let Some((k, _)) = found { self.tuple_like(x, k) } else { x };
         let Some((k, hashed)) = found.filter(|(k, _)| self.finds_any(x.ty, *k)) else { return Err((x, c)) };
         let (mut setup, x) = self.hoist(x, "x");
         let (more, c) = if c.is_simple() { (vec![], c) } else { self.hoist(c, "c") };
@@ -80,6 +119,7 @@ impl<'a> Checker<'a> {
     /// `OPS[tok]` and `del OPS[tok]`: what runs first, the dict and the key, after a `KeyError` if it cannot be there.
     pub(super) fn any_key(&mut self, d: TExpr, x: TExpr, k: Ty) -> (TBlock, TExpr, TExpr) {
         let span = x.span;
+        let x = self.tuple_like(x, k);
         if !self.finds_any(x.ty, k) {
             return (vec![], d, x);
         }
@@ -121,6 +161,11 @@ impl<'a> Checker<'a> {
         };
         let Some((k, hashed)) = self.key_type(o.ty) else { return Err((o, args)) };
         let may_be_json = |e: &Expr| matches!(e.kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Call { .. });
+        if let (CallArg { name: None, value: Av::E(e @ Expr { kind: ExprKind::Tuple(_), .. }) }, true) = (&args[0], self.is_named_tuple(k)) {
+            let x = self.value(e, None);
+            args[0].value = Av::T(self.tuple_like(x, k));
+            return Err((o, args));
+        }
         let e = match args[0] {
             CallArg { name: None, value: Av::E(e) } if may_be_json(e) && args.iter().all(|a| a.name.is_none()) => e,
             _ => return Err((o, args)),
@@ -130,7 +175,7 @@ impl<'a> Checker<'a> {
         }
         let x = self.value(e, Some(k));
         if !self.finds_any(x.ty, k) {
-            args[0].value = Av::T(x);
+            args[0].value = Av::T(self.tuple_like(x, k));
             return Err((o, args));
         }
         let (mut setup, o) = self.hoist(o, "o");

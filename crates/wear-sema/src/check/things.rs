@@ -556,7 +556,9 @@ impl<'a> Checker<'a> {
         };
         let (left, right) = (with(self, a, method), with(self, b, reflected));
         let typed = !self.is_json(a.ty) && !matches!(self.t.get(a.ty), TyK::List(_) | TyK::Dict(..)) && has(self, a.ty, method);
-        if left.is_empty() && right.is_empty() && (!typed || self.held().is_empty()) {
+        // `total * x` with a `Fraction` in `x`
+        let typed_right = self.is_json(a.ty) && matches!(self.t.get(b.ty), TyK::Nom(..)) && !self.is_json(b.ty) && has(self, b.ty, reflected);
+        if left.is_empty() && right.is_empty() && !typed_right && (!typed || self.held().is_empty()) {
             return None;
         }
         let (mut setup, a) = self.hoist(a.clone(), "a");
@@ -576,6 +578,9 @@ impl<'a> Checker<'a> {
             let test = self.thing_is(b.clone(), t);
             let y = self.thing_as(b.clone(), t, Unfit::Type(""))?;
             self.pairs(op, [a.clone(), y], 0, reflected, test, &mut parts, span);
+        }
+        if typed_right {
+            self.pairs(op, [a.clone(), b.clone()], 0, reflected, boolean(true, span), &mut parts, span);
         }
         let json = self.json_type()?;
         let plain = |s: &Self, x: &TExpr| s.is_json(x.ty) || s.is_data(x.ty) || matches!(s.t.get(x.ty), TyK::Set(_));
@@ -924,6 +929,20 @@ impl<'a> Checker<'a> {
     }
 
     /// The names of the parameters if the program declares the function: `None` stands for `*args`.
+    /// The fields of a data class whose objects the compiler makes without an `__init__`.
+    fn data_params(&mut self, d: DeclId, span: Span) -> Option<Vec<Shape<'a>>> {
+        if !self.d.is_method(d, "__is_data") {
+            return None;
+        }
+        let ty = self.open_type(d, None, span);
+        let (all, known) = (self.fields(ty), self.data_fields(ty));
+        let shape = |(i, f): (usize, &(Name, Ty))| {
+            let name: Name = crate::attr_props::shown(&f.0).into();
+            known.iter().any(|k| k.0 == name).then(|| Shape::plain(name, self.has_default(ty, i as u32)))
+        };
+        Some(all.iter().enumerate().filter_map(shape).collect())
+    }
+
     pub(super) fn any_params(&mut self, f: &AnyFn<'a>) -> Option<Vec<Shape<'a>>> {
         let (id, skip) = match f {
             AnyFn::Value(_) => return None,
@@ -934,6 +953,7 @@ impl<'a> Checker<'a> {
             }
             _ if self.names_error(f) => return None,
             AnyFn::Expr(e) => {
+                let span = e.span;
                 let en = match &e.kind {
                     ExprKind::Name(n) => match self.resolve(n) {
                         Res::Fn(f) => return Some(Shape::of(&self.d.func(f).def.params)),
@@ -946,7 +966,8 @@ impl<'a> Checker<'a> {
                 match (en.ty, &en.funcs[..]) {
                     (Some(d), _) => match self.d.find_method(d, "__init__") {
                         Some((_, fs)) => (fs[0], true),
-                        None => return self.d.ty(d).fields.is_empty().then(Vec::new),
+                        None if self.d.ty(d).fields.is_empty() => return Some(vec![]),
+                        None => return self.data_params(d, span),
                     },
                     (None, [f]) => (*f, false),
                     _ => return None,
@@ -1017,7 +1038,17 @@ impl<'a> Checker<'a> {
             None if matches!(f, AnyFn::Value(_)) || self.names_error(f) => {
                 let check = self.json_call("__no_names", vec![str_lit(&name, span), names], span);
                 out.push(TStmt { kind: TS::Expr(check), span });
-                run(self, vec![CallArg { name: None, value: Av::Rest(args, true) }])
+                let before = self.moment();
+                let outer = std::mem::replace(&mut self.calls_any, true);
+                let x = run(self, vec![CallArg { name: None, value: Av::Rest(args, true) }]);
+                self.calls_any = outer;
+                if matches!(f, AnyFn::Value(_)) && self.failed_since(&before) {
+                    // `fn(User)` where the program puts no `User` among values of any kind: nothing could be given to it.
+                    self.go_back(&before);
+                    self.raise_type(&format!("{name}() does not take values of any kind"), span)
+                } else {
+                    x
+                }
             }
             None if matches!(&*name, "print" | "max" | "min") => {
                 let check = self.json_call("__no_names", vec![str_lit(&name, span), names], span);

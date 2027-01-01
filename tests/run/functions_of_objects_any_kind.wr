@@ -1,0 +1,11 @@
+# Functions that take objects among values of any kind
+from typing import Callable
+class User:
+    def __init__(self, name): self.name = name
+hooks: list[Callable[[str, User], None]] = []
+log = []
+def note(what: str, u: User): log.append(what + " " + u.name)
+hooks.append(note)
+d = {"n": 1, "hooks": hooks}
+for h in d["hooks"]: h("add", User("Ann"))
+print(log, d["n"])

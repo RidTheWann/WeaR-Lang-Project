@@ -1,0 +1,145 @@
+# A snake game on a grid
+"""Grid games: life, flood fill, A*, tic-tac-toe with minimax, snake."""
+import heapq
+import random
+from collections import deque
+from functools import lru_cache
+from itertools import product
+from typing import NamedTuple
+
+class P(NamedTuple):
+    x: int
+    y: int
+    def __add__(self, o): return P(self.x + o[0], self.y + o[1])
+    def dist(self, o): return abs(self.x - o.x) + abs(self.y - o.y)
+
+DIRS = {"U": (0, -1), "D": (0, 1), "L": (-1, 0), "R": (1, 0)}
+
+def life(cells, steps):
+    for _ in range(steps):
+        near = {}
+        for x, y in cells:
+            for dx, dy in product((-1, 0, 1), repeat=2):
+                if dx or dy: near[x + dx, y + dy] = near.get((x + dx, y + dy), 0) + 1
+        cells = {c for c, n in near.items() if n == 3 or n == 2 and c in cells}
+    return cells
+
+def show(cells):
+    xs, ys = zip(*cells)
+    return [" ".join(".#"[(x, y) in cells] for x in range(min(xs), max(xs) + 1)) for y in range(min(ys), max(ys) + 1)]
+
+glider = {(1, 0), (2, 1), (0, 2), (1, 2), (2, 2)}
+g4 = life(glider, 4)
+print(g4 == {(x + 1, y + 1) for x, y in glider}, *show(g4), sep="\n")
+
+MAP = """
+#########
+#S..#...#
+#.#.#.#.#
+#.#...#.#
+#.#####.#
+#......E#
+#########
+""".strip().split("\n")
+
+class Grid:
+    def __init__(self, lines):
+        self.cells = {P(x, y): ch for y, row in enumerate(lines) for x, ch in enumerate(row)}
+        self.w, self.h = len(lines[0]), len(lines)
+    def find(self, ch): return next(p for p, c in self.cells.items() if c == ch)
+    def free(self, p): return self.cells.get(p, "#") != "#"
+    def near(self, p):
+        for d in DIRS.values():
+            if self.free(q := p + d): yield q
+    def flood(self, start):
+        seen, todo = {start: 0}, deque([start])
+        while todo:
+            p = todo.popleft()
+            for q in self.near(p):
+                if q not in seen:
+                    seen[q] = seen[p] + 1
+                    todo.append(q)
+        return seen
+    def path(self, a, b):
+        best, came = {a: 0}, {}
+        heap = [(a.dist(b), 0, a)]
+        while heap:
+            _, cost, p = heapq.heappop(heap)
+            if p == b:
+                out = [p]
+                while p in came:
+                    p = came[p]
+                    out.append(p)
+                return out[::-1]
+            for q in self.near(p):
+                c = cost + 1
+                if c < best.get(q, float("inf")):
+                    best[q], came[q] = c, p
+                    heapq.heappush(heap, (c + q.dist(b), c, q))
+        return None
+    def draw(self, path=()):
+        marks = {p: "*" for p in path[1:-1]}
+        return "\n".join("".join(marks.get(P(x, y), self.cells[P(x, y)]) for x in range(self.w)) for y in range(self.h))
+
+g = Grid(MAP)
+s, e = g.find("S"), g.find("E")
+route = g.path(s, e)
+print(s, e, len(route) - 1, g.flood(s)[e], len(g.flood(s)))
+print(g.draw(route))
+print("".join(next(k for k, d in DIRS.items() if a + d == b) for a, b in zip(route, route[1:])))
+
+LINES = [(0, 1, 2), (3, 4, 5), (6, 7, 8), (0, 3, 6), (1, 4, 7), (2, 5, 8), (0, 4, 8), (2, 4, 6)]
+def winner(b):
+    for i, j, k in LINES:
+        if b[i] != " " and b[i] == b[j] == b[k]: return b[i]
+    return "=" if " " not in b else None
+@lru_cache(maxsize=None)
+def best(b, me):
+    w = winner(b)
+    if w: return ({"X": 1, "O": -1, "=": 0}[w], None)
+    moves = [(best(b[:i] + me + b[i + 1:], "O" if me == "X" else "X")[0], i) for i, c in enumerate(b) if c == " "]
+    return max(moves, key=lambda m: (m[0], -m[1])) if me == "X" else min(moves)
+board, me = " " * 9, "X"
+while not winner(board):
+    _, i = best(board, me)
+    board = board[:i] + me + board[i + 1:]
+    me = {"X": "O", "O": "X"}[me]
+print([board[i:i + 3] for i in range(0, 9, 3)], winner(board), best("XX OO    ", "X"), best.cache_info().misses > 100)
+
+class Snake:
+    def __init__(self, w, h, seed):
+        self.size = w, h
+        self.body = deque([P(w // 2, h // 2)])
+        self.dir = DIRS["R"]
+        self.rng = random.Random(seed)
+        self.food = None
+        self.alive = True
+        self.place()
+    def place(self):
+        free = [P(x, y) for y in range(self.size[1]) for x in range(self.size[0]) if (x, y) not in self.body]
+        self.food = free[len(self.body) * 7 % len(free)]
+    def turn(self, k):
+        d = DIRS[k]
+        if (d[0] + self.dir[0], d[1] + self.dir[1]) != (0, 0): self.dir = d
+    def step(self):
+        head = self.body[0] + self.dir
+        if not (0 <= head.x < self.size[0] and 0 <= head.y < self.size[1]) or head in self.body:
+            self.alive = False
+            return False
+        self.body.appendleft(head)
+        if head == self.food: self.place()
+        else: self.body.pop()
+        return True
+    def auto(self):
+        h, f = self.body[0], self.food
+        for k in ("L" if f.x < h.x else "R" if f.x > h.x else "", "U" if f.y < h.y else "D" if f.y > h.y else ""):
+            if k:
+                self.turn(k)
+                return
+sn = Snake(6, 5, 1)
+n = 0
+while sn.alive and n < 200:
+    sn.auto()
+    sn.step()
+    n += 1
+print(sn.alive, n, len(sn.body), sn.body[0], sn.food)

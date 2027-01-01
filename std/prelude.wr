@@ -315,6 +315,12 @@ class ExceptionGroup(Error):
 alias BaseExceptionGroup = ExceptionGroup
 
 # `except* A as e: ...` takes the errors that are an A out of a group; what no handler takes goes on.
+# `dataclasses.fields(x)`
+struct __Field:
+    name: str
+    type: str
+def __field_list(names: list[str], types: list[str]) -> tuple[__Field, ...]: return tuple([__Field(n, types[i]) for i, n in enumerate(names)])
+
 class __ErrorParts:
     __all: Error
     __left: ExceptionGroup?

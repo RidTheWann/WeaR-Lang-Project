@@ -26,7 +26,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         };
         let x = self.av(&x.value, None);
-        let all = if self.is_class(x.ty) { self.classes_with(x.ty, name) } else { vec![] };
+        let all = if self.may_ask(x.ty, name) { self.classes_with(x.ty, name) } else { vec![] };
         if all.is_empty() {
             return nothing;
         }
@@ -63,6 +63,16 @@ impl<'a> Checker<'a> {
             };
         }
         block(setup, r)
+    }
+
+    /// Objects of classes, and structs such as `Decimal`. The methods of these that take another value want one of
+    /// their own type.
+    fn may_ask(&mut self, ty: Ty, method: &str) -> bool {
+        if self.is_class(ty) {
+            return true;
+        }
+        let alone = !matches!(method, "__eq__" | "__contains__" | "__getitem__" | "__slice__" | "__divmod__" | "__rdivmod__");
+        alone && matches!(self.t.get(ty), TyK::Nom(..)) && !self.is_json(ty)
     }
 
     /// `0 + x` is another object than `x`: its class has an `__radd__` that knows ints. One with `return self`, as in

@@ -1,0 +1,17 @@
+# Fractions, decimals and the methods of ints and floats among values of any kind
+from decimal import Decimal
+from fractions import Fraction
+import json
+row = {"f": Fraction(1, 2), "d": Decimal("1.5"), "n": 7, "r": 2.5, "s": "x"}
+print(row["d"] == 1.5, row["f"] == 0.5, row["f"] == "x", row["d"] > 1, row["n"] == Fraction(7))
+print(row["n"] * Fraction(1, 7), Decimal(2) + row["n"], row["n"] - Decimal("0.5"))
+print(abs(row["d"]), -row["f"], row["n"].bit_length(), row["r"].is_integer(), row["r"].as_integer_ratio(), row["n"].bit_count())
+xs = [1, frozenset({"a"}), "x"]
+print(frozenset({"a"}) in xs, "x" in xs, 1 in xs, frozenset({2.5}) in xs)
+u = json.loads('{"price": "19.99", "n": 3}')
+print(Decimal(u["price"]) + 1, Decimal(u["n"]) + 1)
+for a, b in [(7, 2), (7, 0), ("7", 2)]:
+    r = {"a": a, "b": b, "c": 2.5}
+    try: print(r["a"] / r["b"])
+    except ZeroDivisionError as e: print("zero:", e)
+    except TypeError as e: print("type:", e)

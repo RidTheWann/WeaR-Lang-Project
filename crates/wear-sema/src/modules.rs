@@ -162,6 +162,10 @@ pub struct Loaded {
     pub redirects: bool,
     /// `vars(x)` and the like, see `open_attrs.rs`
     pub reflects: bool,
+    /// `asdict`, `fields` or `is_dataclass`, perhaps with a value of any kind
+    pub unpacks: bool,
+    /// `T` for the name of the parameter `kind: type[T]`
+    pub classes: HashMap<Span, crate::scan::Name>,
     pub main: ModId,
     /// Every file could be parsed.
     pub syntax_ok: bool,
@@ -233,6 +237,8 @@ impl Loaded {
             syntax_ok: true,
             redirects: false,
             reflects: false,
+            unpacks: false,
+            classes: HashMap::new(),
             exits: vec![],
             implied: Default::default(),
             nothing: Default::default(),
@@ -406,7 +412,8 @@ impl ModuleLoader<'_> {
         if has(&["singledispatch", "update_wrapper"]) {
             crate::dispatch::run(&mut ast, &self.out.imports, self.diags);
         }
-        let says_mixed = crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std);
+        let says_mixed = crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std, &mut self.out.classes);
+        self.out.unpacks |= has(&["asdict", "fields", "is_dataclass"]);
         let reflects = !is_std && has(&crate::open_attrs::WORDS);
         if reflects {
             self.out.reflects |= crate::open_attrs::module(&mut ast.body, self.diags);

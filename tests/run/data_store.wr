@@ -1,0 +1,146 @@
+# A small data store: generic tables, queries, hooks, JSON
+"""A tiny ORM-like store: descriptors by hand, queries, joins, migrations, undo log."""
+from __future__ import annotations
+import copy
+import json
+import time
+from collections import ChainMap, OrderedDict
+from dataclasses import dataclass, field, asdict, replace, fields
+from datetime import datetime
+from typing import Any, Callable, Generic, Iterable, TypeVar
+
+T = TypeVar("T")
+
+@dataclass
+class Model:
+    id: int = 0
+    def validate(self) -> list[str]: return []
+
+@dataclass
+class User(Model):
+    name: str = ""
+    email: str = ""
+    tags: list[str] = field(default_factory=list)
+    active: bool = True
+    def validate(self):
+        problems = super().validate()
+        if not self.name: problems.append("name is empty")
+        if "@" not in self.email: problems.append(f"bad email {self.email!r}")
+        return problems
+
+@dataclass
+class Order(Model):
+    user_id: int = 0
+    lines: list[dict[str, Any]] = field(default_factory=list)
+    when: datetime = datetime(2024, 1, 1)
+    @property
+    def total(self): return sum(l["qty"] * l["price"] for l in self.lines)
+
+class NotFound(KeyError):
+    def __str__(self): return f"no {self.args[0]} with id {self.args[1]}"
+class Invalid(ValueError):
+    def __init__(self, problems):
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+class Table(Generic[T]):
+    def __init__(self, kind: type[T]):
+        self.kind = kind
+        self.rows: dict[int, T] = OrderedDict()
+        self.next_id = 1
+        self.indexes: dict[str, dict[Any, set[int]]] = {}
+        self.hooks: list[Callable[[str, T], None]] = []
+    def index(self, *names):
+        for n in names:
+            ix = self.indexes[n] = {}
+            for r in self.rows.values(): ix.setdefault(getattr(r, n), set()).add(r.id)
+        return self
+    def add(self, **values) -> T:
+        row = self.kind(id=self.next_id, **values)
+        problems = row.validate()
+        if problems: raise Invalid(problems)
+        self.next_id += 1
+        self._put(row)
+        for h in self.hooks: h("add", row)
+        return row
+    def _put(self, row):
+        self.rows[row.id] = row
+        for n, ix in self.indexes.items(): ix.setdefault(getattr(row, n), set()).add(row.id)
+    def get(self, id) -> T:
+        try:
+            return self.rows[id]
+        except KeyError:
+            raise NotFound(self.kind.__name__, id) from None
+    def update(self, id, **changes) -> T:
+        old = self.get(id)
+        new = replace(old, **changes)
+        if p := new.validate(): raise Invalid(p)
+        for n, ix in self.indexes.items(): ix[getattr(old, n)].discard(id)
+        self._put(new)
+        for h in self.hooks: h("update", new)
+        return new
+    def remove(self, id):
+        row = self.get(id)
+        del self.rows[id]
+        for h in self.hooks: h("remove", row)
+        return row
+    def where(self, test=None, **eq) -> Query[T]:
+        return Query(self, [test] if test else []).where(**eq)
+    def __iter__(self): return iter(self.rows.values())
+    def __len__(self): return len(self.rows)
+    def __contains__(self, id): return id in self.rows
+
+class Query(Generic[T]):
+    def __init__(self, table, tests, order=None, limit=None):
+        self.table, self.tests, self.order, self.limit = table, tests, order, limit
+    def _copy(self, **kw):
+        q = copy.copy(self)
+        for k, v in kw.items(): setattr(q, k, v)
+        return q
+    def where(self, test=None, **eq):
+        more = [test] if test else []
+        for k, v in eq.items(): more.append(lambda r, k=k, v=v: getattr(r, k) == v)
+        return self._copy(tests=self.tests + more)
+    def sort(self, key, reverse=False): return self._copy(order=(key, reverse))
+    def take(self, n): return self._copy(limit=n)
+    def __iter__(self):
+        rows = [r for r in self.table if all(t(r) for t in self.tests)]
+        if self.order:
+            key, rev = self.order
+            rows.sort(key=(lambda r: getattr(r, key)) if isinstance(key, str) else key, reverse=rev)
+        return iter(rows[:self.limit])
+    def count(self): return sum(1 for _ in self)
+    def first(self, default=None): return next(iter(self), default)
+
+users = Table(User).index("name")
+orders = Table(Order)
+log = []
+users.hooks.append(lambda what, r: log.append(f"{what} {r.name}"))
+ann = users.add(name="Ann", email="ann@x.org", tags=["admin"])
+bob = users.add(name="Bob", email="bob@x.org")
+cy = users.add(name="Cy", email="cy@y.net", active=False)
+for bad in ({"name": "", "email": "q"}, {"name": "Dd"}):
+    try: users.add(**bad)
+    except Invalid as e: print("invalid:", e, len(e.problems))
+orders.add(user_id=ann.id, lines=[{"sku": "a", "qty": 2, "price": 1.5}, {"sku": "b", "qty": 1, "price": 4}])
+orders.add(user_id=bob.id, lines=[{"sku": "a", "qty": 10, "price": 1.5}], when=datetime(2024, 2, 3, 4, 5))
+orders.add(user_id=ann.id)
+print([u.name for u in users.where(active=True)], users.where(lambda u: u.email.endswith("org")).count())
+print([u.name for u in users.where().sort("name", reverse=True).take(2)], users.where(name="Zed").first())
+users.update(2, name="Bobby", tags=["x", "y"])
+print(users.get(2), sorted(users.indexes["name"].items()))
+try: users.get(99)
+except NotFound as e: print(e)
+def join(a: Iterable, b: Iterable, on):
+    b = list(b)
+    for x in a:
+        for y in b:
+            if on(x, y): yield x, y
+print([(u.name, o.total, o.when.isoformat()) for u, o in join(users, orders, lambda u, o: u.id == o.user_id)])
+text = json.dumps([asdict(u) for u in users], indent=None)
+print(text)
+back = [User(**d) for d in json.loads(text)]
+print(back == list(users), [f.name for f in fields(User)], back[0].tags is ann.tags)
+print(users.remove(3).name, 3 in users, len(users), log)
+settings = ChainMap({"color": "red"}, {"color": "blue", "size": 3})
+print(settings["color"], settings["size"], dict(settings) == {"color": "red", "size": 3})

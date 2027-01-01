@@ -56,7 +56,8 @@ fn gets_values(path: &[Ident], args: &[TypeExpr]) -> bool {
 }
 
 /// Returns whether an annotation says that values of several plain types are meant: `int | str`, `dict[str, Any]`.
-pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool) -> bool {
+/// `classes` gets `T` for the parameter `kind: type[T]`.
+pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool, classes: &mut HashMap<Span, Name>) -> bool {
     let mut t = Typing { is_std, ..Typing::default() };
     let own: HashSet<Name> = body.iter().filter_map(defined).collect();
     t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n) && !is_std).map(|n| (n.to_string(), n)));
@@ -75,6 +76,7 @@ pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is
     if !t.wrappers.is_empty() {
         rewrite(body, &mut |e| t.call(e));
     }
+    classes.extend(t.classes);
     t.mixes.get()
 }
 
@@ -110,6 +112,8 @@ struct Typing {
     /// `Scalar = Union[int, str]`: different kinds of plain data.
     data: HashSet<Name>,
     mixes: std::cell::Cell<bool>,
+    /// Parameters `kind: type[T]` with their `T`
+    classes: HashMap<Span, Name>,
     /// `UserId = NewType("UserId", int)` and `cast`: calls that give their last argument back.
     wrappers: HashSet<String>,
 }
@@ -413,6 +417,14 @@ impl Typing {
         Some(TypeExpr { kind, span })
     }
 
+    /// The name `T` in `type[T]`
+    fn class_of(&self, t: &TypeExpr) -> Option<Name> {
+        let TypeExprKind::Name { path, args } = &t.kind else { return None };
+        let TypeExprKind::Name { path: of, args: none } = &args.first()?.kind else { return None };
+        let class = self.names.get(&joined(path)) == Some(&"Type") || path.len() == 1 && &*path[0].name == "type";
+        (class && of.len() == 1 && none.is_empty()).then(|| of[0].name.clone())
+    }
+
     /// `type[Shape]`
     fn class(&self, mut args: Vec<TypeExpr>, param: bool, span: Span) -> Option<TypeExpr> {
         if param || args.len() != 1 {
@@ -638,6 +650,9 @@ impl Typing {
         let inner: Vec<Ident> = bound.iter().chain(&f.generics).cloned().collect();
         self.within(&inner, |t| {
             for p in &mut f.params {
+                if let Some(n) = p.ty.as_ref().and_then(|ty| t.class_of(ty)).filter(|n| inner.iter().any(|g| g.name == *n)) {
+                    t.classes.insert(p.name.span, n);
+                }
                 t.annotation(&mut p.ty, true, false);
                 t.or_none(&mut p.ty, p.default.as_ref());
             }

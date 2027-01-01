@@ -591,6 +591,8 @@ pub struct Checker<'a> {
     /// Some place asks which values there are among those of any kind, see `things.rs`; how many there were at the end of the last pass.
     asked_held: bool,
     held_before: usize,
+    /// The library calls a function of the program with values of any kind.
+    calls_any: bool,
     /// A loop over a value of any kind took it for a list, see [`Checker::holds_steps`].
     missed_steps: bool,
     /// Classes of the program that stand among values of any kind, and whether something has asked for them.
@@ -833,6 +835,7 @@ impl<'a> Checker<'a> {
             truths: HashSet::new(),
             unsure_counts: vec![],
             wants_any_functions: false,
+            calls_any: false,
             asked_held: false,
             held_before: 0,
             missed_steps: false,
