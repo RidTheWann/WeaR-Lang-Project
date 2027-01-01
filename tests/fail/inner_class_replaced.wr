@@ -1,0 +1,12 @@
+# A class inside a class that a subclass replaces is not known through self
+class Model:
+    class Meta:
+        limit = 3
+    def show(self): return self.Meta.limit  # error: `Meta` is a class in `Model` and another one in `User`, so this one would be known only when the program runs
+
+class User(Model):
+    class Meta:
+        limit = 5
+
+print(Model.Meta.limit, User.Meta.limit)
+print(User().show())

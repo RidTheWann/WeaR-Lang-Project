@@ -342,7 +342,11 @@ impl<'a> Checker<'a> {
                             };
                         }
                         if let Some(d) = en.ty {
-                            return self.type_call(callee, d, name, args, want, span);
+                            // `Order.Line("cup")` with a class in the body of `Order`
+                            return match en.member(&self.d, &name.name) {
+                                Some(inner) => self.call_entry(&inner, &name.name, &[], args, want, span, name.span),
+                                None => self.type_call(callee, d, name, args, want, span),
+                            };
                         }
                         if let Some(a) = en.alias {
                             let (te, module) = (self.d.aliases[a.ix()].ty, self.d.aliases[a.ix()].module);
@@ -352,6 +356,9 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                }
+                if let Some(inner) = self.inner_of_self(obj, name) {
+                    return self.call_entry(&inner, &name.name, &[], args, want, span, name.span);
                 }
                 if let (ExprKind::Str(s), "format") = (&obj.kind, &*name.name) {
                     return self.str_format(s, args, obj.span, span);

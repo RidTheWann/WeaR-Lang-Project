@@ -443,6 +443,7 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
         }
     }
     let mut d = c.d;
+    crate::inner_classes::replaced(&d, l, diags);
     let module = l.mods.iter().position(|m| m.is_std && m.name == "json").map(|m| ModId(m as u32));
     let json = module.and_then(|m| d.scopes[m.0 as usize].get("Json")).and_then(|e| e.ty);
     let sees = |s: &HashMap<Name, Entry>| s.values().any(|e| (e.module.is_some() && e.module == module) || e.ty == json);
@@ -1239,9 +1240,26 @@ impl<'a> Decls<'a> {
     }
 
     /// `_Node` in the body of the class `d` or of one above it, see `inner_classes.rs`.
-    fn inner_class(&self, d: DeclId, name: &str) -> Option<Entry> {
+    pub fn inner_class(&self, d: DeclId, name: &str) -> Option<Entry> {
         let line = std::iter::successors(Some(d), |c| self.ty(*c).base_decl).take(self.types.len());
-        line.map(|c| self.ty(c)).find_map(|t| self.scopes[t.module.0 as usize].get(&*format!("{}.{name}", t.name)).cloned())
+        line.into_iter().find_map(|c| self.own_inner(c, name)).cloned()
+    }
+
+    fn own_inner(&self, d: DeclId, name: &str) -> Option<&Entry> {
+        let t = self.ty(d);
+        self.scopes[t.module.0 as usize].get(&*format!("{}.{name}", t.name))
+    }
+
+    /// A class below `d` with a class `name` of its own.
+    pub fn replaces_inner(&self, d: DeclId, name: &str) -> Option<DeclId> {
+        let mut todo = self.ty(d).children.clone();
+        while let Some(c) = todo.pop() {
+            if self.own_inner(c, name).is_some() {
+                return Some(c);
+            }
+            todo.extend(&self.ty(c).children);
+        }
+        None
     }
 
     pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {
