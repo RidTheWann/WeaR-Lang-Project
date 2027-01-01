@@ -132,27 +132,30 @@ impl<'a> Checker<'a> {
         if !items.is_empty() || !self.is_json(json) || self.strict || self.cxr().env.is_std {
             return false;
         }
-        if self.gets_any_keys(e.span) {
+        if self.is_placed(e.span) {
             return self.t.unify(k, json) && self.t.unify(v, json);
         }
         self.empties.push(e.span);
         false
     }
 
-    pub(super) fn gets_any_keys(&self, at: Span) -> bool {
+    /// The program is checked with this place in another form, see `unshared`.
+    pub(super) fn is_placed(&self, at: Span) -> bool {
         self.share_placed && self.placed.contains(&at)
     }
 
     /// The copies that are noticed: what was put under the key `"inv"` changes under such a key. And every `{}` that gets
-    /// keys that are no texts.
+    /// keys that are no texts, and every annotation `dict[K, V]` that gets a `defaultdict`.
     pub fn unshared(&mut self) -> HashSet<Span> {
+        let mut out: HashSet<Span> = self.defaults_at.iter().copied().collect();
         let (copies, empties) = (!self.copied.is_empty() && !self.inner_changes.is_empty(), !self.empties.is_empty() && !self.other_keys.is_empty());
         if !copies && !empties {
-            return HashSet::new();
+            return out;
         }
         let aliases = self.aliases();
         let noticed = |at: &&Span| aliases.placed.get(at).is_some_and(|place| self.inner_changes.iter().any(|k| k.may_be(place)));
         let opened = |at: &&Span| self.other_keys.iter().any(|k| k.may_be(aliases.empty.get(at).unwrap_or(&Key::Any)));
-        self.copied.iter().filter(noticed).chain(self.empties.iter().filter(opened)).copied().collect()
+        out.extend(self.copied.iter().filter(noticed).chain(self.empties.iter().filter(opened)));
+        out
     }
 }

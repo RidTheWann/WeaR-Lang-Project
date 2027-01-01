@@ -442,14 +442,25 @@ class PriorityQueue[T, P]:
 class DefaultDict[K, V]:
     items_: dict[K, V] = {}
     default_factory: fn() -> V
+    # A dict without a default, in a place that gets both kinds.
+    is_plain_: bool = false
 
     def __init__(self, default_factory: fn() -> V, items = none):
         self.default_factory = default_factory
         if items is not none:
             self.update(items)
 
+    # A plain dict stays the same one.
+    @static
+    def __from__(items: dict[K, V]) -> DefaultDict[K, V]:
+        def nothing() -> V: panic("no default")
+        out: DefaultDict[K, V] = DefaultDict(nothing)
+        out.items_ = items
+        out.is_plain_ = true
+        return out
+
     def __getitem__(self, k: K) -> V:
-        if k not in self.items_:
+        if k not in self.items_ and not self.is_plain_:
             self.items_[k] = self.default_factory()
         return self.items_[k]
     def __setitem__(self, k: K, v: V):
@@ -465,7 +476,10 @@ class DefaultDict[K, V]:
     def update(self, o):
         for k, v in _pairs(o):
             self.items_[k] = v
-    def copy(self) -> DefaultDict[K, V]: return DefaultDict(self.default_factory, self.items_)
+    def copy(self) -> DefaultDict[K, V]:
+        out = DefaultDict(self.default_factory, self.items_)
+        out.is_plain_ = self.is_plain_
+        return out
     def clear(self): self.items_.clear()
     def __delitem__(self, k: K):
         del self.items_[k]
@@ -491,7 +505,7 @@ class DefaultDict[K, V]:
     def items(self) -> list[(K, V)]: return self.items_.items()
     def to_dict(self) -> dict[K, V]: return self.items_.copy()
     def __held__(self) -> dict[K, V]: return self.items_
-    def __repr__(self) -> str: return f"defaultdict({_factory(self.values())}, {self.items_!r})"
+    def __repr__(self) -> str: return repr(self.items_) if self.is_plain_ else f"defaultdict({_factory(self.values())}, {self.items_!r})"
 
 # What Python shows for the function that makes the values; it is known only by their type.
 def _factory(values) -> str:

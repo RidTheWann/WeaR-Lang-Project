@@ -1,0 +1,17 @@
+# sum() and max() of mixed values inside literals with values of several types
+row = {"name": "x", "qty": [1, 2], "none": []}
+d = {"sum": sum(row["qty"]), "max": max(row["qty"]) if row["qty"] else None}
+print(d)
+vals = [1, 2.5, "x"][:2]
+print({"sum": sum(vals), "max": max(vals) if vals else None}["sum"])
+def stats(xs):
+    return {"n": len(xs), "sum": sum(xs), "max": max(xs) if xs else None, "min": min(xs) if xs else None}
+print(stats(row["qty"]), stats(row["none"]), stats([3, 4]))
+print([sum(row["qty"]), row["name"] if row else None, sum(row["none"])])
+print({1: sum(vals), 2: vals[0] if vals else None}, {(1, 2): sum(vals), (3, 4): None or vals[1]})
+rows = [{"k": "a", "v": [1, 2]}, {"k": "b", "v": []}]
+print([{"k": r["k"], "total": sum(r["v"]), "best": max(r["v"]) if r["v"] else None, "avg": sum(r["v"]) / len(r["v"]) if r["v"] else 0} for r in rows])
+class T:
+    def __init__(self, r): self.r = r
+    def line(self): return (self.r["k"], sum(self.r["v"]), max(self.r["v"]) if self.r["v"] else None)
+print([T(r).line() for r in rows])

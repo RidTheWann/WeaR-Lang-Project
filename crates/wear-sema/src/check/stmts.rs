@@ -375,7 +375,7 @@ impl<'a> Checker<'a> {
         for (name, g) in self.d.ty(d).consts.clone() {
             let Some(value) = self.d.globals[g.ix()].value else { continue };
             let place = TExpr::new(TK::Global(g), self.globals[g.ix()].ty, value.span);
-            let x = self.typed_value(value, place.ty);
+            let x = self.typed_value(value, place.ty, None);
             let literal = self.globals[g.ix()].literal.is_some();
             let assign = self.store(Dest::Place { place, name: name.to_string(), init: None }, x, span);
             if !literal {
@@ -939,9 +939,16 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn typed_value(&mut self, e: &'a Expr, ty: Ty) -> TExpr {
+    fn typed_value(&mut self, e: &'a Expr, ty: Ty, te: Option<&ast::TypeExpr>) -> TExpr {
         let want = self.t.open_var(ty).is_none().then_some(ty);
-        self.value(e, want)
+        self.value_for(e, want, te)
+    }
+
+    /// The value of a variable with the annotation `te`.
+    fn value_for(&mut self, e: &'a Expr, want: Option<Ty>, te: Option<&ast::TypeExpr>) -> TExpr {
+        let x = self.value(e, want);
+        self.keeps_default(x.ty, want.unwrap_or(ERROR), te);
+        x
     }
 
     /// Stores a checked value.
@@ -1057,6 +1064,9 @@ impl<'a> Checker<'a> {
                     _ if init.is_some() => Why::Field(name),
                     _ => Why::Assign(name),
                 };
+                if let TK::Field(o, i) = &place.kind {
+                    self.field_keeps_default(value.ty, o.ty, *i);
+                }
                 let x = self.coerce(value, place.ty, &why);
                 match &place.kind {
                     TK::Var(v) => self.flow().set_var(*v),
@@ -1359,7 +1369,7 @@ impl<'a> Checker<'a> {
                 }
                 let Some(value) = value else { return vec![] };
                 let want = self.dest_type(&d);
-                let x = self.value(value, want);
+                let x = self.value_for(value, want, ty);
                 return self.store(d, x, span);
             }
             let Some(value) = value else { return vec![] };
@@ -1396,7 +1406,7 @@ impl<'a> Checker<'a> {
             }
             let Some(value) = value else { return vec![] };
             let want = self.dest_type(&d);
-            let x = self.value(value, want);
+            let x = self.value_for(value, want, ty);
             self.typed_store = ty.is_some();
             let out = self.store(d, x, span);
             self.typed_store = false;
@@ -1412,7 +1422,7 @@ impl<'a> Checker<'a> {
                 let d = self.dest_global(g, name, target.span);
                 let Some(value) = value else { return vec![] };
                 let want = self.dest_type(&d);
-                let x = self.value(value, want);
+                let x = self.value_for(value, want, ty);
                 let literal = self.globals[g.ix()].literal.is_some();
                 let ss = self.store(d, x, span);
                 return if literal { vec![] } else { ss };
@@ -1427,7 +1437,7 @@ impl<'a> Checker<'a> {
             let have = self.globals[g.ix()].ty;
             let declared = ty.map(|t| self.lower_type(t));
             let x = value.map(|v| match declared {
-                Some(t) => self.typed_value(v, t),
+                Some(t) => self.typed_value(v, t, ty),
                 None => self.value(v, None),
             });
             let new = declared.or(x.as_ref().map(|x| x.ty)).unwrap_or(have);
@@ -1441,7 +1451,7 @@ impl<'a> Checker<'a> {
         }
         let declared = ty.map(|t| self.lower_type(t));
         let x = value.map(|v| match declared {
-            Some(t) => self.typed_value(v, t),
+            Some(t) => self.typed_value(v, t, ty),
             None => self.value(v, None),
         });
         self.declare_with(name, target.span, declared, x, var_kind, span)
@@ -2028,6 +2038,7 @@ impl<'a> Checker<'a> {
             let x = self.coerce(x, ret.ty, &Why::Return(name));
             return vec![st(TS::Return(Some(x)), span)];
         }
+        self.keeps_default(x.ty, rt, ret.written.as_deref());
         let optional = matches!(self.t.get(from), TyK::NoneT | TyK::Optional(_));
         if ret.inferred && own && optional && !matches!(self.t.get(rt), TyK::Optional(_) | TyK::Error) {
             // The function is checked again with an optional result.

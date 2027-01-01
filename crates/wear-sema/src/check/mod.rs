@@ -17,6 +17,7 @@ mod construct;
 mod coros;
 mod copying;
 mod data;
+mod default_dicts;
 mod dynamic;
 mod direct;
 mod expected;
@@ -105,6 +106,8 @@ pub struct Ret {
     pub ty: Ty,
     /// The type is not annotated.
     pub inferred: bool,
+    /// The annotation in programs with a `defaultdict`, see `default_dicts.rs`.
+    pub written: Option<Rc<ast::TypeExpr>>,
     /// First `return` with a value, or first `yield`.
     pub first: Option<Span>,
     /// A `with` whose `__exit__` may end the error of a block that never reaches its end.
@@ -592,6 +595,8 @@ pub struct Checker<'a> {
     inner_changes: Vec<crate::ways::Key>,
     /// Every `{}` that becomes a `Json`, and the ways to dicts that get keys that may be no texts.
     empties: Vec<Span>,
+    /// Annotations `dict[K, V]` that get a `defaultdict`, see `default_dicts.rs`.
+    defaults_at: Vec<Span>,
     other_keys: Vec<crate::ways::Key>,
     /// Places where such a copy would make a difference. `share_placed`: they can be shared without errors.
     pub placed: HashSet<Span>,
@@ -789,6 +794,7 @@ impl<'a> Checker<'a> {
             copied: vec![],
             inner_changes: vec![],
             empties: vec![],
+            defaults_at: vec![],
             other_keys: vec![],
             placed: HashSet::new(),
             share_placed: true,
@@ -1139,6 +1145,10 @@ impl<'a> Checker<'a> {
             }
         }
         let inst = &self.insts[id.ix()];
+        let written = match inst.kind {
+            InstKind::Fn(f) if !self.d.func(f).is_std => self.written_result(self.d.func(f).def.ret.as_ref()),
+            _ => None,
+        };
         let (gen, is_async) = match inst.kind {
             InstKind::Fn(f) => (self.yield_type(&self.d.func(f).def.body, inst.ret), self.d.func(f).def.is_async),
             _ => (None, false),
@@ -1155,7 +1165,7 @@ impl<'a> Checker<'a> {
                 plain: Rc::default(),
                 globals: HashSet::new(),
                 lambda: None,
-                ret: Ret { ty: ret, inferred: inst.ret_inferred, first: None, ended: None, gen, is_async, undecided: false },
+                ret: Ret { ty: ret, inferred: inst.ret_inferred, written, first: None, ended: None, gen, is_async, undecided: false },
             }],
         }
     }

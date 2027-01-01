@@ -1281,6 +1281,9 @@ impl<'a> Checker<'a> {
                 }
                 None => x,
             };
+            if !is_std {
+                self.keeps_default(x.ty, types[p].unwrap_or(ERROR), params[p].ty.as_ref());
+            }
             let x = match types[p] {
                 Some(t) => {
                     let x = match self.t.get(t) {
@@ -1674,6 +1677,7 @@ impl<'a> Checker<'a> {
                 Some(d) => self.or_default(&a.value, x, &mut Some(ps[p]), &why, |s, w| s.expr(d, w)),
                 None => x,
             };
+            self.keeps_default(x.ty, ps[p], def.params[p].ty.as_ref());
             order.push((p, self.coerce(x, ps[p], &why)));
         }
         for (p, param) in def.params.iter().enumerate() {
@@ -2487,6 +2491,7 @@ impl<'a> Checker<'a> {
             let x = self.or_default(&a.value, x, &mut Some(t), &why, |s, _| {
                 s.field_default(ty, p as u32).unwrap_or_else(|| TExpr::error(span))
             });
+            self.field_keeps_default(x.ty, ty, p as u32);
             let x = self.coerce(x, t, &why);
             self.share_literals(t);
             failed |= matches!(x.kind, TK::Error);

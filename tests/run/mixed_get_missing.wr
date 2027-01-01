@@ -1,0 +1,7 @@
+# .get of a mixed value that is no dict raises AttributeError
+def get(v):
+    try:
+        return v.get("a", 0)
+    except AttributeError:
+        return "no get"
+print([get(v) for v in [{"a": 1}, [1, 2], "abc", None]])
