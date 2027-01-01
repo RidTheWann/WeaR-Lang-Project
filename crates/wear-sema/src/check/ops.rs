@@ -237,6 +237,9 @@ impl<'a> Checker<'a> {
         if self.is_mistake(&a) || self.is_mistake(&b) {
             return if self.is_mistake(&a) { a } else { block(vec![TStmt { span: a.span, kind: TS::Expr(a) }], b) };
         }
+        if let Some(x) = self.text_and_any(op, &a, &b, span) {
+            return x;
+        }
         let (a, b) = self.json_operand(op, a, b);
         let (a, b) = self.sets_with_none(op, a, b);
         let (la, lb) = (a.is_literal_int() && self.t.open_lit(a.ty), b.is_literal_int() && self.t.open_lit(b.ty));

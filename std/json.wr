@@ -334,13 +334,28 @@ enum Json:
             case Bool(v): return v
             case _: raise self._needs("a bool")
     # For `"text" + j`, which takes numbers and bools as `"text" + 1` does.
-    def __as_text(self) -> str:
+    def __as_text(self, sign: str, first: bool) -> str:
         match self:
             case Str(v): return v
             case Int(v): return str(v)
             case Float(v): return str(v)
             case Bool(v): return str(v)
-            case _: raise self._needs("a str")
+            case _: raise self._does_not(sign, "str", first)
+    # For `2.5 * j`, where `j` is the second one, and for `j / 2.5`.
+    def __as_real(self, sign: str, first: bool) -> float:
+        match self:
+            case Float(v): return v
+            case Int(v): return float(v)
+            case Bool(v): return float(v)
+            case _: raise self._does_not(sign, "float", first)
+    # For `"ab" * j`.
+    def __as_times(self, sign: str, _first: bool) -> int:
+        match self:
+            case Str(_) | Float(_) | List(_) | Tuple(_) | Null: raise self._does_not(sign, "str", false)
+            case _: return self.__as_int()
+    def _does_not(self, sign: str, other: str, first: bool) -> TypeError:
+        kind = self.__type_name()
+        return _unsupported_kinds(sign, kind, other) if first else _unsupported_kinds(sign, other, kind)
     def __set_for(self, method: str) -> set[Json]:
         match self:
             case Other(x) if isinstance(x, _Held[set[Json]]): return x.value
@@ -711,7 +726,11 @@ enum Json:
             case Str(v): return repr(v)
             case List(v): return repr(v)
             case Object(v): return repr(v)
-            case Tuple(v): return "(" + ", ".join([repr(x) for x in v]) + (",)" if len(v) == 1 else ")")
+            case Tuple(v):
+                if id(v) in _shown: return "(...)"
+                _shown.append(id(v))
+                try: return "(" + ", ".join([repr(x) for x in v]) + (",)" if len(v) == 1 else ")")
+                finally: _shown.pop()
             case Other(x): return x.shown()
 
     # What the compiler calls for `j(a, name=b)`.
@@ -1149,11 +1168,15 @@ def __same_key(keys, x: Json):
 def __no_key(x: Json): raise KeyError(x)
 def __not_in_list(x: Json): raise ValueError(f"{x!r} is not in list")
 def __not_to_remove(x: Json): raise ValueError("list.remove(x): x not in list")
+def __is_thing(j: Json) -> bool:
+    match j:
+        case Other(_): return true
+        case _: return false
 # `a + b` in the library, with the operators of objects
 def __any_sum(a: Json, b: Json) -> Json: return a + b
 def __no_operator(sign: str, a: Json, b: Json) -> Json: raise _unsupported(sign, a, b)
-def _unsupported(sign: str, a: Json, b: Json) -> TypeError:
-    left, right = a.__type_name(), b.__type_name()
+def _unsupported(sign: str, a: Json, b: Json) -> TypeError: return _unsupported_kinds(sign, a.__type_name(), b.__type_name())
+def _unsupported_kinds(sign: str, left: str, right: str) -> TypeError:
     if left in ("str", "list", "tuple") and sign == "+":
         return TypeError(f"can only concatenate {left} (not \"{right}\") to {left}")
     for x, other in ((left, right), (right, left)):
@@ -1162,7 +1185,25 @@ def _unsupported(sign: str, a: Json, b: Json) -> TypeError:
     shown = "** or pow()" if sign == "**" else sign
     return TypeError(f"unsupported operand type(s) for {shown}: '{left}' and '{right}'")
 
+# The lists and dicts that are written at the moment: one that has got itself as an element is `[...]` inside.
+_shown: list[int] = []
+
+extend dict[str, Json]:
+    def __repr__(self) -> str: return __shown_once(self)
+extend dict[Json, Json]:
+    def __repr__(self) -> str: return __shown_once(self)
+def __shown_once(d) -> str:
+    if id(d) in _shown: return "{...}"
+    _shown.append(id(d))
+    try: return "{" + ", ".join([f"{k!r}: {v!r}" for k, v in d.items()]) + "}"
+    finally: _shown.pop()
+
 extend list[Json]:
+    def __repr__(self) -> str:
+        if id(self) in _shown: return "[...]"
+        _shown.append(id(self))
+        try: return "[" + ", ".join([repr(x) for x in self]) + "]"
+        finally: _shown.pop()
     def sum(self) -> Json:
         var total = Json.Int(0)
         for x in self:
@@ -1632,6 +1673,8 @@ def _new_line(style: _Style, level: int, parts: list[str]):
         parts.append("\n" + style.indent * level)
 
 def _emit(j: Json, style: _Style, level: int, parts: list[str]):
+    # A list that has got itself as an element would never end.
+    if level > 900: raise ValueError("Circular reference detected")
     match j:
         case Null: parts.append("null")
         case Bool(v): parts.append(str(v))
