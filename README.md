@@ -90,21 +90,22 @@ cargo build --release -p wear-cli      # the compiler is target/release/wear
 ## Performance
 
 <!-- bench:begin -->
-Seconds, fastest of 7 runs with the start of the process, on one Linux machine (x86-64, 4 cores, clang 18, rustc 1.100, Node 22, Python 3.13):
+Seconds, fastest of 7 runs (Python: one run) with the start of the process, on one Linux machine (x86-64, 4 cores, clang 18, rustc 1.100, Node 22, Python 3.13). The same
+program varies by up to 15 % between measurements there:
 
 | program | WeaR | C++ `-O2` | Rust `-O3` | WeaR wasm | WeaR JS | JavaScript | Python |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| nbody (gravity, floats) | 0.201 | 0.242 | 0.213 | 0.331 | 0.412 | 0.413 | 24.057 |
-| spectral (nested loops, floats) | 0.162 | 0.202 | 0.205 | 0.288 | 0.455 | 0.296 | 20.512 |
-| sieve (a large list of bools) | 0.626 | 0.561 | 0.559 | 0.791 | 0.797 | 0.737 | 11.332 |
-| matmul (lists of lists of floats) | 0.714 | 0.663 | 0.587 | 0.944 | 1.087 | 1.061 | 47.545 |
-| trees (many small objects) | 0.342 | 0.868 | 0.726 | 0.418 | 0.645 | 0.627 | 13.008 |
-| dict (dict with int and str keys) | 0.586 | 0.602 | 0.589 | 1.017 | 1.723 | 1.472 | 2.403 |
-| strings (text, character by character) | 0.069 | 0.045 | 0.036 | 0.233 | 1.099 | 1.279 | 2.016 |
-| particles (list of structs) | 0.187 | 0.200 | 0.176 | 0.283 | 0.592 | 0.570 | 14.988 |
+| nbody (gravity, floats) | 0.242 | 0.210 | 0.175 | 0.355 | 0.448 | 0.377 | 16.844 |
+| spectral (nested loops, floats) | 0.193 | 0.191 | 0.193 | 0.279 | 0.443 | 0.240 | 19.369 |
+| sieve (a large list of bools) | 0.558 | 0.588 | 0.540 | 0.699 | 0.773 | 0.770 | 10.896 |
+| matmul (lists of lists of floats) | 0.651 | 0.649 | 0.566 | 0.932 | 1.043 | 1.073 | 42.295 |
+| trees (many small objects) | 0.325 | 0.871 | 0.677 | 0.467 | 0.462 | 0.462 | 9.933 |
+| dict (dict with int and str keys) | 0.524 | 0.586 | 0.518 | 0.988 | 1.608 | 1.439 | 2.528 |
+| strings (text, character by character) | 0.053 | 0.044 | 0.035 | 0.168 | 0.990 | 1.088 | 1.867 |
+| particles (list of structs) | 0.183 | 0.205 | 0.167 | 0.284 | 0.557 | 0.579 | 15.050 |
 
-Compared with the faster of C++ and Rust, native WeaR takes between 20 % less and 22 % more time in six of these programs, about half the time where many
-small objects are made, and almost twice the time where text is built one character at a time. Small programs like these say little about large ones; `python3 bench/run.py` measures them on your machine. The sources in all
+Compared with the faster of C++ and Rust, native WeaR takes about half the time where many small objects are made, up to 15 % more in five of the others, and
+40 to 50 % more in `nbody` and where text is built one character at a time. Small programs like these say little about large ones; `python3 bench/run.py` measures them on your machine. The sources in all
 languages are in [`bench/`](bench), written the same way without tricks for one compiler.
 <!-- bench:end -->
 
