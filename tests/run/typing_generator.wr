@@ -1,0 +1,73 @@
+# `Generator[Y, S, R]` as the type of fields, variables, parameters, lists and aliases
+from dataclasses import dataclass, field
+from typing import Generator, Iterator, Optional, Callable
+import typing, collections.abc
+Step = Generator[int, str, bool]
+def task(n: int) -> Generator[int, str, bool]:
+    for i in range(n):
+        got = yield i
+        print("task got", got)
+    return True
+@dataclass
+class Task:
+    name: str
+    gen: Generator[int, str, bool]
+    done: bool = False
+    result: Optional[bool] = None
+    def step(self, text: str) -> None:
+        try: print(self.name, self.gen.send(text))
+        except StopIteration as e: self.done, self.result = True, e.value
+def start(make: Callable[[int], Step], n: int) -> Task:
+    g = make(n); next(g)
+    return Task("t", g)
+t = start(task, 2)
+while not t.done: t.step("x")
+print(t.result)
+def counter() -> typing.Generator[int, None, None]:
+    yield 1
+    yield 2
+def total() -> collections.abc.Generator[int, None, str]:
+    yield 5
+    return "sum"
+def run(g: Generator[int, None, str]) -> str:
+    while True:
+        try: print(next(g))
+        except StopIteration as e: return e.value
+print(run(total()), list(counter()))
+def plain(n: int) -> Generator[int, int, None]:
+    yield n
+for x in plain(3): print(x)
+class Sched:
+    queue: list[Step]
+    def __init__(self) -> None:
+        self.queue = []
+        self.cur: Optional[Step] = None
+    def add(self, g: Step) -> None: self.queue.append(g)
+    def run(self) -> None:
+        while self.queue:
+            self.cur = self.queue.pop(0)
+            try:
+                print("s", next(self.cur))
+                self.queue.append(self.cur)
+            except StopIteration as e: print("end", e.value)
+s = Sched(); s.add(task(1)); s.add(task(2)); s.run()
+def make() -> Step: return task(1)
+g = make(); print(next(g)); g.close()
+Proc2 = Generator[int, Optional[str], str]
+class Kernel:
+    def __init__(self) -> None:
+        self.procs: dict[str, Proc2] = {}
+    def spawn(self, name: str, p: Proc2) -> None:
+        self.procs[name] = p
+def asks() -> Proc2:
+    msg = yield 7
+    return f"got {msg}"
+k = Kernel()
+k.spawn("w", asks())
+print(k.procs["w"].send(None))
+def worker() -> Generator[int, Optional[str], str]:
+    msg = yield 7
+    return f"got {msg}"
+procs: list[Generator[int, Optional[str], str]] = []
+procs.append(worker())
+print(procs[0].send(None))

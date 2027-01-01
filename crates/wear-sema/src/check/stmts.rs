@@ -2038,6 +2038,8 @@ impl<'a> Checker<'a> {
         if ret.inferred && self.gives_any(x.ty, ret.ty, ret.first.is_none(), &why, x.span) || self.takes_any(from, ret.ty, &why, x.span) {
             return vec![];
         }
+        let sure = !ret.inferred && !matches!(self.t.get(rt), TyK::Optional(_));
+        let x = if sure { self.sure_stop_value(x, &name) } else { x };
         match self.try_coerce(x, ret.ty) {
             Ok(x) => vec![st(TS::Return(Some(x)), span)],
             Err(x) if self.widen(x.ty, ret.ty, &why, x.span) => vec![],
