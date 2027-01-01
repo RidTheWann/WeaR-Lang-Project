@@ -858,6 +858,13 @@ class _Function(_Thing):
     def shown(self) -> str: return f"<function {self.name}>"
     def can_run(self) -> bool: return true
     def run(self, args: list[Json], names: dict[str, Json]) -> Json: return self.call(args, names)
+    # `row[0] is double`: every use of a function in a place for values of any kind makes another one of these.
+    def same(self, o: Json) -> bool: return self.is_same(o)
+    def is_same(self, o: Json) -> bool:
+        match o:
+            case Other(x): return isinstance(x, _Function) and x.call == self.call
+            case _: return false
+    def code(self) -> int: return hash(self.name)
 def __function(name: str, call: fn(list[Json], dict[str, Json]) -> Json) -> Json: return Json.Other(_Function(name, call))
 
 # The arguments of a call by the names of the parameters. `needed`: those without a default value, `named`: those that

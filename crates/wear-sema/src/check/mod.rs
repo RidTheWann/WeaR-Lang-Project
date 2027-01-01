@@ -27,7 +27,7 @@ mod infer;
 mod iter;
 mod lambdas;
 mod lines;
-pub use lambdas::{origin_of, LOCAL};
+pub use lambdas::{origin_of, THROUGH};
 mod late;
 mod mixed;
 mod ops;
@@ -42,6 +42,7 @@ mod things;
 mod tuples;
 mod typetest;
 mod unbound;
+mod tables;
 mod versions;
 mod widen;
 
@@ -513,6 +514,7 @@ pub struct Snapshot {
     sites: usize,
     /// Number of type variables.
     vars_total: usize,
+    tables: [usize; 4],
     globals: usize,
     /// Variables of every suspended function: closures checked meanwhile add to them.
     vars: Vec<usize>,
@@ -575,6 +577,9 @@ pub struct Checker<'a> {
     held_known: (usize, Vec<Ty>),
     /// Methods without a `return` that give none, because others in their place give a value; by the place of the name.
     gives_none: HashSet<Span>,
+    tables: tables::Tables,
+    /// Functions in literals that are values of any kind, see `tables.rs`.
+    pub any_parts: HashSet<Span>,
     /// A function inside another one that uses its variables has parameters without a type.
     has_open_locals: bool,
     /// Such a function is given away as a closure that calls it, see `versions.rs`. `wants_wraps`: this would help.
@@ -641,6 +646,8 @@ pub struct Checker<'a> {
     pub apart: Vec<(DeclId, DeclId)>,
     /// Assignments that do not fit the variable, see `rebind.rs`.
     pub rebinds: Vec<crate::rebind::Site>,
+    /// Parameters that get values of any kind later, see `tables.rs`.
+    pub own_params: Vec<crate::rebind::Site>,
     /// `xs = [x / 2 for x in xs]` where `xs` holds ints.
     pub float_lists: Vec<crate::rebind::Site>,
     /// How often the type of a variable became the common base class of two values.
@@ -777,6 +784,8 @@ impl<'a> Checker<'a> {
             plain_json: false,
             held_known: (0, vec![]),
             gives_none: HashSet::new(),
+            tables: Default::default(),
+            any_parts: HashSet::new(),
             has_open_locals: false,
             wrap_locals: false,
             wants_wraps: false,
@@ -816,6 +825,7 @@ impl<'a> Checker<'a> {
             mixed_loop: false,
             apart: vec![],
             rebinds: vec![],
+            own_params: vec![],
             float_lists: vec![],
             joined: 0,
             super_at: None,
@@ -938,6 +948,7 @@ impl<'a> Checker<'a> {
             skipped: self.skipped.len(),
             sites: self.sites.len(),
             vars_total: self.t.vars.len(),
+            tables: self.tables.sizes(),
             globals: self.globals.len(),
             vars: self.ctxs.iter().map(|c| c.vars.len()).collect(),
         }
@@ -951,6 +962,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.queue.truncate(s.queue);
+        self.tables.truncate(s.tables);
         for l in self.lam_log.drain(s.lam_log..) {
             // Lambdas of functions further out go back to waiting.
             if l.ix() < s.lambdas {

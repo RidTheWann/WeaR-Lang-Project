@@ -500,7 +500,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         self.func_ids.insert(i, f);
         let mut is_async = false;
         if let InstKind::Fn(d) = kind {
-            self.funcs[f.0 as usize].origin = Some(wear_ir::Origin { name: crate::check::origin_of(d), bound: false });
+            self.funcs[f.0 as usize].origin = Some(wear_ir::Origin { name: crate::check::origin_of(d), bound: false, through: false });
             self.funcs[f.0 as usize].called = Some(self.c.called(d));
             let def = self.c.d.func(d).def;
             if def.is_async || scan::yields(&def.body) {
@@ -1806,9 +1806,9 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let captured = &self.funcs[f.0 as usize];
                 let object = captured.captures.first().map(|l| captured.locals[l.0 as usize].ty);
                 let bound = object.is_some_and(|t| matches!(self.types.get(t), Type::Class(_) | Type::List(_) | Type::Dict(..) | Type::Set(_)));
-                // The closure of a local function in another one that calls it.
-                let bound = bound || object.is_some() && origin.as_ref().is_some_and(|o| o.starts_with(crate::check::LOCAL));
-                self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none()).map(|name| wear_ir::Origin { name, bound });
+                let through = origin.as_deref() == Some(crate::check::THROUGH);
+                let bound = if through { object.is_some_and(|t| matches!(self.types.get(t), Type::Func { .. })) } else { bound };
+                self.funcs[f.0 as usize].origin = origin.filter(|_| bound || object.is_none() && !through).map(|name| wear_ir::Origin { name, bound, through });
                 f
             }
         };

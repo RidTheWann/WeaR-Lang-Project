@@ -66,6 +66,11 @@ function $origin(f, name, object) {
   return f;
 }
 
+/** `f` calls the function value `g` and stands for the same. */
+function $through(f, g) {
+  return $origin(f, g.$name ?? "", g.$name === undefined ? g : g.$object);
+}
+
 function $called(f, name) {
   f.$called = name;
   return f;

@@ -239,7 +239,11 @@ impl<'a> Checker<'a> {
             return TExpr::error(x.span);
         }
         // `[handler(x) for handler in handlers]`: nobody knows whether they return something.
-        if called.is_some() || !matches!(call, TK::CallClosure(..)) {
+        let known = called.is_some() || !matches!(call, TK::CallClosure(..));
+        if let TK::CallClosure(f, _) = call {
+            self.note_asked(f.ty);
+        }
+        if known {
             self.diag(d);
         }
         let span = x.span;
@@ -263,7 +267,7 @@ impl<'a> Checker<'a> {
             ExprKind::FString(parts) => self.fstring(parts, span),
             ExprKind::Name(n) => self.name_expr(e, n, want, wide),
             ExprKind::Attr { obj, name, optional } => self.attr_expr(e, obj, name, *optional, want, wide),
-            ExprKind::List(xs) => self.list_literal(xs, want, span),
+            ExprKind::List(xs) => self.in_table(span, |s| s.list_literal(xs, want, span)),
             ExprKind::Set(xs) => {
                 let want = want.and_then(|w| self.expected(w, |k| if let TyK::Set(t) = k { Some(t) } else { None }));
                 if has_star(xs) {
@@ -274,7 +278,7 @@ impl<'a> Checker<'a> {
                 let ty = self.t.set(t);
                 TExpr::new(TK::SetLit(items), ty, span)
             }
-            ExprKind::Dict(kvs) => self.dict_literal(kvs, want, span),
+            ExprKind::Dict(kvs) => self.in_table(span, |s| s.dict_literal(kvs, want, span)),
             ExprKind::Star(_) => {
                 self.err(span, "`*` unpacks values only inside a list, tuple, set or call", "`*` hanya membongkar nilai di dalam list, tuple, set, atau pemanggilan");
                 TExpr::error(span)
@@ -287,31 +291,7 @@ impl<'a> Checker<'a> {
                 self.empty_tuple(ty, span)
             }
             ExprKind::Tuple(xs) if has_star(xs) => self.star_tuple(xs, span),
-            ExprKind::Tuple(xs) => {
-                let wants: Option<Vec<Ty>> =
-                    want.and_then(|w| self.expected(w, |k| if let TyK::Tuple(ts) = k { Some(ts.to_vec()) } else { None }));
-                let items: Vec<TExpr> = xs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, x)| {
-                        let w = wants.as_ref().and_then(|w| w.get(i).copied());
-                        // `[(max, (3, 9)), (len, ("abc",))]`
-                        let w = if w.is_some_and(|w| !self.t.has_vars(w)) { w } else { self.any_kind_of_function(x).or(w) };
-                        let v = self.value(x, w);
-                        // `("abc",)` in the second row, where the first one has `(1, 2)`: they are joined later.
-                        let other = w.and_then(|w| self.long_tuple(w)).filter(|t| !self.is_json(*t)).is_some_and(|t| match self.t.get(v.ty) {
-                            TyK::Tuple(ts) => !ts.is_empty() && !self.all_fit(&ts, t),
-                            _ => false,
-                        });
-                        match w {
-                            Some(w) if !other && !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
-                            _ => self.none_is_optional(v),
-                        }
-                    })
-                    .collect();
-                let ty = self.t.tuple(items.iter().map(|i| i.ty).collect());
-                TExpr::new(TK::TupleLit(items), ty, span)
-            }
+            ExprKind::Tuple(xs) => self.in_table(span, |s| s.tuple_literal(xs, want, span)),
             ExprKind::ListComp { elt, clauses } => {
                 let want = want.and_then(|w| self.expected(w, |k| if let TyK::List(t) = k { Some(t) } else { None }));
                 self.list_comp(elt, clauses, want, span)
@@ -459,6 +439,12 @@ impl<'a> Checker<'a> {
     /// An element after others of the type `common`. Where a literal may mix types, a list or dict inside that
     /// does not fit gets a type of its own: `{"sizes": [1, 2], "names": ["x"]}`.
     fn next_part(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
+        let v = self.next_value(x, common, fixed);
+        self.note_part(x, v.ty);
+        v
+    }
+
+    fn next_value(&mut self, x: &'a Expr, common: Option<Ty>, fixed: bool) -> TExpr {
         if let Some(json) = self.any_kind_of_function(x).filter(|_| !fixed) {
             return self.value(x, Some(json));
         }
@@ -1767,6 +1753,34 @@ impl<'a> Checker<'a> {
         }
         let items = items.into_iter().map(|i| self.coerce(i, t, &Why::Part)).collect();
         (items, t)
+    }
+
+    /// `(1, "a")`: every element has a type of its own.
+    fn tuple_literal(&mut self, xs: &'a [Expr], want: Option<Ty>, span: Span) -> TExpr {
+        let wants: Option<Vec<Ty>> =
+            want.and_then(|w| self.expected(w, |k| if let TyK::Tuple(ts) = k { Some(ts.to_vec()) } else { None }));
+        let items: Vec<TExpr> = xs
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let w = wants.as_ref().and_then(|w| w.get(i).copied());
+                // `[(max, (3, 9)), (len, ("abc",))]`
+                let w = if w.is_some_and(|w| !self.t.has_vars(w)) { w } else { self.any_kind_of_function(x).or(w) };
+                let v = self.value(x, w);
+                self.note_part(x, v.ty);
+                // `("abc",)` in the second row, where the first one has `(1, 2)`: they are joined later.
+                let other = w.and_then(|w| self.long_tuple(w)).filter(|t| !self.is_json(*t)).is_some_and(|t| match self.t.get(v.ty) {
+                    TyK::Tuple(ts) => !ts.is_empty() && !self.all_fit(&ts, t),
+                    _ => false,
+                });
+                match w {
+                    Some(w) if !other && !self.t.has_vars(w) => self.try_coerce(v, w).unwrap_or_else(|e| e),
+                    _ => self.none_is_optional(v),
+                }
+            })
+            .collect();
+        let ty = self.t.tuple(items.iter().map(|i| i.ty).collect());
+        TExpr::new(TK::TupleLit(items), ty, span)
     }
 
     fn dict_literal(&mut self, kvs: &'a [(Option<Expr>, Expr)], want: Option<Ty>, span: Span) -> TExpr {

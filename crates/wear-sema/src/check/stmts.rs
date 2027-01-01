@@ -1176,10 +1176,11 @@ impl<'a> Checker<'a> {
     }
 
     fn assign_stmt(&mut self, targets: &'a [Expr], value: &'a Expr, span: Span) -> TBlock {
-        let (before, joined) = (self.mistakes(), self.joined);
+        let (before, joined, stuck) = (self.mistakes(), self.joined, self.tables.stuck);
         let out = self.assignments(targets, value, span);
         if let [t] = targets {
             self.note_rebind(t, before, joined);
+            self.note_any_param(t, stuck);
             if self.mistakes() > before {
                 self.note_float_list(t, value);
             }
@@ -1249,6 +1250,7 @@ impl<'a> Checker<'a> {
         }
         let x = self.value(value, None);
         let x = self.none_is_optional(x);
+        let x = self.any_function_part(x);
         let x = if x.is_literal() {
             x
         } else {
@@ -1293,6 +1295,7 @@ impl<'a> Checker<'a> {
                 if matches!(p.kind, TK::TupleLit(_)) {
                     return self.fix_parts(p, out);
                 }
+                let p = self.any_function_part(p);
                 let (s, r) = self.temp("v", p);
                 out.push(s);
                 r

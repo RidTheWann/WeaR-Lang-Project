@@ -101,9 +101,26 @@ impl Unions {
         !new.is_empty()
     }
 
+    /// Parameters that get values of any kind later have a variable of their own. False: there are none.
+    pub fn own_params(&mut self, l: &mut Loaded, sites: &[Site]) -> bool {
+        let mut new = BTreeSet::new();
+        for (m, name, at) in sites {
+            let m = m.0 as usize;
+            if self.plain[m].as_mut().is_some_and(|b| rebind::own_param(b, name, *at, &mut self.variables)) {
+                new.insert(m);
+            }
+        }
+        new.iter().for_each(|m| self.rebuild(l, *m));
+        if !new.is_empty() {
+            l.implied = Default::default();
+        }
+        !new.is_empty()
+    }
+
     /// Objects in the place of functions with default values that are used as values. False: there are none.
     pub fn callables(&mut self, l: &mut Loaded) -> bool {
         let mut new = false;
+        self.lambdas(l);
         self.before = Some(self.plain.clone());
         for m in 0..self.plain.len() {
             if self.plain[m].as_mut().is_some_and(|b| crate::callables::run(b, &mut self.variables)) {
@@ -113,6 +130,16 @@ impl Unions {
         }
         l.implied = Default::default();
         new
+    }
+
+    /// Lambdas with default values become functions with a name: a function value has no default values.
+    pub fn lambdas(&mut self, l: &mut Loaded) {
+        for m in 0..self.plain.len() {
+            if self.plain[m].as_mut().is_some_and(|b| crate::star_lambdas::with_defaults(b, &mut self.variables)) {
+                self.rebuild(l, m);
+                l.implied = Default::default();
+            }
+        }
     }
 
     /// The functions again instead of the objects.

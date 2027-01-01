@@ -11,10 +11,27 @@ use std::rc::Rc;
 use wear_syntax::ast::*;
 
 pub fn module(b: &mut Block) {
-    block(b, &mut 0);
+    block(b, &mut Names { count: &mut 0, before: "", wanted: has_star, top: true });
 }
 
-fn block(b: &mut Block, count: &mut usize) {
+/// The same for `lambda x, y=2: x + y`, for a program that calls it with one value and with two. False: there is none.
+pub fn with_defaults(b: &mut Block, count: &mut usize) -> bool {
+    let first = *count;
+    let wanted = |ps: &[Param]| ps.iter().any(|p| p.default.is_some());
+    block(b, &mut Names { count, before: "0", wanted, top: true });
+    *count > first
+}
+
+struct Names<'a> {
+    count: &'a mut usize,
+    /// Stands in front of the number.
+    before: &'static str,
+    wanted: fn(&[Param]) -> bool,
+    /// Not inside a function
+    top: bool,
+}
+
+fn block(b: &mut Block, count: &mut Names) {
     let mut out = Vec::with_capacity(b.len());
     for mut s in std::mem::take(b) {
         let mut first = vec![];
@@ -34,9 +51,11 @@ fn block(b: &mut Block, count: &mut usize) {
     *b = out;
 }
 
-fn function(f: &mut FuncDef, first: &mut Block, count: &mut usize) {
+fn function(f: &mut FuncDef, first: &mut Block, count: &mut Names) {
     f.params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(|e| expr(e, first, count));
+    let top = std::mem::replace(&mut count.top, false);
     block(&mut f.body, count);
+    count.top = top;
 }
 
 /// The name that the program shows for a function.
@@ -52,17 +71,17 @@ fn has_star(ps: &[Param]) -> bool {
 }
 
 /// Such a lambda stands in the expression, but not behind `for`, whose variables it could use.
-fn within(e: &mut Expr) -> bool {
+fn within(e: &mut Expr, wanted: fn(&[Param]) -> bool) -> bool {
     if matches!(e.kind, ExprKind::ListComp { .. } | ExprKind::SetComp { .. } | ExprKind::DictComp { .. } | ExprKind::GenExp { .. }) {
         return false;
     }
-    let mut found = matches!(&e.kind, ExprKind::Lambda { params, .. } if has_star(params));
-    parts_mut(e, &mut |x| found = found || within(x));
+    let mut found = matches!(&e.kind, ExprKind::Lambda { params, .. } if wanted(params));
+    parts_mut(e, &mut |x| found = found || within(x, wanted));
     found
 }
 
-fn expr(e: &mut Expr, first: &mut Block, count: &mut usize) {
-    if !within(e) {
+fn expr(e: &mut Expr, first: &mut Block, count: &mut Names) {
+    if !within(e, count.wanted) {
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &mut e.kind {
             block(Rc::make_mut(b), count);
         }
@@ -75,9 +94,14 @@ fn expr(e: &mut Expr, first: &mut Block, count: &mut usize) {
         LambdaBody::Expr(x) => vec![stmt(StmtKind::Return(Some((**x).clone())), x.span)],
         LambdaBody::Block(b) => (**b).clone(),
     };
+    let top = std::mem::replace(&mut count.top, false);
     block(&mut body, count);
-    *count += 1;
-    let own = format!("lambda{MARK}{count}");
+    count.top = top;
+    *count.count += 1;
+    let own = format!("lambda{MARK}{}{}", count.before, count.count);
+    if count.top && !count.before.is_empty() {
+        params.iter_mut().for_each(|p| crate::lasting::keep(p, &own, first));
+    }
     let def = FuncDef {
         name: ident(&*own, span),
         generics: vec![],

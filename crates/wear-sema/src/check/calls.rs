@@ -1641,6 +1641,7 @@ impl<'a> Checker<'a> {
             let x = self.av(&a.value, Some(*p));
             let x = self.require_value(x);
             self.note_misfit(x.ty, *p);
+            self.note_wrong_argument(f.ty, x.ty, *p);
             out.push(self.coerce(x, *p, &Why::Arg { func: name.into(), param: (i + 1).to_string().into() }));
         }
         self.after_call();
@@ -1656,13 +1657,13 @@ impl<'a> Checker<'a> {
     /// `out.append(add)` where `def add(x, i=i)` is a function in this one: without the default values.
     pub(super) fn local_fn_value(&mut self, e: &'a Expr, v: VarId, want: Option<Ty>) -> Option<TExpr> {
         let def = self.cxr().vars[v.ix()].def?;
-        let (least, most) = (def.params.iter().filter(|p| p.default.is_none()).count(), def.params.len());
-        if least == most || def.params.iter().any(|p| p.star || p.rest || p.named) {
+        let (least, all) = (def.params.iter().filter(|p| p.default.is_none()).count(), def.params.len());
+        if least == all || def.params.iter().any(|p| p.star || p.rest || p.named && p.default.is_none()) {
             return None;
         }
         let count = want.and_then(|w| self.expected(w, |k| if let TyK::Func(ps, _) = k { Some(ps.len()) } else { None }));
         let count = count.or_else(|| self.known_arity(e.span));
-        if count == Some(most) {
+        if count == Some(all) {
             return None;
         }
         let declared = self.version_declared(v, def);

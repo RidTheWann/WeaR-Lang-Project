@@ -611,6 +611,9 @@ impl<'a> Checker<'a> {
 
     /// The type of a function or a class as a value if functions are values of any kind.
     pub(super) fn any_kind_of_function(&mut self, e: &'a Expr) -> Option<Ty> {
+        if let Some(json) = self.any_part(e) {
+            return Some(json);
+        }
         if !self.any_functions {
             self.wants_callables |= !self.wants_callables && !self.strict && !self.cxr().env.is_std && self.is_function_name(e);
             return None;
@@ -619,6 +622,11 @@ impl<'a> Checker<'a> {
             return self.program_json();
         }
         self.function_as_any(e)
+    }
+
+    /// The function `e` in a literal is a value of any kind, see `tables.rs`.
+    pub(super) fn any_part(&mut self, e: &'a Expr) -> Option<Ty> {
+        if self.any_parts.contains(&e.span) { self.program_json() } else { None }
     }
 
     pub(super) fn function_as_any(&mut self, e: &'a Expr) -> Option<Ty> {
@@ -656,6 +664,11 @@ impl<'a> Checker<'a> {
     fn is_function_name(&mut self, e: &'a Expr) -> bool {
         if !matches!(e.kind, ExprKind::Name(_) | ExprKind::Attr { .. }) {
             return false;
+        }
+        if let ExprKind::Name(n) = &e.kind {
+            if matches!(self.resolve(n), super::exprs::Res::Var(v) if self.cxr().vars[v.ix()].def.is_some()) {
+                return true;
+            }
         }
         self.any_params(&AnyFn::Expr(e)).is_some() || self.static_entry(e).is_some_and(|en| en.var.is_none() && (en.ty.is_some() || en.builtin.is_some() || !en.funcs.is_empty()))
     }
@@ -735,6 +748,18 @@ impl<'a> Checker<'a> {
         any
     }
 
+    /// `f = g = add`: the variable in between must not lose what only the function itself tells.
+    pub(super) fn any_function_part(&mut self, x: TExpr) -> TExpr {
+        if !self.any_functions || self.cxr().env.is_std || !matches!(self.t.get(x.ty), TyK::Func(..)) {
+            return x;
+        }
+        let span = x.span;
+        match self.program_json() {
+            Some(json) => self.function_value(x.clone(), span).map_or(x, |y| TExpr { ty: json, ..y }),
+            None => x,
+        }
+    }
+
     /// A function value as a `Json`.
     pub(super) fn function_value(&mut self, f: TExpr, span: Span) -> Option<TExpr> {
         // The function itself tells more than its type: names and defaults.
@@ -765,10 +790,10 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        // A variable of its own: `row = [f, 1]` keeps the function if `f` gets another one later.
+        let (st, f) = self.temp("f", f);
+        let first = vec![st];
         let name = self.prelude_call("__fn_short_name", vec![f.clone()], span);
-        let is_var = matches!(f.kind, TK::Var(_));
-        let (first, f) = if is_var { (vec![], f) } else { self.hoist(f, "f") };
-        let name = if is_var || f.is_literal() { name } else { self.prelude_call("__fn_short_name", vec![f.clone()], span) };
         let TK::Var(v) = f.kind else { return None };
         let run = self.any_closure(AnyFn::Value(v), span)?;
         let r = self.json_call("__function", vec![name, run], span);
@@ -777,6 +802,9 @@ impl<'a> Checker<'a> {
 
     fn any_closure(&mut self, f: AnyFn<'a>, span: Span) -> Option<TExpr> {
         let json = self.json_type()?;
+        // It may be called with names that the parser has dropped.
+        let open = self.loaded.drops_names && self.any_params(&f).is_some_and(|ps| ps.iter().any(|p| p.star) && !ps.iter().any(|p| p.rest));
+        self.wants_names |= open;
         let (list, dict) = (self.t.list(json), self.t.dict(STR, json));
         let ty = self.t.func(vec![list, dict], json);
         Some(self.lambda(LamSrc::Any(f), Some(ty), span))
@@ -902,11 +930,6 @@ impl<'a> Checker<'a> {
                 }
                 run(self, given)
             }
-            None if matches!(f, AnyFn::Value(_)) => {
-                let check = self.json_call("__no_names", vec![str_lit(&name, span), names], span);
-                out.push(TStmt { kind: TS::Expr(check), span });
-                run(self, vec![CallArg { name: None, value: Av::Rest(args, true) }])
-            }
             None if matches!(&*name, "print" | "max" | "min") => {
                 let check = self.json_call("__no_names", vec![str_lit(&name, span), names], span);
                 out.push(TStmt { kind: TS::Expr(check), span });
@@ -947,12 +970,20 @@ impl<'a> Checker<'a> {
     fn by_count(&mut self, f: &AnyFn<'a>, args: TExpr, name: &str, run: &dyn Fn(&mut Self, Vec<CallArg<'a>>) -> TExpr, span: Span) -> TExpr {
         let Some(json) = self.json_type() else { return TExpr::error(span) };
         let (least, most) = match f {
-            AnyFn::Expr(e) => self.arity_of(e),
+            AnyFn::Expr(e) => {
+                let (least, most) = self.arity_of(e);
+                (if self.makes_empty(e) { 0 } else { least }, most)
+            }
             AnyFn::Method(v, m) => {
                 let ty = self.var_ty(*v);
                 self.find_method(ty, m, None).map_or((0, 0), |(f, _)| self.d.func(f).arity())
             }
-            AnyFn::Value(_) | AnyFn::Local(_) => (0, 0),
+            AnyFn::Value(v) => {
+                let ty = self.var_ty(*v);
+                let n = if let TyK::Func(ps, _) = self.t.get(ty) { ps.len() } else { 0 };
+                (n, n)
+            }
+            AnyFn::Local(_) => (0, 0),
         };
         let len = builtin(Builtin::ListLen, vec![args.clone()], INT, span);
         let wrong = self.json_call("__wrong_count", vec![str_lit(name, span), len.clone()], span);

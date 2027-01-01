@@ -1,0 +1,78 @@
+# functools.partial of functions that are not known, with names, with default values, again and in loops
+from functools import partial
+import functools
+def vol(l, w, h=0):
+    return l * 100 + w * 10 + h
+def later(f, *a):
+    return partial(f, *a)
+print(later(vol, 1, 2, 3)(), later(vol, 1, 2)(3), later(vol, 1)(2, 3), later(vol)(1, 2, 3), later(vol)(1, 2))
+def one(f, x): return partial(f, x)
+print(one(vol, 1)(2, 3), one(vol, 1)(2), one(str.upper, "a")())
+def tag(name, text, cls="none"):
+    return f"<{name} {cls}>{text}"
+h1 = partial(tag, "h1")
+print(partial(h1, cls="big")("U"), h1("x"), h1("y", cls="q"), h1("z", "zz"))
+h2 = partial(h1, cls="big")
+print(h2("U"), h2("V", cls="small"), list(map(h2, ["a", "b"])), list(map(h1, "cd")))
+fs = {"h1": h1, "h2": h2, "v": partial(vol, 1)}
+print(fs["h1"]("k"), fs["h2"]("k"))
+fs2 = [partial(tag, n) for n in ("a", "b")]
+print([f("t") for f in fs2], [f("t", cls="u") for f in fs2])
+class Button:
+    def __init__(self, name, cb): self.name, self.cb = name, cb
+    def click(self): return self.cb()
+def press(name, times=1): return name * times
+bs = [Button(n, partial(press, n, times=i)) for i, n in enumerate("abc")]
+print([b.click() for b in bs])
+add = lambda a, b: a + b
+print(partial(add, 1)(2), list(map(partial(add, 10), [1, 2])))
+inc = partial(add, 1)
+print(inc(5), inc(b=6))
+def go():
+    base = 10
+    add_base = functools.partial(add, base)
+    base = 20
+    return add_base(1), [add_base(x) for x in range(3)], sorted([3, 1, 2], key=partial(lambda s, x: s * x, -1))
+print(go())
+rnd = partial(round, ndigits=1)
+print(rnd(3.14159), list(map(partial(int, base=2), ["10", "11"])))
+p = partial(print, "hey", sep="-")
+p(1, 2)
+p()
+def kwonly(a, *, b=2, **kw): return a, b, kw
+k = partial(kwonly, 1, c=3)
+print(k(), k(b=5), k(d=4))
+def rest(*xs): return sum(xs)
+print(partial(rest, 1, 2)(3, 4), partial(rest)(), partial(rest, *[1, 2])(3))
+def memo(f):
+    seen = {}
+    def g(*a):
+        if a not in seen: seen[a] = f(*a)
+        return seen[a]
+    return g
+sq = memo(partial(pow, 2))
+print(sq(3), sq(4))
+import operator
+def add3(a: int, b: int, c: int = 0) -> int:
+    return a * 100 + b * 10 + c
+def apply(f, x: int) -> int:
+    return f(x)
+twice = partial(operator.mul, 2)
+print(apply(twice, 21), apply(partial(add3, 0), 3))
+def greet(hello, name, punct="!", *, end="."):
+    return f"{hello}, {name}{punct}{end}"
+def main(k):
+    def b(name, punct="!", *, end=k + "?"): return greet("Yo", name, punct, end=end)
+    def c(name, *more, **names): return name, len(more), names
+    fs = {"b": b, "c": c}
+    print(fs["b"]("Al"), fs["b"]("Al", end="."), fs["c"]("x", 1, 2), fs["c"]("x", z=3))
+    for f in (b, partial(greet, k)):
+        print(f("q"), f("q", "."), f("r", end="E"))
+    g = b
+    print(g is b, g("Z"))
+main("kept")
+from functools import reduce
+def scale(k, it): return (k * v for v in it)
+double = partial(scale, 2)
+pipeline = [partial(map, lambda v: v + 1), partial(filter, lambda v: v % 2), double]
+print(list(reduce(lambda it, st: st(it), pipeline, range(6))))

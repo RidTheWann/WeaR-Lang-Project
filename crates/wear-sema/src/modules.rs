@@ -445,7 +445,7 @@ impl ModuleLoader<'_> {
         let replaced = !is_std && crate::replaced::module(&mut ast.body);
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if argparse || replaced || has(&["@", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "__aexit__", "partial", "multiprocessing", "concurrent"]) {
-            decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.diags);
+            self.out.drops_names |= decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.keep_names, self.diags);
         }
         if !is_std {
             crate::star_args::block(&mut ast.body);

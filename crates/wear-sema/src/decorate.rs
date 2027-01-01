@@ -179,7 +179,8 @@ pub const PYTHON_NAMES: &[&str] = &[
 ];
 
 /// Simplifies the decorators of a module that has been parsed and whose imports are loaded.
-pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, diags: &mut Vec<Diag>) {
+/// True: `**kwargs` of inner functions were left out, see `ParseOptions::keep_names`.
+pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, keep_names: bool, diags: &mut Vec<Diag>) -> bool {
     let mut own: HashMap<Name, What> = HashMap::new();
     let mut tasks = false;
     for s in &ast.body {
@@ -211,13 +212,15 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], count: 0, tasks, attrs: Default::default() };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, count: 0, tasks, attrs: Default::default() };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
     body.append(&mut p.extra);
+    body.splice(0..0, std::mem::take(&mut p.makers));
     crate::func_attrs::everywhere(&mut body, &p.attrs);
     ast.body = body;
+    p.drops_names
 }
 
 fn imported(mods: &[Parsed], m: ModId, i: &Import, own: &mut HashMap<Name, What>) {
@@ -273,6 +276,12 @@ struct Pass<'a> {
     copied: Vec<Name>,
     /// Names of the functions whose bodies, or copies of them, are being worked on.
     inside: Vec<Span>,
+    /// Variables of the functions, lambdas and comprehensions around this place
+    locals: Vec<HashSet<Name>>,
+    /// Functions that make a `partial`, to add in front of the module
+    makers: Block,
+    keep_names: bool,
+    drops_names: bool,
     count: u32,
     /// The module works with other processes.
     tasks: bool,
@@ -922,6 +931,23 @@ fn results<'b>(b: &'b Block, out: &mut Vec<Option<&'b Expr>>) {
 
 // ------------------------------------------------------- finding decorators
 
+/// The variables that a lambda or a comprehension makes
+fn own_names(e: &Expr) -> Option<HashSet<Name>> {
+    match &e.kind {
+        ExprKind::Lambda { params, .. } => Some(params.iter().map(|p| p.name.name.clone()).collect()),
+        ExprKind::ListComp { clauses, .. } | ExprKind::SetComp { clauses, .. } | ExprKind::GenExp { clauses, .. } | ExprKind::DictComp { clauses, .. } => {
+            let mut out = vec![];
+            for c in clauses {
+                if let CompClause::For { target, .. } = c {
+                    scan::target_names(target, &mut out);
+                }
+            }
+            Some(out.into_iter().map(|(n, _)| n).collect())
+        }
+        _ => None,
+    }
+}
+
 impl Pass<'_> {
     fn error(&mut self, span: Span, en: impl Into<String>, id: impl Into<String>, help: (&str, &str)) {
         let d = Diag::error(span, en, id).help(help.0, help.1);
@@ -1034,6 +1060,9 @@ impl Pass<'_> {
             self.task_expr(e);
         }
         self.partial_expr(e);
+        let own = own_names(e);
+        let inner = own.is_some();
+        self.locals.extend(own);
         if let ExprKind::Call { callee, .. } = &mut e.kind {
             // `replace(x, a=1)` from `dataclasses` needs the fields of the type.
             let std = self.library_name(callee);
@@ -1045,6 +1074,9 @@ impl Pass<'_> {
             }
         }
         parts_mut(e, &mut |x| self.expr(x));
+        if inner {
+            self.locals.pop();
+        }
     }
 
     /// The name in Python's library of `field`, `dataclasses.field`.
@@ -1195,11 +1227,13 @@ impl Pass<'_> {
     /// Adds the function to `out`, with what its decorators make of it.
     fn func(&mut self, mut f: FuncDef, place: Place, span: Span, out: &mut Block) {
         self.scopes.push(functions_of(&f.body));
+        self.locals.push(f.params.iter().map(|p| p.name.name.clone()).chain(scan::plain_locals(&f.body, &[], false).into_keys()).collect());
         self.partial_defs(&f.params, &mut f.body, false);
         self.scopes.pop();
         self.inside.push(f.name.span);
         self.block(&mut f.body, false);
         self.inside.pop();
+        self.locals.pop();
         let decorators = std::mem::take(&mut f.decorators);
         // Marks above and below the first decorator that is a function of the program.
         let mut outer = vec![];
