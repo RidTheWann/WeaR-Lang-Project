@@ -1,0 +1,13 @@
+# Dicts and sets straight after `lambda x:`.
+f = lambda x: {x: 1}
+print(f("a"))
+g = lambda x: {x, 2}
+print(sorted(g(1)))
+h = lambda d: {**d, "z": 1}
+print(h({"a": 1}))
+k = lambda xs: {x: x * x for x in xs}
+print(k([1, 2]))
+m = lambda xs: {x % 2 for x in xs}
+print(sorted(m([1, 2, 3])))
+n = lambda: {}
+print(n(), (lambda: {"a": 1}["a"])(), (lambda x: {(x, 1): 2})(1), (lambda o: {o[0]: o[1]})((1, 2)))

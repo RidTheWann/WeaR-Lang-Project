@@ -266,7 +266,7 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   that `for` accepts, `{**d, "y": 2}` the entries of a dict (later ones win), `(1, *t)` those of a tuple.
 * `(x * x for x in xs)` is a generator (5.1): it computes an element when it is asked for one. As the only argument of a call it
   needs no parentheses of its own: `sum(x * x for x in xs)`. Where a `list[T]` is expected it builds the list.
-* Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Parameter types come from the
+* Lambdas: `lambda x: x * 2`, `x => x * 2`, `(a, b) => a + b`, `() => { ... }`, `(x) => { return x }`. Braces after `lambda x:` are a dict or a set. Parameter types come from the
   context. In a lambda or inner function that nobody calls, also one that a decorator replaces, only the names are checked.
   The context is the type of the parameter the lambda is given to or, if that has none, the first call: `f = lambda x: x + 1` then
   `f(2)`, `ops = {"+": lambda a, b: a + b}` then `ops["+"](1, 2)`. A lambda has one type; it is not generic. A parameter with a
@@ -533,7 +533,8 @@ enum Shape:
 * `@static` methods have no `self` and are called as `Type.name(...)`. Class-level constants: `const MAX = 10` in a class body.
 * `legs = 4` in a class body is a field of every object, and `Dog.legs` its default; a subclass may give an inherited field another default. When the program
   changes it through the class (`Dog.count += 1`, `cls.count = 0`), or reads something there that is not a literal, and never assigns it through an object, there is
-  one variable for the class, as in Python. `ClassVar[T]` asks for that.
+  one variable for the class, as in Python. `ClassVar[T]` asks for that. `items = []`, `table = {}` or `seen = set()` without a type is one list, dict or set for all objects too,
+  until an object gets its own (`self.items = []`). A class with a type parameter makes a new one for every object.
 * Special methods: `__init__ __del__ __str__ __repr__ __eq__ __lt__ __hash__ __len__ __contains__ __getitem__ __setitem__
   __iter__ __next__ __call__ __bool__ __neg__ __abs__ __add__ __sub__ __mul__ __div__ (alias __truediv__) __floordiv__ __mod__ __pow__` and the
   reflected `__radd__ __rsub__ __rmul__ __rdiv__`. `a += b` is `a = a.__iadd__(b)` if the class has that method (`__isub__`, `__imul__`, ... likewise),
