@@ -1,0 +1,24 @@
+Der.radd Base.add Base.add Base.add Base.add Base.add DerAdd.add
+['Base.add', 'Der.radd', 'Base.add', 'Base.add']
+['Base.add', 'Base.add', 'Base.add', 'Base.add']
+['Base.add', 'Base.add', 'Base.add', 'Base.add']
+['DerAdd.add', 'DerAdd.add', 'DerAdd.add', 'DerAdd.add']
+TypeError unsupported operand type(s) for +: 'A' and 'A'
+C.radd
+radd
+radd
+TypeError unsupported operand type(s) for +: 'A' and 'A'
+radd
+C.radd
+radd
+TypeError unsupported operand type(s) for +: 'B' and 'B'
+C.radd
+radd
+radd
+TypeError unsupported operand type(s) for +: 'C' and 'C'
+Tip(103) Money(3) Money(3) Money(6) Money(6)
+Tip(103) Money(3) Money(2) Money(4)
+first
+second
+('W.rsub', 2, 1)
+TypeError unsupported operand type(s) for +: 'Plain' and 'Plain'

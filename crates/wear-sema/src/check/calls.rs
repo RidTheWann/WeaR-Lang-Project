@@ -2290,7 +2290,7 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         };
-        let named = matches!(&*name.name, "__init__" | "update") && args.iter().any(|a| a.name.is_some());
+        let named = matches!(&*name.name, "__init__" | "update") && (args.iter().any(|a| a.name.is_some()) || matches!(args[..], [CallArg { value: Av::Rest(..), .. }]));
         let args = if named && self.takes_names(base, &name.name) { self.named_as_dict(args, span) } else { args };
         let seen = self.visible(base);
         let me = self.upcast_to(TExpr::new(TK::Var(me), class, span), seen);
@@ -2312,6 +2312,7 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             };
             self.super_at = Some(span);
+            self.runs_empty(f);
             let r = self.call_fn(f, Some(owner), Some(me), &[], args, want, span);
             self.flow().fields.extend(gives);
             return Self::devirtualize(r);

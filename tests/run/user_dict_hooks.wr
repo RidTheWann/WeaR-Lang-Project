@@ -1,0 +1,57 @@
+# UserDict goes through __setitem__, __getitem__ and __delitem__ of the subclass, a subclass of dict does not.
+from collections import UserDict
+class Log(UserDict):
+    def __setitem__(self, k, v):
+        print("set", k, v)
+        super().__setitem__(k.lower(), v)
+    def __delitem__(self, k):
+        print("del", k)
+        super().__delitem__(k.lower())
+    def __getitem__(self, k):
+        return super().__getitem__(k.lower())
+    def __contains__(self, k): return k.lower() in self.data
+c = Log({"Ab": 1}, Cd=2)
+c["EF"] = 3
+c.update({"Gh": 4}, ij=5)
+c.update([("Kl", 6)])
+c.update(Mn=7)
+print(c.setdefault("AB", 100), c.setdefault("Zz", 8), c)
+print(c.get("CD"), c.get("nope"), c.get("nope", 0), "GH" in c, len(c))
+print(c.pop("Ab"), c.pop("none", -1))
+try: c.pop("none")
+except KeyError as e: print("KeyError", e)
+print(c.popitem(), list(c), sorted(c.keys()), list(c.values()), list(c.items()))
+del c["EF"]
+c |= {"or": 9}
+print(c, c.data, c == {"gh": 4}, dict(c))
+c.clear()
+print(c, bool(c), len(c))
+class Counted(UserDict):
+    def __init__(self, *args, **kw):
+        self.hits = 0
+        super().__init__(*args, **kw)
+    def __getitem__(self, k):
+        self.hits += 1
+        return super().__getitem__(k) * 2
+    def __missing__(self, k): return 21
+d = Counted({"a": 1, "b": 2})
+print(d["a"], d["q"], d.get("a"), d.get("q", 5), list(d.values()), list(d.items()), d.hits, d)
+for k in d: print(k, d[k])
+plain = UserDict({"x": 1})
+plain["y"] = 2
+plain.data["z"] = 3
+print(plain, plain.get("z"), plain.pop("x"), plain.popitem(), "y" in plain, [k for k in plain], plain.copy())
+class Lower(dict):
+    def __setitem__(self, k, v): super().__setitem__(k.lower(), v)
+m = Lower({"Ab": 1})
+m["CD"] = 2
+m.update({"Ef": 3})
+m.setdefault("GH", 4)
+print(m, m.get("cd"), m.get("AB"))
+
+class CountedDict(dict):
+    def __init__(self, *args, **kw):
+        self.hits = 0
+        super().__init__(*args, **kw)
+e = CountedDict({"a": 1, "b": 2})
+print(e)
