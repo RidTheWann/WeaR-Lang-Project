@@ -1,0 +1,6 @@
+# a function with a computed default value that is called above its def (not possible in Python)
+main()
+def helper(): return 5
+def main(n=helper()):
+    print("main", n)
+main(7)

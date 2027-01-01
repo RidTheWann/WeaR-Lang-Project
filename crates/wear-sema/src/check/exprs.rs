@@ -658,6 +658,15 @@ impl<'a> Checker<'a> {
 
     pub(super) fn unassigned(&mut self, name: &str, span: Span, at: Option<Span>, ty: Option<Ty>, runs: bool) -> TExpr {
         let new = if runs { Diag::warning } else { Diag::error };
+        if let Some((param, f)) = crate::lasting::default_of(name) {
+            let d = new(
+                span,
+                format!("the default value of `{param}` may not exist yet when `{f}` is called"),
+                format!("nilai bawaan `{param}` mungkin belum ada saat `{f}` dipanggil"),
+            );
+            self.diag(d.help(format!("it is made when the `def` of `{f}` runs: call `{f}` below it"), format!("nilai itu dibuat saat `def` dari `{f}` berjalan: panggil `{f}` di bawahnya")));
+            return TExpr::error(span);
+        }
         let mut d = new(span, format!("`{name}` may not have a value here"), format!("`{name}` mungkin belum bernilai di sini"));
         let declared = at.is_some_and(|at| self.only_declared(at));
         if let Some(at) = at.filter(|at| *at != span) {
