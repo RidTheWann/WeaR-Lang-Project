@@ -154,6 +154,8 @@ pub struct Loaded {
     pub parts: Vec<Span>,
     /// Functions inside others may have lost their `**kwargs`, see `ParseOptions::keep_names`.
     pub drops_names: bool,
+    /// The program cannot be right without them.
+    pub misses_names: bool,
     /// The program calls the class of all errors `Exception`, as Python does, and not `Error`.
     pub says_exception: bool,
     pub std_modules: Vec<String>,
@@ -228,6 +230,7 @@ impl Loaded {
             parents: HashMap::new(),
             parts: vec![],
             drops_names: false,
+            misses_names: false,
             says_exception: false,
             std_modules: vec![],
             main: ModId(0),
@@ -445,7 +448,9 @@ impl ModuleLoader<'_> {
         let replaced = !is_std && crate::replaced::module(&mut ast.body);
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if argparse || replaced || has(&["@", "update_wrapper", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "__aexit__", "partial", "multiprocessing", "concurrent"]) {
-            self.out.drops_names |= decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.keep_names, self.diags);
+            let (drops, misses) = decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.keep_names, self.diags);
+            self.out.drops_names |= drops;
+            self.out.misses_names |= misses;
         }
         if !is_std {
             crate::star_args::block(&mut ast.body);

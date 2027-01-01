@@ -1012,7 +1012,7 @@ impl<'a> Checker<'a> {
                 let inner = self.try_coerce(e, b)?;
                 Ok(TExpr::new(TK::Some(inner.boxed()), to, span))
             }
-            (TyK::Func(..), TyK::Var(_)) if self.any_functions && !self.t.open_lit(sto) && !self.cxr().env.is_std => {
+            (TyK::Func(..), TyK::Var(_)) if self.any_functions && !self.t.open_lit(sto) && !self.cxr().env.is_std && !self.keeps_type(&e) => {
                 let Some(json) = self.program_json().filter(|j| self.t.unify(sto, *j)) else { return Err(e) };
                 self.function_value(e.clone(), span).map(|x| TExpr { ty: json, ..x }).ok_or(e)
             }

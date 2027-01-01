@@ -307,7 +307,7 @@ impl Pass<'_> {
 }
 
 /// `**options` in a call
-fn is_names(a: &Arg) -> bool {
+pub(super) fn is_names(a: &Arg) -> bool {
     a.name.as_ref().is_some_and(|n| &*n.name == "**")
 }
 

@@ -148,6 +148,12 @@ pub fn compile(
         diags.iter_mut().for_each(rebind::plain_names);
         return Err(diags);
     }
+    let mut named = false;
+    if loaded.misses_names {
+        diags.clear();
+        loaded = modules::load(map, main, loader, options, true, &mut diags);
+        named = true;
+    }
     diags.iter_mut().for_each(rebind::plain_names);
     let mut unions = unite::Unions::new(&mut loaded);
     let mut worst: Option<Vec<Diag>> = None;
@@ -159,7 +165,6 @@ pub fn compile(
     let mut any_functions = false;
     // The program without the `**kwargs` of inner functions, if it is being checked with them.
     let mut dropped = None;
-    let mut named = false;
     let mut wraps = false;
     let mut any_parts = std::collections::HashSet::new();
     // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.

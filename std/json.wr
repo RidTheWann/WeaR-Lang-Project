@@ -385,6 +385,9 @@ enum Json:
             return Json.Float(x * y)
         raise _unsupported("*", self, o)
     def __div__(self, o: Json) -> Json:
+        a, b = self._whole(), o._whole()
+        if a is not none and b is not none:
+            return Json.Float(a / b)
         x, y = self._real(), o._real()
         if x is not none and y is not none:
             return Json.Float(x / y)

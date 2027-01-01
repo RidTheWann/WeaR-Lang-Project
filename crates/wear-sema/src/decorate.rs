@@ -16,6 +16,7 @@
 use crate::modules::{ModId, Parsed};
 use crate::rebind::MARK;
 use crate::scan::{self, Name};
+mod as_given;
 mod counted;
 mod partial;
 mod tasks;
@@ -183,8 +184,8 @@ pub const PYTHON_NAMES: &[&str] = &[
 ];
 
 /// Simplifies the decorators of a module that has been parsed and whose imports are loaded.
-/// True: `**kwargs` of inner functions were left out, see `ParseOptions::keep_names`.
-pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, keep_names: bool, diags: &mut Vec<Diag>) -> bool {
+/// Whether `**kwargs` of inner functions were left out, see `ParseOptions::keep_names`, and whether they are missed.
+pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, keep_names: bool, diags: &mut Vec<Diag>) -> (bool, bool) {
     let mut own: HashMap<Name, What> = HashMap::new();
     let mut tasks = false;
     for s in &ast.body {
@@ -216,7 +217,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, count: 0, tasks, attrs: Default::default() };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, misses_names: false, calls: as_given::calls(&ast.body), count: 0, tasks, attrs: Default::default() };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
@@ -224,7 +225,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
     body.splice(0..0, std::mem::take(&mut p.makers));
     crate::func_attrs::everywhere(&mut body, &p.attrs);
     ast.body = body;
-    p.drops_names
+    (p.drops_names, p.misses_names)
 }
 
 fn imported(mods: &[Parsed], m: ModId, i: &Import, own: &mut HashMap<Name, What>) {
@@ -286,6 +287,9 @@ struct Pass<'a> {
     makers: Block,
     keep_names: bool,
     drops_names: bool,
+    /// A wrapper reads the `**kwargs` that the parser has dropped, and some call gives it names.
+    misses_names: bool,
+    calls: HashMap<Name, as_given::Calls>,
     count: u32,
     /// The module works with other processes.
     tasks: bool,
@@ -1316,13 +1320,32 @@ impl Pass<'_> {
     /// The decorator gives its argument back, so that it is enough to call it.
     fn direct_call(&mut self, d: Decorator, target: Target, given: Expr, out: &mut Block) -> Stmt {
         let span = d.span;
-        let deco = self.own_call(d, target, out);
+        let deco = self.own_call(d, target, None, out);
         stmt(StmtKind::Expr(call(deco, vec![given], span)), span)
     }
 
     /// The expression behind the `@`. `@debug(prefix="> ")` calls the version of `debug` that only takes the options.
-    fn own_call(&mut self, mut d: Decorator, target: Target, out: &mut Block) -> Expr {
+    /// `of`: the function of the module that gets the decorator.
+    fn own_call(&mut self, mut d: Decorator, target: Target, of: Option<&Name>, out: &mut Block) -> Expr {
         if let Target::Func(def, module, local) = target {
+            // `wrapper.calls = 0`: every decorated function has such a variable of its own.
+            if let (Some(f), false) = (of, local) {
+                let mut copy = self.copy_of(&def);
+                let kept = crate::func_attrs::of_decorated(&mut copy, f, &mut self.attrs);
+                if !kept.is_empty() {
+                    copy.decorators.clear();
+                    self.inside.push(def.name.span);
+                    self.block(&mut copy.body, false);
+                    self.inside.pop();
+                    let own = name(&copy.name.name, d.span);
+                    match &mut d.expr.kind {
+                        ExprKind::Call { callee, .. } => **callee = own,
+                        _ => d.expr = own,
+                    }
+                    self.place(copy, module, local, d.span, kept, out);
+                    return d.expr;
+                }
+            }
             if matches!(self.target(&d), Target::Func(own, ..) if !Rc::ptr_eq(&own, &def)) {
                 let copy = self.copy_of(&def);
                 if let ExprKind::Call { callee, .. } = &mut d.expr.kind {
@@ -1660,6 +1683,10 @@ impl Pass<'_> {
         };
         let has_self = method.is_some() && f.params.first().is_some_and(|p| &*p.name.name == "self") && !outer.iter().any(|d| d.path() == "static");
         let keeps = !matches!(place, Place::Method(_)) && calls.iter().all(|(d, t)| self.gives_back(t, d));
+        let as_given = {
+            let fixed = method.is_some_and(|m| !outer.is_empty() || m.ty.is_none() || !m.generics.is_empty());
+            self.as_given(&f, &calls, method.filter(|_| has_self), fixed)
+        };
         let mut fail = |en: String, id: String, span: Span, help: (&str, &str)| {
             self.diags.push(Diag::error(span, en, id).help(help.0, help.1));
         };
@@ -1697,14 +1724,14 @@ impl Pass<'_> {
         }
         // Without types the first call decides them, as for a lambda in a variable.
         let local = calls.iter().any(|(_, t)| matches!(t, Target::Func(_, _, true)));
-        let by_name = calls.iter().any(|(_, t)| matches!(t, Target::Func(g, ..) if takes_names(&g.body)));
-        let any_count = by_name || f.params.iter().any(|p| p.star || p.rest);
+        let any_count = as_given || f.params.iter().any(|p| p.star || p.rest);
         let open = untyped.is_some() && !local && !any_count && inner.is_empty();
         if method.is_none() && (any_count || untyped.is_some() && !open) {
-            return self.replaced(f, calls, outer.into_iter().chain(inner).collect(), span, out);
+            let top = matches!(place, Place::Module);
+            return self.replaced(f, calls, top, outer.into_iter().chain(inner).collect(), span, out);
         }
         if let (true, true, Some(info)) = (any_count, outer.is_empty(), method) {
-            return self.replaced_method(f, calls, info, inner, span, out);
+            return self.replaced_method(f, calls, as_given, info, inner, span, out);
         }
         if let Some((_, p)) = untyped.filter(|_| !open) {
             let p = &p.name.name;
@@ -1845,9 +1872,9 @@ impl Pass<'_> {
     }
 
     /// `def total(self, *xs)` with decorators: a method that calls what they make of a function with `self` and `*xs`.
-    fn replaced_method(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, class: &ClassInfo, marks: Vec<Decorator>, span: Span, out: &mut Block) {
+    #[allow(clippy::too_many_arguments)]
+    fn replaced_method(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, as_given: bool, class: &ClassInfo, marks: Vec<Decorator>, span: Span, out: &mut Block) {
         let at = f.name.span;
-        let by_name = calls.iter().any(|(_, t)| matches!(t, Target::Func(g, ..) if takes_names(&g.body)));
         let of = match class.ty.as_ref().map(|t| &t.kind) {
             Some(TypeExprKind::Name { path, .. }) => format!("{}.{}", path[0].name, f.name.name),
             _ => f.name.name.to_string(),
@@ -1857,10 +1884,10 @@ impl Pass<'_> {
         let long = Expr { kind: ExprKind::Str(of.as_str().into()), span: at };
         raw.decorators = marks.into_iter().chain([Decorator { expr: call(name("called", at), vec![long], at), span: at }]).collect();
         let decorated = ident(format!("{of}.decorated"), at);
-        let value = self.applied(raw, format!("{of}{MARK}raw"), calls, span, out);
+        let value = self.applied(raw, format!("{of}{MARK}raw"), calls, None, span, out);
         out.push(stmt(StmtKind::Decl { kind: DeclKind::Const, target: name(&decorated.name, at), ty: None, value: Some(value) }, at));
         let mut front = f;
-        if by_name {
+        if as_given {
             // The wrapper gets the arguments as the call gives them.
             front.params.truncate(1);
             front.params.push(Param { star: true, ..param("args", None, at) });
@@ -1873,16 +1900,16 @@ impl Pass<'_> {
     }
 
     /// `f = deco(f)` behind the function, for `*args` and where nothing but the calls tells the types.
-    fn replaced(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, marks: Vec<Decorator>, span: Span, out: &mut Block) {
+    fn replaced(&mut self, f: FuncDef, calls: Vec<(Decorator, Target)>, top: bool, marks: Vec<Decorator>, span: Span, out: &mut Block) {
         // The variable has a place of its own.
         let place = Span { hi: f.name.span.lo, ..calls[0].0.span };
         let shown = f.name.name.clone();
-        let value = self.applied(FuncDef { decorators: marks, ..f }, format!("{shown}{MARK}raw"), calls, span, out);
+        let value = self.applied(FuncDef { decorators: marks, ..f }, format!("{shown}{MARK}raw"), calls, top.then_some(&shown), span, out);
         out.push(stmt(StmtKind::Assign { targets: vec![name(&shown, place)], value }, place));
     }
 
-    /// Adds the function under another name. The result: what its decorators make of it.
-    fn applied(&mut self, mut raw: FuncDef, new: String, calls: Vec<(Decorator, Target)>, span: Span, out: &mut Block) -> Expr {
+    /// Adds the function under another name. The result: what its decorators make of it. `of`: see `own_call`.
+    fn applied(&mut self, mut raw: FuncDef, new: String, calls: Vec<(Decorator, Target)>, of: Option<&Name>, span: Span, out: &mut Block) -> Expr {
         let at = raw.name.span;
         raw.name = ident(new, at);
         raw.export = false;
@@ -1891,7 +1918,7 @@ impl Pass<'_> {
         for (d, target) in calls.into_iter().rev() {
             // Every call has a place of its own.
             let span = Span { hi: at.hi, ..d.span };
-            let deco = self.own_call(d, target, out);
+            let deco = self.own_call(d, target, of, out);
             value = call(deco, vec![value], span);
         }
         value
@@ -2032,6 +2059,10 @@ impl Pass<'_> {
             }
         };
         copy.generics.extend(letters);
+        returned(&mut copy.body).filter(|s| returned_keep(&s.body)).for_each(keep_types);
+        if returned_keep(&copy.body) {
+            keep_types(&mut copy);
+        }
         self.place(copy, module, local, at, kept, out);
         let (result, params) = wrapper.map_or((result, None), |w| (w.result, w.params));
         Some(Applied { value: run, result, object: false, params })
@@ -2086,18 +2117,6 @@ fn returns_function(b: &Block) -> bool {
     })
 }
 
-/// A decorator whose wrapper `def w(**options)` takes nothing by place: the names count, which a wrapper with the
-/// parameters of the decorated function would not have.
-fn takes_names(b: &Block) -> bool {
-    let inside = |n: &Name| {
-        b.iter().any(|s| match &s.kind {
-            StmtKind::Func(f) if f.name.name == *n => f.params.iter().any(|p| p.rest) && !f.params.iter().any(|p| p.star) || takes_names(&f.body),
-            _ => false,
-        })
-    };
-    b.iter().any(|s| matches!(&s.kind, StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) if inside(n)))
-}
-
 /// It returns a function inside it whose parameters have no types, as decorators do.
 pub fn returns_open(b: &Block) -> bool {
     let open = |n: &Name| {
@@ -2107,6 +2126,11 @@ pub fn returns_open(b: &Block) -> bool {
         })
     };
     b.iter().any(|s| matches!(&s.kind, StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) if open(n)))
+}
+
+/// The block returns a function with the mark of `keep_types`.
+fn returned_keep(b: &Block) -> bool {
+    b.iter().any(|s| matches!(&s.kind, StmtKind::Func(f) if crate::decls::has_mark(f, crate::decls::KEEPS_TYPES)))
 }
 
 /// Functions of a block that it returns by name.
@@ -2203,9 +2227,19 @@ fn specialise(deco: &mut FuncDef, sig: &Signature) -> Option<Wrapper> {
         });
         let fixed: Block = fixed.collect();
         w.body.splice(0..0, fixed);
+        if w.params.iter().all(|p| p.ty.is_some()) {
+            keep_types(w);
+        }
         result = Some(Wrapper { result: has_result, params: other_count(&w.params, sig) });
     }
     result
+}
+
+/// Marks a function in the copy of a decorator whose parameters have the types of the decorated function: as a value it
+/// stays a function of this type, also where functions are values of any kind.
+fn keep_types(f: &mut FuncDef) {
+    let at = f.name.span;
+    f.decorators.push(Decorator { expr: name(crate::decls::KEEPS_TYPES, at), span: at });
 }
 
 /// `def wrapper(*args, **kwargs)` gets one parameter for each one of the decorated function.

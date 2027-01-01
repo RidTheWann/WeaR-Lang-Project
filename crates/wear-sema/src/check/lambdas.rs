@@ -736,6 +736,7 @@ impl<'a> Checker<'a> {
                 let x = match self.t.get(o.ty) {
                     // A function value of another type, see `try_coerce_plain`.
                     TyK::Func(..) => self.call_value(o, m, args, span),
+                    TyK::Nom(..) if self.is_json(o.ty) && &**m == "__call__" => self.call_value(o, m, args, span),
                     _ => self.method_call(o, m, span, args, None, span),
                 };
                 self.lambda_result(x, ret)
