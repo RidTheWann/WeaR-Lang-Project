@@ -236,6 +236,12 @@ impl<'a> Checker<'a> {
     }
 
     pub fn call_args(&mut self, span: Span, callee: &'a Expr, mut args: Vec<CallArg<'a>>, want: Option<Ty>) -> TExpr {
+        if let Some(x) = self.type_of(callee).filter(|_| !self.cxr().env.is_std) {
+            args = match self.same_kind(x, args, span) {
+                Ok(x) => return x,
+                Err(args) => args,
+            };
+        }
         match &callee.kind {
             ExprKind::Name(n) => match self.resolve(n) {
                 Res::Var(v) => {
@@ -297,6 +303,12 @@ impl<'a> Checker<'a> {
             ExprKind::Attr { obj, name, optional } => {
                 if let Some(base) = self.super_base(obj) {
                     return self.super_call(base, name, args, want, span);
+                }
+                if let Some(x) = self.type_of(obj).filter(|_| !optional && !self.cxr().env.is_std) {
+                    args = match self.call_of_type(x, name, args, want, span) {
+                        Ok(x) => return x,
+                        Err(args) => args,
+                    };
                 }
                 if !optional {
                     if let Some(x) = self.basic_type_call(obj, name, &mut args, want, span) {
@@ -1727,22 +1739,16 @@ impl<'a> Checker<'a> {
         };
         let args = if matches!(name, "update" | "subtract") && args.iter().any(|a| a.name.is_some()) && self.takes_names(ty, name) { self.named_as_dict(args, span) } else { args };
         if let Some((f, owner)) = self.method_for(ty, name, &args) {
+            let (o, args) = match self.call_forms(o, f, owner, args, want, span) {
+                Ok(x) => return x,
+                Err(back) => back,
+            };
             if self.d.func(f).is_static {
-                if !self.has_override(ty, f) {
-                    // The object is only looked at for its class.
-                    let first = if o.is_simple() { vec![] } else { vec![TStmt { kind: TS::Expr(o), span }] };
-                    self.cls = Some(ty);
-                    let r = self.call_fn(f, Some(owner), None, &[], args, want, span);
-                    return block(first, r);
-                }
-                self.check_only(&args);
-                let shown = self.show(ty);
-                self.err(
-                    at,
-                    format!("`{name}` is static: write `{shown}.{name}(...)`"),
-                    format!("`{name}` bersifat statis: tulis `{shown}.{name}(...)`"),
-                );
-                return TExpr::error(span);
+                // The object is only looked at for its class.
+                let first = if o.is_simple() { vec![] } else { vec![TStmt { kind: TS::Expr(o), span }] };
+                self.cls = Some(ty);
+                let r = self.call_fn(f, Some(owner), None, &[], args, want, span);
+                return block(first, r);
             }
             if self.d.func(f).marks.getter {
                 let read = self.call_fn(f, Some(owner), Some(o), &[], vec![], None, at);
@@ -1812,47 +1818,16 @@ impl<'a> Checker<'a> {
         let TyK::Nom(d, _) = self.t.get(o.ty) else { return TExpr::error(span) };
         let (first, o) = self.temp("o", o);
         let mut setup = vec![first];
-        let mut all = vec![];
-        for a in args {
-            let value = match a.value {
-                Av::E(e) if !matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::None | ExprKind::Int(_) | ExprKind::List(_) | ExprKind::Dict(_) | ExprKind::Name(_)) => {
-                    let x = self.value(e, None);
-                    Av::T(self.hold(x, &mut setup))
-                }
-                v => v,
-            };
-            all.push(CallArg { name: a.name, value });
-        }
+        let all = self.held_args(args, &mut setup);
         let mut calls = vec![];
         for c in self.d.real_children(d) {
             let t = self.t.mk(TyK::Nom(c, Rc::from([])));
             let sub = TExpr::new(TK::Downcast(o.clone().boxed()), t, span);
             calls.push((t, self.method_call(sub, name, at, all.clone(), want, span)));
         }
-        let mut ty = calls[0].1.ty;
-        for (_, x) in &calls[1..] {
-            ty = match self.join_parts(ty, x.ty, span) {
-                Some(t) => t,
-                None => {
-                    self.mismatch(span, x.ty, ty, &Why::Value);
-                    return TExpr::error(span);
-                }
-            };
-        }
-        let test = |t: Ty| TExpr::new(TK::IsInstance(o.clone().boxed(), t), BOOL, span);
         let Some((_, last)) = calls.pop() else { return TExpr::error(span) };
-        if self.t.get(ty) == TyK::Unit {
-            let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
-            let all = calls.into_iter().rev().fold(run(last), |rest, (t, x)| vec![TStmt { kind: TS::If(test(t), run(x), rest), span }]);
-            setup.extend(all);
-            return block(setup, TExpr::new(TK::Zero, UNIT, span));
-        }
-        let mut r = self.coerce(last, ty, &Why::Value);
-        for (t, x) in calls.into_iter().rev() {
-            let x = self.coerce(x, ty, &Why::Value);
-            r = TExpr::new(TK::Cond(test(t).boxed(), x.boxed(), r.boxed()), ty, span);
-        }
-        block(setup, r)
+        calls.reverse();
+        self.choose_by_class(setup, o, calls, last, span)
     }
 
     /// `d.pop(key, none)` and `d.get(key, none)` give a `V?` and leave the type of the values alone: they
@@ -2020,23 +1995,6 @@ impl<'a> Checker<'a> {
             }
         }
         true
-    }
-
-    /// Objects of type `ty` may have another version of this static method or class method.
-    fn has_override(&self, ty: Ty, f: FnId) -> bool {
-        let TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
-        let decl = self.d.func(f);
-        let mut todo = self.d.ty(*d).children.clone();
-        if decl.def.cls.is_some() {
-            return !todo.is_empty();
-        }
-        while let Some(c) = todo.pop() {
-            if self.d.ty(c).methods.contains_key(decl.name()) {
-                return true;
-            }
-            todo.extend(self.d.ty(c).children.iter().copied());
-        }
-        false
     }
 
     /// Members that tuples, structs, enums and optionals have without defining them.
@@ -2315,6 +2273,14 @@ impl<'a> Checker<'a> {
             Res::Var(v) => Some(v),
             _ => None,
         };
+        // `super().create()` in a class method goes on with the same `cls`, as does a static method through `super()`.
+        let cls = self.cxr().env.generics.iter().find(|g| self.d.cls_names.contains(&g.0)).map(|g| g.1);
+        if let (Some(b), true) = (base, me.is_some() || cls.is_some()) {
+            if let Some((f, owner)) = self.method_for(b, &name.name, &args).filter(|(f, _)| self.d.func(*f).is_static) {
+                self.cls = cls.or(class);
+                return self.call_fn(f, Some(owner), None, &[], args, want, span);
+            }
+        }
         let (Some(class), Some(base), Some(me)) = (class, base, me) else {
             self.check_only(&args);
             self.err(
@@ -2389,8 +2355,10 @@ impl<'a> Checker<'a> {
                 let own = self.constructor_of(base);
                 let all: Vec<Name> = self.fields(base).into_iter().map(|f| f.0).collect();
                 let at: Vec<u32> = self.fields(own).iter().filter_map(|f| all.iter().position(|n| *n == f.0)).map(|i| i as u32).collect();
-                let Some((mut ss, values)) = self.field_args(own, args, span) else { return TExpr::error(span) };
-                for (i, v) in at.iter().zip(values) {
+                let Some((mut ss, values, given)) = self.field_args(own, args, span) else { return TExpr::error(span) };
+                // `code = 101` in a subclass stays: the constructor of an error sets only what it is given.
+                let is_error = self.d_of(own).is_some_and(|d| self.d.error_class.is_some_and(|e| self.d.is_a(d, e)));
+                for ((i, v), _) in at.iter().zip(values).zip(given).filter(|(_, given)| *given || !is_error) {
                     let place = TExpr::new(TK::Field(me.clone().boxed(), *i), v.ty, span);
                     ss.push(TStmt { kind: TS::Assign(place, v), span });
                 }
@@ -2428,8 +2396,9 @@ impl<'a> Checker<'a> {
     // --------------------------------------------------------- constructors
 
     /// Values for all fields of a type without `__init__`, in field order.
-    fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>)> {
-        let fields = self.fields(ty);
+    /// Also which of them the call gives.
+    fn field_args(&mut self, ty: Ty, mut args: Vec<CallArg<'a>>, span: Span) -> Option<(TBlock, Vec<TExpr>, Vec<bool>)> {
+        let fields: Vec<(Name, Ty)> = self.fields(ty).into_iter().map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect();
         let name = match self.t.get(ty) {
             TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
             _ => String::new(),
@@ -2483,7 +2452,7 @@ impl<'a> Checker<'a> {
         }
         let (setup, values) = self.arrange(order, fields.len());
         first.extend(setup);
-        Some((first, values))
+        Some((first, values, slots.iter().map(|s| s.is_some()).collect()))
     }
 
     fn construct(&mut self, ty: Ty, args: Vec<CallArg<'a>>, _want: Option<Ty>, span: Span, at: Span) -> TExpr {
@@ -2550,7 +2519,7 @@ impl<'a> Checker<'a> {
                     self.diag(d);
                     return TExpr::error(span);
                 }
-                let Some((setup, values)) = self.field_args(ty, args, span) else { return failed };
+                let Some((setup, values, _)) = self.field_args(ty, args, span) else { return failed };
                 if kind == TypeKind::Struct {
                     return block(setup, TExpr::new(TK::StructLit(values), ty, span));
                 }

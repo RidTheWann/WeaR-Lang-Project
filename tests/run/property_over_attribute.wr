@@ -1,0 +1,20 @@
+# An attribute in one class and a property of the same name in a related one.
+class A:
+    size = 1
+    label: str = "a"
+    def both(self): return self.size, self.label
+class B(A):
+    @property
+    def size(self): return 5
+class C(B):
+    size = 9
+    label = "c"
+class D(A):
+    size = 2
+for x in [A(), B(), C(), D()]: print(x.both(), x.size)
+a = A(); a.size = 7; print(a.both(), A.size, C.size, D.size)
+c = C(); c.size += 1; print(c.both(), C().size)
+b = B()
+try: b.size = 3
+except AttributeError as e: print(e)
+print(B().size)

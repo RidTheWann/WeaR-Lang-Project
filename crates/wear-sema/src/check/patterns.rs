@@ -767,7 +767,8 @@ impl<'a> Checker<'a> {
 
     /// `(x, y=0)` behind the name of a class or struct: the test, and what it says about each field.
     fn object_pattern(&mut self, name: &str, ps: &'a [Pattern], v: TExpr, ty: Ty, span: Span, binds: &mut Binds) -> Option<(TExpr, Vec<Pat>)> {
-        let fields = self.fields(ty);
+        let all = self.fields(ty);
+        let fields: Vec<(Name, Ty)> = all.iter().map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect();
         let mut test = boolean(true, span);
         let mut pats = vec![Pat::Any; fields.len()];
         let own = self.data_fields(ty);
@@ -791,7 +792,11 @@ impl<'a> Checker<'a> {
                 }
                 _ => (order[at], q),
             };
-            let field = TExpr::new(TK::Field(v.clone().boxed(), i as u32), fields[i].1, q.span);
+            let field = match all[i].0 == fields[i].0 {
+                true => TExpr::new(TK::Field(v.clone().boxed(), i as u32), fields[i].1, q.span),
+                // A property in some class of the family.
+                false => self.field_of(v.clone(), &Ident { name: fields[i].0.clone(), span: q.span }, q.span, None),
+            };
             let (x, pat) = self.pattern(q, field, false, binds);
             test = and(test, x);
             pats[i] = pat;

@@ -258,6 +258,16 @@ impl<'a> Checker<'a> {
     // ---------------------------------------------------------- statements
 
     fn stmt(&mut self, s: &'a Stmt) -> TBlock {
+        let out = self.one_stmt(s);
+        let c = self.cx();
+        if c.stmt_first.is_empty() && c.stmt_last.is_empty() {
+            return out;
+        }
+        let (first, last) = (std::mem::take(&mut c.stmt_first), std::mem::take(&mut c.stmt_last));
+        first.into_iter().chain(out).chain(last).collect()
+    }
+
+    fn one_stmt(&mut self, s: &'a Stmt) -> TBlock {
         let span = s.span;
         match &s.kind {
             StmtKind::Expr(e) => {
@@ -735,6 +745,7 @@ impl<'a> Checker<'a> {
                 let mut at = Some(d);
                 while let Some(c) = at {
                     if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
+                        self.note_variable_store(c, g, &name.name, span);
                         return self.dest_global(g, &name.name, span);
                     }
                     at = self.d.ty(c).base_decl;

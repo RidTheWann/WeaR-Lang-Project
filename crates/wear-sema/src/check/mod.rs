@@ -9,7 +9,9 @@
 mod advice;
 mod andor;
 mod attrs;
+mod by_class;
 mod calls;
+mod class_vars;
 mod classes;
 mod construct;
 mod coros;
@@ -303,6 +305,9 @@ pub struct Ctx<'a> {
     pub next_loop: LoopCx,
     /// The expression that stands as a statement.
     pub alone: Option<Span>,
+    /// What has to run before and after the statement that is being checked, see `class_vars.rs`.
+    pub stmt_first: TBlock,
+    pub stmt_last: TBlock,
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
@@ -612,6 +617,11 @@ pub struct Checker<'a> {
     changed_fields: Rc<HashSet<Name>>,
     /// Base classes of the program that get no objects of their own.
     unmade: HashSet<DeclId>,
+    /// Methods with other forms in classes below, see `by_class.rs`.
+    forms_known: HashMap<(DeclId, FnId), bool>,
+    /// Classes that such a call left out because there is no object, and those that an earlier pass has found objects of.
+    left_out: HashSet<DeclId>,
+    made_before: HashSet<DeclId>,
     /// Every `except` for an error that only the program itself can raise.
     /// Locals made by a plain assignment that hide a global.
     shadows: Vec<(GlobId, Span)>,
@@ -709,6 +719,7 @@ impl<'a> Checker<'a> {
         self.pass = last.pass + 1;
         self.changed_fields = last.changed_fields;
         self.unmade = last.unmade;
+        self.made_before = last.made_before;
         self.awake = last.awake;
         self.late_none = last.late_none;
         self.outside = last.outside;
@@ -790,6 +801,9 @@ impl<'a> Checker<'a> {
             arg_names: HashMap::new(),
             changed_fields: Rc::default(),
             unmade: HashSet::new(),
+            forms_known: HashMap::new(),
+            left_out: HashSet::new(),
+            made_before: HashSet::new(),
             shadows: vec![],
             valueless: HashSet::new(),
             fixed_globals: HashMap::new(),
@@ -1013,6 +1027,8 @@ impl<'a> Checker<'a> {
                 loops: vec![],
                 next_loop: LoopCx::default(),
                 alone: None,
+                stmt_first: vec![],
+                stmt_last: vec![],
                 fixed: HashMap::new(),
                 promos: promos.clone(),
                 want_ret_opt: false,

@@ -3,6 +3,7 @@
 //! object, there is one variable for the whole class, as in Python. The same for `items = []`, which
 //! methods change in place: all objects see one list.
 
+use crate::class_vars::{of_type, SET};
 use crate::modules::Loaded;
 use crate::scan::{child_blocks, each_child, mentions, pattern_names, stmt_exprs, sure_fields, target_names, Name};
 use std::collections::{HashMap, HashSet};
@@ -18,16 +19,26 @@ pub fn is_place(e: &Expr) -> bool {
     }
 }
 
+pub fn is_class_var(t: &TypeExpr) -> bool {
+    matches!(&t.kind, TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "ClassVar"))
+}
+
 #[derive(Default)]
 pub struct ClassAttrs {
     /// Base classes of each class of the program.
     bases: HashMap<Name, Vec<Name>>,
     /// (class, attribute) with a value in the class body
     declared: HashSet<(Name, Name)>,
+    /// `name: ClassVar[str]`
+    class_vars: HashSet<(Name, Name)>,
     /// `Dog.count`
     used: HashSet<(Name, Name)>,
     /// `Dog.count = 1`
     assigned: HashSet<(Name, Name)>,
+    /// `cls.count = 1` in a method of this class: the variable of the class itself or of one below it
+    by_cls: HashSet<(Name, Name)>,
+    /// `type(x).count`
+    of_types: HashSet<Name>,
     /// `dog.count = 1`
     by_object: HashSet<Name>,
     /// `self.count = 1` in a method of this class
@@ -73,12 +84,14 @@ impl ClassAttrs {
                 c.bases.insert(d.name.name.clone(), d.bases().filter_map(last).collect());
                 let fields = d.fields.iter().filter(|f| f.default.is_some());
                 c.declared.extend(fields.map(|f| (d.name.name.clone(), f.name.name.clone())));
+                let class_vars = d.fields.iter().filter(|f| f.ty.as_ref().is_some_and(is_class_var));
+                c.class_vars.extend(class_vars.map(|f| (d.name.name.clone(), f.name.name.clone())));
                 // What `@cached_property` keeps (`size@cache12`) belongs to each object.
                 let places = d.fields.iter().filter(|f| f.ty.is_none() && !d.is_struct && !f.name.name.contains('@') && f.default.as_ref().is_some_and(|e| is_place(e) && !mentions(e, &d.name.name)));
                 c.places.extend(places.map(|f| (d.name.name.clone(), f.name.name.clone())));
             }
         }
-        if c.declared.is_empty() {
+        if !c.has_any() {
             return c;
         }
         for s in user() {
@@ -90,21 +103,82 @@ impl ClassAttrs {
         c
     }
 
+    pub fn has_any(&self) -> bool {
+        !self.declared.is_empty() || !self.class_vars.is_empty()
+    }
+
     /// There is one variable for the class instead of a field in every object.
     pub fn is_shared(&self, class: &Name, attr: &Name) -> bool {
+        if attr.ends_with(SET) || self.class_vars.iter().any(|(c, a)| a == attr && self.inherits(class, c)) {
+            return true;
+        }
         let through = |set: &HashSet<(Name, Name)>| set.iter().any(|(c, a)| a == attr && self.inherits(c, class));
-        // With another value in a subclass it depends on the object.
         let related = |c: &Name| c != class && (self.inherits(c, class) || self.inherits(class, c));
         let redefined = self.declared.iter().any(|(c, a)| a == attr && related(c));
-        let own = self.by_self.iter().any(|(c, a)| a == attr && (c == class || related(c)));
-        (through(&self.used) || self.places.contains(&(class.clone(), attr.clone()))) && !redefined && !own && !self.by_object.contains(attr)
+        let own = self.by_self.iter().any(|(c, a)| a == attr && (c == class || related(c) || self.same_family(c, class, attr)));
+        if own || self.by_object.contains(attr) {
+            return false;
+        }
+        if redefined {
+            // With another value in a subclass it depends on the object, and an assignment means the variable of a class.
+            // So does the use of a list or dict: `registry = {}` in both with `cls.registry[name] = cls`.
+            let in_family = |set: &HashSet<(Name, Name)>| set.iter().any(|(c, a)| a == attr && self.same_family(c, class, attr));
+            return in_family(&self.assigned) || in_family(&self.places) && (self.of_types.contains(attr) || in_family(&self.used));
+        }
+        through(&self.used) || self.of_types.contains(attr) || self.places.contains(&(class.clone(), attr.clone()))
     }
 
     pub fn is_assigned(&self, class: &Name, attr: &Name) -> bool {
-        self.assigned.iter().any(|(c, a)| a == attr && self.inherits(c, class))
+        self.assigned.iter().any(|(c, a)| a == attr && (self.inherits(c, class) || self.same_family(c, class, attr)))
     }
 
-    fn inherits(&self, class: &Name, base: &Name) -> bool {
+    /// Both classes have the attribute from the same class above, or one of them has it from the other.
+    fn same_family(&self, a: &Name, b: &Name, attr: &Name) -> bool {
+        let firsts = || self.declared.iter().chain(&self.class_vars).filter(|(c, n)| n == attr && self.is_first(c, attr));
+        firsts().any(|(c, _)| self.inherits(a, c) && self.inherits(b, c))
+    }
+
+    /// `class` declares the attribute, and no class above it does.
+    pub fn is_first(&self, class: &Name, attr: &Name) -> bool {
+        let declares = |c: &Name| self.declared.iter().chain(&self.class_vars).any(|(d, a)| d == c && a == attr);
+        declares(class) && !self.declared.iter().chain(&self.class_vars).any(|(c, a)| a == attr && c != class && self.inherits(class, c))
+    }
+
+    pub fn is_declared(&self, attr: &Name) -> bool {
+        self.declared.iter().chain(&self.class_vars).any(|(_, a)| a == attr)
+    }
+
+    /// `Dog.count = 1`
+    pub fn is_set_through(&self, class: &Name, attr: &Name) -> bool {
+        self.assigned.contains(&(class.clone(), attr.clone()))
+    }
+
+    pub fn assigned_names(&self) -> HashSet<Name> {
+        self.assigned.iter().map(|a| a.1.clone()).filter(|a| self.is_declared(a)).collect()
+    }
+
+    pub fn declare(&mut self, class: &Name, attr: &Name) {
+        self.declared.insert((class.clone(), attr.clone()));
+    }
+
+    /// `c` has the variable `attr` of a class above, and the program may assign it through `c`: the base class it comes from.
+    pub fn follows(&self, c: &ClassDef, attr: &Name) -> Option<TypeExpr> {
+        let class = &c.name.name;
+        let has = |c: &Name| self.declared.iter().any(|(d, a)| a == attr && self.inherits(c, d));
+        if self.declared.contains(&(class.clone(), attr.clone())) || c.is_struct {
+            return None;
+        }
+        let set = self.assigned.contains(&(class.clone(), attr.clone())) || self.by_cls.iter().any(|(c, a)| a == attr && self.inherits(class, c));
+        let base = c.bases().find(|b| matches!(&b.kind, TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| has(&n.name))))?;
+        let of = match &base.kind {
+            TypeExprKind::Name { path, .. } => &path.last()?.name,
+            _ => return None,
+        };
+        let shared = self.declared.iter().any(|(d, a)| a == attr && self.inherits(of, d) && self.is_shared(d, attr));
+        (set && shared).then(|| base.clone())
+    }
+
+    pub fn inherits(&self, class: &Name, base: &Name) -> bool {
         let mut line = vec![class];
         let mut at = 0;
         while let Some(c) = line.get(at) {
@@ -214,7 +288,13 @@ impl ClassAttrs {
         match &t.kind {
             ExprKind::Attr { obj, name, .. } => match self.class_of(obj, class, cls) {
                 Some(c) => {
+                    if !matches!(&obj.kind, ExprKind::Name(n) if *n == c) {
+                        self.by_cls.insert((c.clone(), name.name.clone()));
+                    }
                     self.assigned.insert((c, name.name.clone()));
+                }
+                None if of_type(t).is_some() => {
+                    self.of_types.insert(name.name.clone());
                 }
                 None => {
                     let of = match &obj.kind {
@@ -238,6 +318,8 @@ impl ClassAttrs {
         if let ExprKind::Attr { obj, name, .. } = &e.kind {
             if let Some(c) = self.class_of(obj, class, cls) {
                 self.used.insert((c, name.name.clone()));
+            } else if of_type(e).is_some() {
+                self.of_types.insert(name.name.clone());
             }
         }
         if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &e.kind {

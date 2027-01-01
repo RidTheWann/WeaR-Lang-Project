@@ -2,7 +2,7 @@
 
 use crate::attr_hooks::{hook, GET, HAS};
 use super::andor::surely_bool;
-use super::calls::{is_pure, Av, CallArg};
+use super::calls::{Av, CallArg};
 use super::infer::none_as;
 use super::spread::has_star;
 use super::expected::Raised;
@@ -1063,7 +1063,7 @@ impl<'a> Checker<'a> {
     }
 
     /// It makes no difference how many objects there are with such a value.
-    fn never_changes(&mut self, ty: Ty) -> bool {
+    pub(super) fn never_changes(&mut self, ty: Ty) -> bool {
         match self.kind(ty) {
             TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Str => true,
             TyK::Optional(t) => self.never_changes(t),
@@ -1130,6 +1130,11 @@ impl<'a> Checker<'a> {
             if &*name.name == "__doc__" {
                 if let Some(doc) = self.doc_of(obj) {
                     return doc.map_or(TExpr::new(TK::None, NONE_T, span), |d| str_lit(d, span));
+                }
+            }
+            if let Some((x, _)) = crate::class_vars::of_type(e).filter(|_| !self.cxr().env.is_std && self.type_of(obj).is_some()) {
+                if let Some(v) = self.attr_of_type(x, name, span) {
+                    return v;
                 }
             }
             if let Some(x) = self.type_of(e) {
@@ -1231,14 +1236,19 @@ impl<'a> Checker<'a> {
         // `Dog.sound` where every dog has its own `sound`: the value a new dog gets.
         if self.d.has_field(d, &name.name) {
             let ty = self.open_type(d, None, e.span);
-            let value = self.field(ty, &name.name).and_then(|(i, _)| self.field_default(ty, i));
-            if let Some(v) = value.filter(|v| v.is_literal() || self.never_changes(v.ty)) {
+            if let Some(v) = self.field(ty, &name.name).and_then(|(i, _)| self.value_for_all(ty, i)) {
                 return TExpr { span: e.span, ..v };
             }
         }
         if let Some((_, fs)) = self.d.find_method(d, &name.name) {
             if !self.d.func(fs[0]).marks.getter && &*name.name != "__init__" {
                 return self.lambda(LamSrc::Name(e), want, e.span);
+            }
+            if let Some(s) = self.source(d, &name.name) {
+                let ty = self.open_type(d, None, e.span);
+                if let Some(x) = self.source_value(ty, s, e.span) {
+                    return x;
+                }
             }
             let n = &self.d.ty(d).name;
             let diag = Diag::error(
@@ -1305,13 +1315,10 @@ impl<'a> Checker<'a> {
             return None;
         }
         let object = self.visible(class);
-        if let TyK::Nom(d, _) = self.t.get(object) {
-            let mut at = Some(d);
-            while let Some(c) = at {
-                if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
-                    return Some(self.read_global(g, span, false));
-                }
-                at = self.d.ty(c).base_decl;
+        if let Res::Var(me) = self.resolve("self") {
+            let me = TExpr::new(TK::Var(me), object, span);
+            if let Some(x) = self.variable_of(&me, name, span) {
+                return Some(x);
             }
         }
         let (i, ty) = self.field(class, &name.name)?;
@@ -1448,18 +1455,8 @@ impl<'a> Checker<'a> {
                     }
                     return TExpr::new(TK::Field(o.boxed(), i), fty, span);
                 }
-                let mut at = Some(d);
-                while let Some(c) = at {
-                    if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
-                        let x = self.read_global(g, span, false);
-                        if is_pure(&o) {
-                            return x;
-                        }
-                        // `Dog().legs` creates the dog all the same.
-                        let ty = x.ty;
-                        return TExpr::new(TK::Block(vec![TStmt { kind: TS::Expr(o), span }], x.boxed()), ty, span);
-                    }
-                    at = self.d.ty(c).base_decl;
+                if let Some(x) = self.variable_of(&o, name, span) {
+                    return x;
                 }
                 if self.is_json(ty) {
                     if let Some(x) = self.thing_field(&o, name, span, want) {
