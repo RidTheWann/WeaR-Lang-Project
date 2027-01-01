@@ -642,7 +642,8 @@ The names below need no import; importing them as in Python is fine.
   `ImportError ModuleNotFoundError(ImportError)` (a missing module is a compile error), `MemoryError`, `RecursionError(RuntimeError)`, `BufferError ReferenceError SystemError FloatingPointError
   UnboundLocalError IndentationError`, the subclasses `BlockingIOError ChildProcessError InterruptedError ProcessLookupError` of `OSError` and `ConnectionAbortedError
   ConnectionRefusedError ConnectionResetError` of `ConnectionError`, and `Warning UserWarning DeprecationWarning RuntimeWarning FutureWarning`.
-* `e.args` is `(message,)`, or `()` without a message; other arguments are not kept. The message of a `KeyError` is the key: `str(e)` and `print(e)` show its `repr`, `'pen'`, as in Python.
+* `e.args` is `(message,)`, or `()` without a message. `raise ParseFailed("no digits", 7)` keeps all its arguments, if neither the class nor its base classes have an `__init__` or fields with a type; so does
+  `super().__init__("no digits", 7)`. Then `str(e)` is the tuple `('no digits', 7)`, as in Python, and every `e.args` in the program is a tuple of `Json` (8.3): `text, place = e.args`. The message of a `KeyError` is the key: `str(e)` and `print(e)` show its `repr`, `'pen'`, as in Python.
   Only for keys that are no text is `e.args[0]` the text of the key and not the key.
 * The system reports through `OSError(errno, text, filename)`, printed as `[Errno 2] No such file or directory: 'x'`, with the fields `errno`, `strerror` and `filename`
   (0 and `""` where Python has `None`; `errno` has the numbers of Linux everywhere, see the module `errno`). A NUL in a path is a `ValueError`. Its subclasses are `FileNotFoundError FileExistsError IsADirectoryError NotADirectoryError

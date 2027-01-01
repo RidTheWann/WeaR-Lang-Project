@@ -7,6 +7,7 @@ mod attr_hooks;
 mod callables;
 mod check;
 mod class_attrs;
+mod error_args;
 mod containers;
 mod decls;
 mod decorate;

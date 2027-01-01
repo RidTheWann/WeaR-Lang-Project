@@ -212,7 +212,12 @@ pub fn load(
     if l.out.reflects {
         crate::open_attrs::add(&mut l.out);
     }
-    l.out
+    let mut out = l.out;
+    if crate::error_args::run(&mut out) {
+        mix(&mut out, &[], map, loader, options, diags);
+        crate::error_args::import(&mut out);
+    }
+    out
 }
 
 impl Loaded {

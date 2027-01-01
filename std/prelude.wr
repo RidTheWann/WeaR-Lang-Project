@@ -14,12 +14,14 @@
 
 class Error:
     message: str = ""
+    # It was made with several arguments; the message is their tuple.
+    __many: bool = false
 
     def __str__(self) -> str:
         return self.message
 
     def __repr__(self) -> str:
-        return __class_name(self) + "(" + (__repr_str(self.message) if self.message != "" else "") + ")"
+        return __class_name(self) + (self.message if self.__many else "(" + (__repr_str(self.message) if self.message != "" else "") + ")")
 
     # Python has all arguments here, WeaR only the message.
     @property
@@ -47,9 +49,9 @@ class KeyError(LookupError):
             self.__bare = true
 
     def __shown(self) -> str:
-        return self.message if self.__bare or self.message == "" else __repr_str(self.message)
+        return self.message if self.__bare or self.__many or self.message == "" else __repr_str(self.message)
     def __str__(self) -> str: return self.__shown()
-    def __repr__(self) -> str: return __class_name(self) + "(" + self.__shown() + ")"
+    def __repr__(self) -> str: return __class_name(self) + (self.message if self.__many else "(" + self.__shown() + ")")
 
 class IndexError(LookupError):
     pass
