@@ -1,0 +1,23 @@
+# json: keys of every kind and their order, escapes, `-0`
+import json
+from collections import Counter, OrderedDict, defaultdict
+print(json.dumps({10: "a", 9: "b", -1: "c", -10: "d"}, sort_keys=True), json.dumps({1.5: 1, 1.25: 2, 10.0: 3}, sort_keys=True))
+print(json.dumps({None: 1, "a": 2}), json.dumps({None: 1}), json.dumps({True: 1, False: 2}), json.dumps({True: 1, False: 2}, sort_keys=True))
+print(json.dumps("a\b\f\n\t\r\x01\x7f\"\\"), json.dumps("a\b\f\u00e9", ensure_ascii=False))
+print(json.loads("-0"), json.loads("[-0, 1, -0.0, 0]"), json.loads('{"a": -0}'))
+print(json.dumps({"x": {3: [1, {2: None}], 1: {}}, "a": {"z": 1, "b": 2}}, sort_keys=True, indent=2))
+print(json.dumps(Counter("hello")), json.dumps(Counter([3, 20, 100, 3]), sort_keys=True), json.dumps(OrderedDict(b=1, a=2), sort_keys=True))
+d = defaultdict(list)
+d[10].append(1)
+d[9].append(2)
+print(json.dumps(d), json.dumps(d, sort_keys=True))
+def opt(k): return {"a": 1}.get(k)
+print(json.dumps({opt("a"): "one", opt("b"): "none"}))
+class P:
+    def __init__(self): self.x = 1
+print(json.dumps({10: P(), 9: [P()]}, default=lambda o: o.__dict__, sort_keys=True))
+print(json.dumps({10: 1, "b": 2}))
+try: print(json.dumps({10: 1, "b": 2}, sort_keys=True))
+except TypeError as e: print("TypeError", e)
+print(json.dumps({float("inf"): 1, float("nan"): 2}), json.dumps({}), json.dumps({1: {}}))
+print(json.loads(json.dumps({1: 2})), json.dumps([{2: 1}, {"a": {5: 5}}]))

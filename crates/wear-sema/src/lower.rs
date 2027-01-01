@@ -2017,6 +2017,8 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn payload(&mut self, t: Ty) -> Option<Ty> {
         match self.c.t.get(t) {
             TyK::Optional(a) => Some(a),
+            // `none` alone is an `int?` without a value, see `ty`.
+            TyK::NoneT => Some(INT),
             _ => None,
         }
     }

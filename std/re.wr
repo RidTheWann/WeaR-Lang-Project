@@ -65,6 +65,8 @@ struct _Set:
     fold: bool
     # The kinds hold only characters below 128.
     ascii: bool
+    # Other forms of the letters, see `_KIN`; all from 128 on
+    kin: list[int] = []
 
 enum _Node:
     Empty
@@ -103,7 +105,30 @@ def _in_ranges(s: _Set, c: int) -> bool:
 def _in_set(s: _Set, c: int) -> bool:
     if _in_ranges(s, c) or s.fold and (c < 128 or not s.ascii) and (_in_ranges(s, __lower_cp(c)) or _in_ranges(s, __upper_cp(c))):
         return not s.negated
+    if c >= 128 and len(s.kin) > 0 and c in s.kin:
+        return not s.negated
     return s.negated
+
+# Letters that IGNORECASE takes as the same although upper() and lower() do not lead from each of them to all others:
+# k, K and the sign for Kelvin, the three forms of sigma, `\u00DF` and its capital.
+const _KIN = ("Ii\u0130\u0131 Kk\u212A Ss\u017F \u00B5\u039C\u03BC \u00DF\u1E9E \u00C5\u00E5\u212B \u01C4\u01C5\u01C6 "
+    "\u01C7\u01C8\u01C9 \u01CA\u01CB\u01CC \u01F1\u01F2\u01F3 \u0345\u0399\u03B9\u1FBE \u0390\u1FD3 \u03B0\u1FE3 "
+    "\u0392\u03B2\u03D0 \u0395\u03B5\u03F5 \u0398\u03B8\u03D1\u03F4 \u039A\u03BA\u03F0 \u03A0\u03C0\u03D6 "
+    "\u03A1\u03C1\u03F1 \u03A3\u03C2\u03C3 \u03A6\u03C6\u03D5 \u03A9\u03C9\u2126 \u0412\u0432\u1C80 \u0414\u0434\u1C81 "
+    "\u041E\u043E\u1C82 \u0421\u0441\u1C83 \u0422\u0442\u1C84\u1C85 \u042A\u044A\u1C86 \u0462\u0463\u1C87 "
+    "\u1C88\uA64A\uA64B \u1E60\u1E61\u1E9B \u1F80\u1F88 \u1F81\u1F89 \u1F82\u1F8A \u1F83\u1F8B \u1F84\u1F8C \u1F85\u1F8D "
+    "\u1F86\u1F8E \u1F87\u1F8F \u1F90\u1F98 \u1F91\u1F99 \u1F92\u1F9A \u1F93\u1F9B \u1F94\u1F9C \u1F95\u1F9D \u1F96\u1F9E "
+    "\u1F97\u1F9F \u1FA0\u1FA8 \u1FA1\u1FA9 \u1FA2\u1FAA \u1FA3\u1FAB \u1FA4\u1FAC \u1FA5\u1FAD \u1FA6\u1FAE \u1FA7\u1FAF "
+    "\u1FB3\u1FBC \u1FC3\u1FCC \u1FF3\u1FFC \uFB05\uFB06")
+_kin_of: dict[int, list[int]] = {}
+
+# All forms of the letter c if it is one of them
+def _forms(c: int) -> list[int]:
+    if len(_kin_of) == 0:
+        for group in _KIN.split(" "):
+            codes = [ord(x) for x in group]
+            for x in codes: _kin_of[x] = codes
+    return _kin_of.get(c, [])
 
 def _same_letter(a: int, b: int) -> bool: return a == b or __lower_cp(a) == __lower_cp(b)
 
@@ -278,9 +303,10 @@ class _Parser:
     def char(self, ch: str) -> _Node:
         c = ord(ch)
         if self.ignore_case and (c < 128 or not self.ascii):
-            other = __upper_cp(c) if __upper_cp(c) != c else __lower_cp(c)
-            if other != c:
-                return self.set(_Set(false, [(c, c), (other, other)], [], false, false))
+            forms = {c, __upper_cp(c), __lower_cp(c)}
+            if not self.ascii: forms.update(_forms(c))
+            if len(forms) > 1:
+                return self.set(_Set(false, [(x, x) for x in sorted(forms)], [], false, false))
         return _Node.Item(_Op.Char(c))
 
     def set(self, s: _Set) -> _Node:
@@ -575,7 +601,13 @@ class _Parser:
             else:
                 ranges.append((ord(lo), ord(lo)))
         self.at += 1
-        return self.set(_Set(negated, ranges, kinds, self.ignore_case, self.ascii))
+        kin: list[int] = []
+        if self.ignore_case and not self.ascii:
+            _forms(0)
+            more = [y for x, forms in _kin_of.items() if any(x >= lo and x <= hi for lo, hi in ranges) for y in forms]
+            ranges.extend([(x, x) for x in set(more) if x < 128])
+            kin = list({x for x in more if x >= 128})
+        return self.set(_Set(negated, ranges, kinds, self.ignore_case, self.ascii, kin))
 
 class _Compiler:
     code: list[_Op] = []
@@ -656,14 +688,35 @@ class _Compiler:
         self.emit(_Op.Jump(start))
         self.code[start] = self.split(start + 1, out, greedy)
 
-    # Up to n optional copies.
+    # Up to n optional copies. A copy that took nothing is the last one.
     def options(self, body: _Node, n: int, greedy: bool):
+        register = self.registers
+        marks = n > 1 and _may_be_empty(body)
+        if marks: self.registers += 1
         splits: list[int] = []
+        ends: list[int] = []
         for i in range(n):
             splits.append(self.emit(_Op.Done))
+            if marks: self.emit(_Op.Mark(register))
             self.node(body)
+            if marks: ends.append(self.emit(_Op.Done))
         for s in splits:
             self.code[s] = self.split(s + 1, len(self.code), greedy)
+        for e in ends:
+            self.code[e] = _Op.Moved(register, len(self.code))
+
+def _may_be_empty(n: _Node) -> bool:
+    match n:
+        case Item(op):
+            match op:
+                case Char(_) | Set(_) | Any | AnyLine: return false
+                case _: return true
+        case Group(_, body) | Atomic(body): return _may_be_empty(body)
+        case Sequence(parts): return all(_may_be_empty(p) for p in parts)
+        case Choice(options): return any(_may_be_empty(p) for p in options)
+        case Repeat(body, least, _, _): return least == 0 or _may_be_empty(body)
+        case Cond(_, yes, no): return _may_be_empty(yes) or _may_be_empty(no)
+        case Empty | Look(_, _, _): return true
 
 # A successful match.
 class Match:
@@ -687,6 +740,7 @@ class Match:
             return none
         return self._text[self._spans[2 * i]:self._spans[2 * i + 1]]
     def _number(self, g) -> int:
+        if g is none: raise IndexError("no such group")
         i = (self.re.names.get(g) ?? -1) if g is str else g
         if i < 0 or 2 * i >= len(self._spans):
             raise IndexError("no such group")
@@ -697,20 +751,20 @@ class Match:
     def groups(self, default: str? = none) -> tuple[str?, ...]: return tuple([self._part(i) ?? default for i in range(1, len(self._spans) div 2)])
     def group_dict(self) -> dict[str, str]: return {name: self[i] for name, i in self.re.names.items()}
     def groupdict(self, default: str? = none) -> dict[str, str?]: return {name: self._part(i) ?? default for name, i in self.re.names.items()}
-    # Number and name of the group that ended last; -1 and "" if there is none.
+    # Number and name of the group that ended last
     @property
-    def lastindex(self) -> int:
+    def lastindex(self) -> int?:
         var best = -1
         for i in range(1, len(self._spans) div 2):
             # A group inside of another one ends before it.
             if self._spans[2 * i] >= 0 and (best < 0 or self.re._inner[best] < i and self._spans[2 * i + 1] >= self._spans[2 * best + 1]): best = i
-        return best
+        return best if best > 0 else none
     @property
-    def lastgroup(self) -> str:
-        last = self.lastindex
+    def lastgroup(self) -> str?:
+        last = self.lastindex ?? -1
         for name, i in self.re.names.items():
             if i == last: return name
-        return ""
+        return none
     def start(self, g = 0) -> int: return self._spans[2 * self._number(g)]
     def end(self, g = 0) -> int: return self._spans[2 * self._number(g) + 1]
     def span(self, g = 0) -> (int, int): return (self.start(g), self.end(g))

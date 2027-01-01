@@ -572,23 +572,47 @@ impl<'a> Checker<'a> {
         let mut parts = vec![];
         for a in line {
             let (name, module) = match a {
-                Above::Class(d) => {
-                    let (t, m) = (self.d.ty(d), self.d.ty(d).module);
-                    let own = if m == self.loaded.main { "__main__".to_string() } else { self.loaded.mods[m.0 as usize].name.clone() };
-                    let lib = self.is_std_mod(m) && m == crate::modules::PRELUDE;
-                    match &*t.name {
-                        _ if Some(d) == self.d.error_class => ("Exception".into(), String::new()),
-                        n => (Name::from(n), if lib { String::new() } else { own }),
-                    }
-                }
+                Above::Class(d) => self.class_and_module(d),
                 Above::Python(n) => (n.into(), if n == "ABC" { "abc" } else if n == "Protocol" || n == "Generic" { "typing" } else { "" }.to_string()),
             };
-            let dot = if module.is_empty() { "" } else { "." };
-            let shown = str_lit(&format!("<class '{module}{dot}{name}'>"), span);
+            let shown = str_lit(&class_text(&module, &name), span);
             parts.push(self.prelude_call("__type_info", vec![str_lit(&name, span), shown], span));
         }
         let ty = self.t.list(parts[0].ty);
         TExpr::new(TK::ListLit(parts), ty, span)
+    }
+
+    /// The name of a class and its module, which is empty for what is always there.
+    fn class_and_module(&self, d: DeclId) -> (Name, String) {
+        let (t, m) = (self.d.ty(d), self.d.ty(d).module);
+        let own = if m == self.loaded.main { "__main__".to_string() } else { self.loaded.mods[m.0 as usize].name.clone() };
+        let lib = self.is_std_mod(m) && m == crate::modules::PRELUDE;
+        match &*t.name {
+            _ if Some(d) == self.d.error_class => ("Exception".into(), String::new()),
+            n => (Name::from(n), if lib { String::new() } else { own }),
+        }
+    }
+
+    /// What `defaultdict(Counter)` shows for the function that makes the values, which is known by their type only.
+    pub(super) fn class_of_all(&mut self, values: TExpr, span: Span) -> TExpr {
+        let ty = self.concrete(values.ty);
+        let TyK::List(t) = self.t.get(ty) else { return TExpr::error(span) };
+        let class = match self.t.get(t) {
+            TyK::Int(_) => "int",
+            TyK::Float(_) => "float",
+            TyK::Str => "str",
+            TyK::Bool => "bool",
+            TyK::List(_) => "list",
+            TyK::Dict(..) => "dict",
+            TyK::Set(_) => "set",
+            TyK::Tuple(_) => "tuple",
+            TyK::Nom(d, _) if !self.is_json(t) => {
+                let (name, module) = self.class_and_module(d);
+                return str_lit(&class_text(&module, &name), span);
+            }
+            _ => return str_lit("<function>", span),
+        };
+        str_lit(&class_text("", class), span)
     }
 
     /// `type(x).__name__`, `Dog.__name__`, `f.__name__`; `long`: `__qualname__`
@@ -645,4 +669,10 @@ impl<'a> Checker<'a> {
         let name = self.called(func?);
         Some(str_lit(if long { &name } else { name.rsplit('.').next().unwrap_or(&name) }, span))
     }
+}
+
+/// As Python shows a class
+fn class_text(module: &str, name: &str) -> String {
+    let dot = if module.is_empty() { "" } else { "." };
+    format!("<class '{module}{dot}{name}'>")
 }

@@ -458,7 +458,7 @@ def _digits(s: str, start: int, value: bool = true) -> (int, int):
 # ---- format
 
 def _format(x: Fraction, spec: str) -> str:
-    var s = __parse_spec(spec)
+    var s = __parse_spec(spec, "Fraction")
     n = abs(x.numerator)
     negative = x.numerator < 0
     if s.align == "":

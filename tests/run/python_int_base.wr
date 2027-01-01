@@ -1,0 +1,15 @@
+# `int(text, base)` with base 0 and for optional and mixed values, `#` in formats of floats
+import re, json
+for t in ["012", "-07", "0_1", "08", "00", "0", "-0", "0_0", "0x1f", "0b11", "-0o17", "12", "1_000", "+012", "0x", ""]:
+    try: print(int(t, 0), end=" ")
+    except ValueError as e: print("error", e)
+print(int("012", 10), int("0x1f", 16), int("012", 8))
+m = re.match(r"#(..)(..)(..)", "#ff8000")
+print([int(x, 16) for x in m.groups()], int(m.group(1), 16), int({"c": "ff"}.get("c"), 16), int(json.loads('"ff"'), 16), int(json.loads('{"c": "7f"}')["c"], base=16))
+def channel(d, k): return int(d.get(k), 16)
+print(channel({"r": "0a"}, "r"))
+try: print(channel({"r": "0a"}, "g"))
+except TypeError as e: print("TypeError", e)
+try: print(int(json.loads("5"), 16))
+except TypeError as e: print("TypeError", e)
+print(f"{1e20:#}", f"{1e-9:#}", f"{1.5:#}", f"{1e22:#>12}", f"{1e20:#,}", f"{1e20:#.3}")

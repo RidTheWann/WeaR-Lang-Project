@@ -1,0 +1,42 @@
+10C 20F 10C 10C 20F 10C 10C shape
+shape|shape|shape shape
+square[]|square[]|square[] shape
+big square[]|big square[]|big square[] shape
+shape|shape|shape shape
+    7|00007|7.0|+7|7     7|   7     7
+   7 007
+7      7|
+  12 012
+12     12|
+TypeError unsupported format string passed to NoneType.__format__
+none   none|
+0.75 0.8 75% 003|    3|
+31.01.24 03:04 2024-01-31 31/01 2024
+  1|true|1  | 10C 20F 10C 10C
+1,234.50 1234.5     1234.5|    x|x   |
+TypeError unsupported format string passed to NoneType.__format__
+name  x|
+ratio 0.75|
+n     3|
+day   2024-01-31|
+ok    true|
+t     10C|
+p     1234.5|
+at    2024-01-02 03:04:00|
+  1.50| 03 Feb
+  2.00| -
+none    4|
+     1|1     |     1|1|00001|true|  true|   0     1 true true  true|1
+s Unknown format code 's' for object of type 'bool'
+q Unknown format code 'q' for object of type 'bool'
+>5q Unknown format code 'q' for object of type 'bool'
+x 1
+08b 00000001
+.1f 1.0
+% 100.000000%
+, 1
+.2 Precision not allowed in integer format specifier
+  1|2.50|  t|t  | 1|true|none|
+06	05
+────5
+***3 0003\t ··2.50···

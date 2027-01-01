@@ -1,0 +1,64 @@
+# Formats of optional and mixed values, of bools and of objects with and without `__format__`, escapes in formats
+from datetime import date, datetime
+from decimal import Decimal
+from fractions import Fraction
+import json
+
+class Temp:
+    def __init__(self, c): self.c = c
+    def __format__(self, spec):
+        return f"{self.c * 2}F" if spec == "f" else f"{self.c}C"
+
+class Shape:
+    def __str__(self): return "shape"
+class Square(Shape):
+    def __format__(self, spec): return f"square[{spec}]"
+class Big(Square):
+    def __format__(self, spec): return "big " + super().__format__(spec)
+class Plain(Shape): pass
+
+t = Temp(10)
+print(f"{t} {t:f}", "{}".format(t), "{0} {0:f} {x}".format(t, x=t), format(t), "%s" % Square())
+for s in [Shape(), Square(), Big(), Plain()]:
+    print(f"{s}|" + "{}".format(s) + "|" + format(s), str(s))
+
+def find(k):
+    d = {"a": 7, "b": 12}
+    return d.get(k)
+n = find("a")
+print(f"{n:5}|{n:05}|{n:.1f}|{n:+d}|{n}", "{:5}|{:>4}".format(n, n), format(n, "5"))
+for k in ["a", "b", "c"]:
+    v = find(k)
+    try:
+        print(f"{v:>4}", f"{v:03d}")
+    except TypeError as e:
+        print("TypeError", e)
+    print(f"{v}", f"{v!s:>6}|")
+
+row = {"name": "x", "ratio": 0.75, "n": 3, "day": date(2024, 1, 31), "ok": True, "t": t, "none": None, "p": Decimal("1234.5"), "at": datetime(2024, 1, 2, 3, 4)}
+print(f"{row.get('ratio'):.2f}", "{:.1f}".format(row.get("ratio")), f"{row['ratio']:.0%}", f"{row.get('n'):03d}|{row['n']:5}|")
+print(f"{row['day']:%d.%m.%y} {row['at']:%H:%M} {row['day']}", "{:%d/%m}".format(row["day"]), format(row["day"], "%Y"))
+print(f"{row['ok']:>3}|{row['ok']}|{row['ok']:<3}|", f"{row['t']} {row['t']:f}", "{}".format(row["t"]), format(row["t"]))
+print(f"{row['p']:,.2f} {row['p']}", f"{row.get('p'):>10}|", f"{row['name']:>4}|{row['name']:4}|")
+try: print(f"{row['none']:>5}")
+except TypeError as e: print("TypeError", e)
+for key, value in row.items():
+    if key != "none": print(f"{key:<6}{value}|")
+class Rec:
+    def __init__(self, score=None, day=None):
+        self.score = score
+        self.day = day
+for r in [Rec(1.5, date(2020, 2, 3)), Rec(2, None)]:
+    print(f"{r.score:6.2f}|", f"{r.day:%d %b}" if r.day else "-")
+print(f"{max([], default=None)}", f"{max([3, 4], default=None):4}|")
+done = True
+print(f"{done:>6}|{done:<6}|{done:6}|{done:d}|{done:05}|{done}|{done!s:>6}|", "{:^5}".format(False), format(done, ">3"), format(done, ""), format(done), "%5s|%d" % (done, done))
+for spec in ["s", "q", ">5q", "x", "08b", ".1f", "%", ",", ".2"]:
+    try: print(spec, format(done, spec))
+    except ValueError as e: print(spec, e)
+j = json.loads('{"a": 1, "b": 2.5, "c": "t", "d": true, "e": null}')
+print(f"{j['a']:3}|{j.get('b'):.2f}|{j['c']:>3}|{j.get('c'):3}|{j['d']:2}|{j['d']}|{j['e']}|")
+from datetime import date
+print(f"{date(2024, 5, 6):%d\t%m}")
+print(f"{5:\u2500>5}")
+print(f"{3:\x2a>4}", rf"{3:0>4}\t", f"{2.5:\u00b7^9.2f}")

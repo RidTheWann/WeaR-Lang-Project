@@ -829,7 +829,7 @@ impl<'a> Lexer<'a> {
                 }
                 '{' if fmt => {
                     self.pos += 1;
-                    match self.interpolation(at, triple) {
+                    match self.interpolation(at, triple, raw) {
                         Some(part) => {
                             if let (Some(source), FTok::Expr { tokens, spec, shown }) = part {
                                 text.push_str(&source);
@@ -1050,7 +1050,7 @@ impl<'a> Lexer<'a> {
     /// Reads `expr}` of an f-string; `open` is the position of `{`. Returns the text shown before
     /// the value (for `{x=}`) and the tokens.
     #[allow(clippy::type_complexity)]
-    fn interpolation(&mut self, open: usize, triple: bool) -> Option<(Option<String>, FTok)> {
+    fn interpolation(&mut self, open: usize, triple: bool, raw: bool) -> Option<(Option<String>, FTok)> {
         if self.in_fstring >= MAX_FSTRING_DEPTH {
             self.error(open, open + 1, "f-strings are nested too deeply", "f-string bersarang terlalu dalam");
             return None;
@@ -1146,14 +1146,21 @@ impl<'a> Lexer<'a> {
         });
         let mut parts = vec![];
         if self.src[close..].starts_with(':') {
+            let mut text = String::new();
             loop {
-                let text = &self.src[self.pos..self.end];
-                let len = text.find(['}', '{', '\n']).unwrap_or(text.len());
-                let stop = text[len..].chars().next();
+                let rest = &self.src[self.pos..self.end];
+                let len = rest.find(|c| matches!(c, '}' | '{' | '\n') || c == '\\' && !raw).unwrap_or(rest.len());
+                let stop = rest[len..].chars().next();
                 let at = self.pos;
                 self.pos += len;
-                if len > 0 {
-                    parts.push(FTok::Lit(text[..len].into()));
+                text.push_str(&rest[..len]);
+                // `f"{day:%d\t%m}"`
+                if stop == Some('\\') {
+                    self.escape(self.pos, &mut text);
+                    continue;
+                }
+                if !text.is_empty() {
+                    parts.push(FTok::Lit(std::mem::take(&mut text).into()));
                 }
                 match stop {
                     Some('}') => {
@@ -1162,7 +1169,7 @@ impl<'a> Lexer<'a> {
                     }
                     Some('{') => {
                         self.pos += 1;
-                        parts.push(self.interpolation(self.pos - 1, triple)?.1);
+                        parts.push(self.interpolation(self.pos - 1, triple, raw)?.1);
                     }
                     _ => {
                         self.error(open, at, "this `{` in the f-string is never closed", "`{` di dalam f-string ini tidak pernah ditutup");

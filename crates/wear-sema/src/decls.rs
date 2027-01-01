@@ -56,6 +56,8 @@ pub enum Bi {
     Clone,
     /// Library: an object as one of the first class above its own.
     Top,
+    /// Library: `<class 'collections.Counter'>` for a list of them.
+    ClassOfAll,
     Parts,
     Refill,
     /// Library: values for other processes, see check/sending.rs.
@@ -112,6 +114,7 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__astuple", Bi::DataTuple),
     ("__clone", Bi::Clone),
     ("__top", Bi::Top),
+    ("__class_of_all", Bi::ClassOfAll),
     ("__parts", Bi::Parts),
     ("__refill", Bi::Refill),
     ("__sendable", Bi::Sendable),

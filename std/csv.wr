@@ -85,6 +85,10 @@ def parse(text: str, separator: str = ",") -> list[list[str]]:
         raise TypeError("delimiter must be a 1-character string")
     return _parse(text, Dialect(separator), none)
 
+# Stands behind a line that came without a line end: `csv.reader(text.split("\n"))`. A quoted field that goes on in
+# the next line has no line end there. It is no character of any text.
+const _END = "\uFFFF"
+
 # `ends` gets the number of the last line of every row; without it empty lines are skipped, and a quote must be closed.
 def _parse(text: str, d: Dialect, ends: list[int]?) -> list[list[str]]:
     separator = d.delimiter
@@ -110,8 +114,8 @@ def _parse(text: str, d: Dialect, ends: list[int]?) -> list[list[str]]:
     for c in text:
         if escaped:
             escaped = false
-            field += c
-            if c == "\n":
+            field += "\n" if c == _END else c
+            if c == "\n" or c == _END:
                 line += 1
             continue
         if c == escape and not pending:
@@ -125,6 +129,8 @@ def _parse(text: str, d: Dialect, ends: list[int]?) -> list[list[str]]:
                     pending = true
                 else:
                     quoted = false
+            elif c == _END:
+                line += 1
             else:
                 if c == "\n":
                     line += 1
@@ -136,14 +142,14 @@ def _parse(text: str, d: Dialect, ends: list[int]?) -> list[list[str]]:
                 field += c
                 continue
             quoted = false
-            if d.strict and c != separator and c != "\n" and c != "\r":
+            if d.strict and c != separator and c != "\n" and c != "\r" and c != _END:
                 raise Error(f"'{separator}' expected after '{mark}'")
         if c == separator:
             row.append(field)
             field = ""
             started = true
             fresh = true
-        elif c == "\n":
+        elif c == "\n" or c == _END:
             if started or field != "":
                 row.append(field)
                 rows.append(row)
@@ -178,7 +184,7 @@ def _parse(text: str, d: Dialect, ends: list[int]?) -> list[list[str]]:
         row.append(field)
         rows.append(row)
         if ends is not none:
-            ends.append(line)
+            ends.append(line - 1 if text.endswith("\n") or text.endswith(_END) else line)
     return rows
 
 # The first row holds the column names. Missing fields are "", surplus ones are ignored.
@@ -483,4 +489,4 @@ def _text(lines) -> str:
     if lines is File:
         return lines.read()
     else:
-        return "\n".join([line.rstrip("\n") for line in lines])
+        return "".join([line if line.endswith("\n") else line + _END for line in lines])

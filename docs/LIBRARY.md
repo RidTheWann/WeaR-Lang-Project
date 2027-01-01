@@ -965,7 +965,7 @@ def atan(z: complex) -> complex
 Containers beyond list, dict and set.
 
 ```
-class Deque[T]
+class deque[T]
     Double-ended queue: adding and removing at both ends takes constant time.
     def append(self, x: T)
     def appendleft(self, x: T)
@@ -983,7 +983,7 @@ class Deque[T]
     def remove(self, x: T)
         Removes the first x; ValueError when there is none.
     def reverse(self)
-    def copy(self) -> Deque[T]
+    def copy(self) -> deque[T]
     def maxlen(self) -> int?
     def rotate(self, n: int = 1)
         Moves the last n elements to the front (to the back for a negative n).
@@ -1030,7 +1030,7 @@ class PriorityQueue[T, P]
     def peek(self) -> T?
     def is_empty(self) -> bool
     def clear(self)
-class DefaultDict[K, V]
+class defaultdict[K, V]
     A dict that creates missing values: `groups = defaultdict(list)`, `groups[k].append(x)`.
     def get(self, k: K) -> V?
         Does not create anything.
@@ -1040,7 +1040,7 @@ class DefaultDict[K, V]
     def pop(self, k: K, default: V) -> V
     def popitem(self) -> (K, V)
     def update(self, o)
-    def copy(self) -> DefaultDict[K, V]
+    def copy(self) -> defaultdict[K, V]
     def clear(self)
     def remove(self, k: K) -> bool
     def keys(self) -> list[K]
@@ -1114,9 +1114,9 @@ class ChainMap[K, V]
     def keys(self) -> list[K]
     def values(self) -> list[V]
     def items(self) -> list[(K, V)]
-alias deque = Deque
-    The names of Python's collections module.
-alias defaultdict = DefaultDict
+alias Deque = deque
+    Names in the style of the other classes
+alias DefaultDict = defaultdict
 ```
 
 ### `collections.abc`
@@ -2182,6 +2182,8 @@ def zip_longest(a, b)
 def zip_longest(a, b, c)
 def zip_longest(a, b, *, fillvalue)
 def zip_longest(a, b, c, *, fillvalue)
+def zip_longest(*rows)
+def zip_longest(*rows, fillvalue)
 def batched(iterable, n: int, *, strict: bool = false)
     Tuples of n elements; the last one may be shorter.
 def tee(iterable, n: int = 2)
@@ -3027,8 +3029,8 @@ class Match
         Groups 1, 2, ..., with `default` for those that took no part
     def group_dict(self) -> dict[str, str]
     def groupdict(self, default: str? = none) -> dict[str, str?]
-    def lastindex(self) -> int
-    def lastgroup(self) -> str
+    def lastindex(self) -> int?
+    def lastgroup(self) -> str?
     def start(self, g = 0) -> int
     def end(self, g = 0) -> int
     def span(self, g = 0) -> (int, int)

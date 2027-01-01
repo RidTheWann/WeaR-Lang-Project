@@ -1,0 +1,8 @@
+# csv: a reader gets lines with and without their line end
+import csv
+print(list(csv.reader(["a", "", "b", ""])), list(csv.reader([""])), list(csv.reader([])))
+print(list(csv.reader("x,y\n1,2\n".split("\n"))), list(csv.reader("x,y\n1,2\n".splitlines())))
+for lines in [['"a', 'b"'], ['"a\n', 'b"\n'], ['"x'], ['a\n', '\n'], ['"a', '', 'b"', 'c']]:
+    r = csv.reader(lines)
+    for row in r: print(row, r.line_num)
+print(list(csv.DictReader(["n,v", "a,1", "", "b,2", ""])))
