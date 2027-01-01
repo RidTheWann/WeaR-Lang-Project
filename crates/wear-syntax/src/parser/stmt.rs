@@ -853,6 +853,12 @@ impl Parser<'_> {
         Ok((Some(target), value))
     }
 
+    /// A function that begins further up has a parameter of this name: `def safe(f, exc): ... except exc:`.
+    fn is_param(&self, name: &str) -> bool {
+        let is = |t: &Token| t.name().is_some_and(|n| **n == *name);
+        (0..self.pos).filter(|i| self.toks[*i].hard_kw() == Some(Kw::Def)).any(|i| self.pair(i + 2).is_some_and(|end| self.toks[i + 2..end].iter().any(is)))
+    }
+
     /// `A, B as e`, `(A, B) as e` or nothing.
     fn handler_header(&mut self) -> P<(Vec<TypeExpr>, Option<Ident>)> {
         let mut types = vec![];
@@ -891,7 +897,7 @@ impl Parser<'_> {
             // `catch (e) {`, `except ValueError, e:`
             if let Some((TypeExpr { kind: TypeExprKind::Name { path, args }, span }, before)) = types.split_last() {
                 let n = path[0].name.clone();
-                if path.len() == 1 && args.is_empty() && NAMES_OF_ERRORS.contains(&&*n) {
+                if path.len() == 1 && args.is_empty() && NAMES_OF_ERRORS.contains(&&*n) && !self.is_param(&n) {
                     let span = *span;
                     let class = match before {
                         [one] => &self.src[one.span.lo as usize..one.span.hi as usize],

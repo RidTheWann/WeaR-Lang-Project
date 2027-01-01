@@ -1096,10 +1096,20 @@ impl<'a> Checker<'a> {
 
     /// In a function that serves several types a value of another type is just not equal.
     fn equals(&mut self, v: TExpr, x: TExpr, pat: Pat, span: Span) -> (TExpr, Pat) {
-        if self.is_open(v.ty) && !self.can_equal(v.ty, x.ty) {
-            return (boolean(false, span), pat);
+        if !self.is_open(v.ty) {
+            return (TExpr { span, ..self.cmp_typed(CmpOp::Eq, v, x, span) }, pat);
         }
-        (TExpr { span, ..self.cmp_typed(CmpOp::Eq, v, x, span) }, pat)
+        let never = (boolean(false, span), pat.clone());
+        if !self.can_equal(v.ty, x.ty) {
+            return never;
+        }
+        let before = self.moment();
+        let test = self.cmp_typed(CmpOp::Eq, v, x, span);
+        if self.failed_since(&before) {
+            self.go_back(&before);
+            return never;
+        }
+        (TExpr { span, ..test }, pat)
     }
 
     fn can_equal(&mut self, a: Ty, b: Ty) -> bool {

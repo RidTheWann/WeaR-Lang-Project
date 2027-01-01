@@ -1761,6 +1761,6 @@ fn names_optional(text: &str) -> bool {
 }
 
 /// `return` occurs in the body.
-fn scan_has_return(b: &ast::Block) -> bool {
+pub(super) fn scan_has_return(b: &ast::Block) -> bool {
     b.iter().any(|s| matches!(s.kind, ast::StmtKind::Return(_)) || scan::child_blocks(s).into_iter().any(scan_has_return))
 }
