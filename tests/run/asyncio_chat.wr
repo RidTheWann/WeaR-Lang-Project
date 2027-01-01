@@ -58,10 +58,11 @@ async def session(server: Server, name: str, lines: list[str], delay: float):
 
 async def main():
     server = Server()
+    # Far enough apart for a computer that wakes up a tenth of a second late.
     clients = await asyncio.gather(
-        session(server, "ana", ["hi all", "how are you?"], 0.1),
-        session(server, "budi", ["hello ana", "good"], 0.175),
-        session(server, "citra", ["selamat pagi"], 0.5),
+        session(server, "ana", ["hi all", "how are you?"], 0.3),
+        session(server, "budi", ["hello ana", "good"], 0.45),
+        session(server, "citra", ["selamat pagi"], 1.4),
     )
     for m in server.history:
         print(f"[{m.sender}] {m.text}")
