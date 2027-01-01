@@ -22,6 +22,7 @@ This document is normative. When an implementation and this text disagree, one o
 * Bytes: `b"..."` (also `rb`), only ASCII characters and escapes; `\xHH` is one byte. Also a pattern: `case b"GET":`.
 * f-strings: `f"{expr}"`, `f"{expr:spec}"`, `{{` and `}}`. `f"{x=}"` prints `x=` and the `repr` of the value (`{x=!s}`: its `str`), `!r` and `!s` choose `repr` and `str` of the whole expression. Expressions may contain
   string literals with either quote and nested brackets; a spec may contain `{...}` with values: `f"{x:>{width}}"`.
+  A class formats itself with `__format__(self, spec)`, also without a spec. With a spec a bool is the number 1 or 0 as in Python, and none raises `TypeError`.
 
 ### 1.1 Blocks
 
@@ -155,7 +156,8 @@ hashable types, or a class/struct that defines `__hash__` and `__eq__`. Objects 
 * An int **literal** adapts to the expected numeric type (`x: float = 1`, `b: u8 = 200`); out of range is an error.
 * Implicit conversions, only where the expected type is known or in mixed arithmetic: `int` kinds to a wider int
   kind that can hold every value, any int to `float`/`f32`, `f32` to `float`, `T` to `T?`, subclass to base class,
-  and a function whose parameter/return types match. Nothing else; there is no implicit narrowing.
+  and a function whose parameter/return types match. Nothing else; there is no implicit narrowing. An int beyond 2**53 is not rounded
+  before it is compared with a float (`n == x`, `n < x`) or divided by an int (`n / 7`), as in Python.
 * `x = 0` followed by `x += 0.5` in the same function: a variable whose first value is an int literal (or a sum
   of int literals) becomes `float` when a later assignment in its scope is a float. The same holds for lists of int literals
   that receive floats, for class fields initialised by literals inside the class, and for conditional
@@ -294,8 +296,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
   `fn(*args, **options)` calls a function value, which has no names, so `options` must be empty then (TypeError), unless the function is a value of any kind (8.3). `extern` and `export` functions have neither `*args` nor `**options`.
 * `lambda *args, sep=" ", **options: ...` is a function in front of the statement, so it cannot stand behind the `for` of a comprehension. `/` in a list of parameters is read and has no effect.
 * `inc = twice(inc)` after `def inc` means the same as `@twice` above it (6.1); the lines between the two still call the undecorated function.
-* `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program are translated to the f-string machinery;
-  the result is Python's. The number of values and their types are checked by the compiler. A format that is a variable is an error: use an f-string.
+* `"%s has %d (%.2f)" % (name, n, x)` and `"{} {:>5} {name}".format(...)` with a format written out in the program, there or as the only value of a name (`ROW = "{:<10}{:>5}"`),
+  are translated to the f-string machinery; the result is Python's. The number of values and their types are checked by the compiler. Any other text is read when the program runs, and mistakes raise Python's errors;
+  its fields are names and numbers, without `.attribute` and `[index]` (ValueError).
 * Closures capture variables, not values: a change after the capture is visible on both sides.
 * Methods are values when not called: `f = obj.method` captures `obj`. Function and class names are values too (`map(str, xs)`);
   their parameter types and the use of default values follow from the context like those of a lambda (`reduce(max, xs)`).

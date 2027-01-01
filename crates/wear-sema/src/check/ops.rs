@@ -537,14 +537,17 @@ impl<'a> Checker<'a> {
             let to = if f32s && narrow(ka, &a) && narrow(kb, &b) { F32 } else { FLOAT };
             // `10 / n` stays a division of whole numbers: the error for zero has another text than that of floats.
             let whole = !floaty && !matches!(b.kind, TK::Int(n) if n != 0);
-            let [a, b] = [a, b].map(|x| match x.kind {
-                TK::Int(_) if whole => {
-                    let at = x.span;
-                    TExpr::new(TK::Cast(x.boxed()), to, at)
-                },
-                _ => self.to_float(x, to),
-            });
-            return TExpr { span, ..self.arith(Op2::Div, a, b) };
+            let rounded = |s: &mut Self, a: TExpr, b: TExpr| {
+                let [a, b] = [a, b].map(|x| match x.kind {
+                    TK::Int(_) if whole => {
+                        let at = x.span;
+                        TExpr::new(TK::Cast(x.boxed()), to, at)
+                    },
+                    _ => s.to_float(x, to),
+                });
+                TExpr { span, ..s.arith(Op2::Div, a, b) }
+            };
+            return self.exact_ratio(a, b, rounded, span);
         }
         let bits = matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr);
         if bits && floaty {
@@ -923,6 +926,9 @@ impl<'a> Checker<'a> {
         if number(&ka) && number(&kb) {
             // Comparing with a literal outside the range of a small type is still well defined.
             let (a, b) = self.widen_for_literal(a, b);
+            if let Some(exact) = self.exact_compare(machine, &a, &b, &ka, &kb, span) {
+                return exact;
+            }
             return match self.numeric_pair(a, b) {
                 Ok((a, b)) => TExpr::new(TK::Binary(machine, a.boxed(), b.boxed()), BOOL, span),
                 Err((a, b)) => {

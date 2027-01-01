@@ -320,6 +320,30 @@ enum Json:
         match self:
             case Other(x) if isinstance(x, _Held[set[Json]]): return x.value
             case _: raise self._lacks(method)
+    # Text for `text % j`, see `__percent_text`
+    def __percent__(self, kind: str, flags: str, precision: int) -> str:
+        match self:
+            case Null: return __percent_plain("none", "NoneType", kind, precision)
+            case Bool(v): return __percent_text(v, kind, flags, precision)
+            case Int(v): return __percent_text(v, kind, flags, precision)
+            case Float(v): return __percent_text(v, kind, flags, precision)
+            case Str(v): return __percent_text(v, kind, flags, precision)
+            case Other(x): return x.percent(kind, flags, precision)
+            case _: return __percent_plain(str(self) if kind == "s" else repr(self), self.__type_name(), kind, precision)
+    # `text % j`: a tuple has several values.
+    def __percents(self) -> list[fn(str, str, int) -> str]:
+        match self:
+            case Tuple(items): return __percents_of(items)
+            case _: return [__percent_of(self)]
+    def __percent_names(self) -> (dict[str, fn(str, str, int) -> str])?:
+        match self:
+            case Object(fields): return __named_percents(fields)
+            case _: return none
+    # `int(j, 16)`
+    def __digits(self) -> str:
+        match self:
+            case Str(v): return v
+            case _: raise TypeError("int() can't convert non-string with explicit base")
     # What a method of a str, list or dict is called on: `j["name"].upper()`.
     def __str_for(self, method: str) -> str:
         match self:
@@ -398,6 +422,11 @@ enum Json:
             return Json.Float(x div y)
         raise _unsupported("//", self, o)
     def __mod__(self, o: Json) -> Json:
+        match self:
+            case Str(v):
+                names = o.__percent_names()
+                return Json.Str(__fill_percents(v, o.__percents(), names, names is not none))
+            case _: pass
         a, b = self._whole(), o._whole()
         if a is not none and b is not none:
             return Json.Int(a % b)
@@ -497,6 +526,8 @@ enum Json:
             case Int(v): return __format(v, spec)
             case Float(v): return __format(v, spec)
             case Bool(v): return __format(v, spec)
+            case Null: return __format(none, spec)
+            case Other(x): return x.formatted(spec)
             case _: return __format(str(self), spec)
 
     # int(j) and float(j) also accept text that holds a number, as in Python.
@@ -645,6 +676,9 @@ class _Thing:
     def type_name(self) -> str: return "object"
     def shown(self) -> str: return self.type_name()
     def text(self) -> str: return self.shown()
+    def formatted(self, spec: str) -> str: return __format(self.text(), spec)
+    def percent(self, kind: str, flags: str, precision: int) -> str:
+        return __percent_plain(self.text() if kind == "s" else self.shown(), self.type_name(), kind, precision)
     def same(self, o: Json) -> bool:
         match o:
             case Other(x): return x is self
@@ -664,6 +698,8 @@ class _Thing:
     def set_item(self, key: Json, value: Json): raise TypeError(f"'{self.type_name()}' object does not support item assignment")
     def remove_item(self, key: Json): raise TypeError(f"'{self.type_name()}' object doesn't support item deletion")
     def is_table(self) -> bool: return false
+    # The entries of a dict or Counter.
+    def pairs(self) -> list[(Json, Json)]: return []
     # The same as JSON.
     def plain(self) -> Json: raise TypeError(f"Object of type {self.type_name()} is not JSON serializable")
     def can_run(self) -> bool: return false
@@ -800,13 +836,19 @@ class _Held[T](_Thing):
         else:
             return super().path()
     def is_table(self) -> bool: return self.value is dict or __has_method(self.value, "items") and __has_method(self.value, "keys")
-    def plain(self) -> Json:
+    def pairs(self) -> list[(Json, Json)]:
         if self.value is dict or __has_method(self.value, "items") and __has_method(self.value, "keys"):
-            fields: dict[str, Json] = {}
+            out: list[(Json, Json)] = []
             for k, v in self.value.items():
-                fields[str(k)] = to_json(v)
-            return Json.Object(fields)
-        elif self.value is set:
+                out.append((to_json(k), to_json(v)))
+            return out
+        else:
+            return []
+    # f"{j:>8}"
+    def formatted(self, spec: str) -> str: return __format(self.value, spec)
+    def percent(self, kind: str, flags: str, precision: int) -> str: return __percent_text(self.value, kind, flags, precision)
+    def plain(self) -> Json:
+        if self.value is set:
             return Json.List([to_json(x) for x in self.value])
         elif __has_method(self.value, "__held__"):
             # class Stack(list)
@@ -1125,7 +1167,7 @@ class _Parser:
                 text += chr(self.ch)
                 self.advance()
             text += self.digits(e, more)
-        if whole and text != "-0":
+        if whole and (self.python or text != "-0"):
             # Numbers beyond the int range become floats.
             n = text.to_int()
             if n is not none:
@@ -1239,6 +1281,10 @@ def quote(s: str, ascii: bool = false) -> str:
             out += "\\r"
         elif c == 9:
             out += "\\t"
+        elif c == 8:
+            out += "\\b"
+        elif c == 12:
+            out += "\\f"
         elif c > 0xffff:
             out += f"\\u{0xd800 + (c - 0x10000) div 1024:04x}\\u{0xdc00 + (c - 0x10000) % 1024:04x}"
         else:
@@ -1311,10 +1357,10 @@ def _with(value, encoder) -> Json:
     elif value is str or value is bool or value is float:
         return to_json(value)
     elif value is dict or __has_method(value, "items") and __has_method(value, "keys"):
-        fields: dict[str, Json] = {}
-        for k, v in value.items():
-            fields[str(k)] = _with(v, encoder)
-        return Json.Object(fields)
+        if __has_names(value):
+            return Json.Object({str(k): _with(v, encoder) for k, v in value.items()})
+        else:
+            return __hold({to_json(k): _with(v, encoder) for k, v in value.items()})
     elif value is list or value is tuple:
         return Json.List([_with(x, encoder) for x in value])
     elif __has_method(value, "__held__"):
@@ -1340,7 +1386,7 @@ def _walk(j: Json, encoder) -> Json:
         case Object(fields): return Json.Object({k: _walk(v, encoder) for k, v in fields.items()})
         case Other(x):
             if x.is_table():
-                return _walk(x.plain(), encoder)
+                return __hold({k: _walk(v, encoder) for k, v in x.pairs()})
             made: Json = encoder.default(j)
             return _walk(made, encoder)
         case _: return j
@@ -1393,7 +1439,13 @@ def _emit(j: Json, style: _Style, level: int, parts: list[str]):
         case Float(v): parts.append(str(v) if v - v == 0.0 else _not_finite(v) if style.nan else "null")
         case Str(v): parts.append(quote(v, style.ascii))
         case Tuple(items): _emit(Json.List(items), style, level, parts)
-        case Other(x): _emit(x.plain(), style, level, parts)
+        case Other(x):
+            if x.is_table():
+                entries = x.pairs()
+                if style.sorted: entries.sort(key=(p: (Json, Json)) => p[0])
+                _emit_fields([(_key_text(k), v) for k, v in entries], style, level, parts)
+            else:
+                _emit(x.plain(), style, level, parts)
         case List(items):
             if len(items) == 0:
                 parts.append("[]")
@@ -1408,22 +1460,34 @@ def _emit(j: Json, style: _Style, level: int, parts: list[str]):
                 _emit(x, style, level + 1, parts)
             _new_line(style, level, parts)
             parts.append("]")
-        case Object(fields):
-            if len(fields) == 0:
-                parts.append("{}")
-                return
-            parts.append("{")
-            var first = true
-            for k in sorted(fields.keys()) if style.sorted else list(fields.keys()):
-                if not first:
-                    parts.append(style.comma)
-                first = false
-                _new_line(style, level + 1, parts)
-                parts.append(quote(k, style.ascii))
-                parts.append(style.colon)
-                _emit(fields[k], style, level + 1, parts)
-            _new_line(style, level, parts)
-            parts.append("}")
+        case Object(fields): _emit_fields(sorted(fields.items(), key=(p: (str, Json)) => p[0]) if style.sorted else fields.items(), style, level, parts)
+
+def _emit_fields(fields: list[(str, Json)], style: _Style, level: int, parts: list[str]):
+    if len(fields) == 0:
+        parts.append("{}")
+        return
+    parts.append("{")
+    var first = true
+    for k, v in fields:
+        if not first:
+            parts.append(style.comma)
+        first = false
+        _new_line(style, level + 1, parts)
+        parts.append(quote(k, style.ascii))
+        parts.append(style.colon)
+        _emit(v, style, level + 1, parts)
+    _new_line(style, level, parts)
+    parts.append("}")
+
+# The key of a dict as JSON writes it: `{1: "a", none: "b"}` has the names "1" and "null".
+def _key_text(k: Json) -> str:
+    match k:
+        case Str(v): return v
+        case Null: return "null"
+        case Bool(v): return str(v)
+        case Int(v): return str(v)
+        case Float(v): return str(v) if v - v == 0.0 else _not_finite(v)
+        case _: raise TypeError(f"keys must be str, int, float, bool or None, not {k.__type_name()}")
 
 # Python's json module. Its output has blanks behind `,` and `:`, and only ASCII characters.
 def loads(text: str) -> Json: return _parse(text, true)

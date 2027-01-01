@@ -175,7 +175,7 @@ impl<'a> Checker<'a> {
                 let owner = self.find_method(ty, method, None).map_or(ty, |f| f.1);
                 let TyK::Nom(d, _) = self.t.get(owner) else { return false };
                 let t = self.d.ty(d);
-                matches!(&*t.name, "Counter" | "OrderedDict" | "DefaultDict" | "ChainMap" | "UserDict") && self.loaded.mods[t.module.0 as usize].is_std
+                matches!(&*t.name, "Counter" | "OrderedDict" | "defaultdict" | "ChainMap" | "UserDict") && self.loaded.mods[t.module.0 as usize].is_std
             }
             _ => false,
         }

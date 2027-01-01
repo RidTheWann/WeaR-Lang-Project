@@ -969,7 +969,7 @@ def _text(d: Decimal, capitals: int, eng: bool) -> str:
     return f"{sign}{out}{'E' if capitals == 1 else 'e'}{left - dot:+d}"
 
 def _format(d: Decimal, spec: str) -> str:
-    var s = __parse_spec(spec)
+    var s = __parse_spec(spec, "decimal.Decimal")
     if s.align == "":
         s.align = ">"
     if s.kind != "" and s.kind not in "eEfFgGn%" or _zeros_twice(spec):

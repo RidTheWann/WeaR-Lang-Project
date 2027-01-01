@@ -272,16 +272,6 @@ impl<'a> Checker<'a> {
         TExpr::error(span)
     }
 
-    /// The text cannot be read by the compiler.
-    pub(super) fn unknown_format(&mut self, what: &str, span: Span) -> TExpr {
-        let t = trouble(
-            format!("the text in front of {what} must be written right there, because the compiler reads it"),
-            format!("teks di depan {what} harus ditulis langsung di situ, karena dibaca oleh kompilator"),
-            FSTRING,
-        );
-        self.trouble(t, span)
-    }
-
     /// Computes the values in their order before any of them becomes text.
     fn keep_order(&mut self, xs: Vec<TExpr>, ss: &mut TBlock) -> Vec<TExpr> {
         if xs.iter().all(|x| x.is_simple()) {
@@ -294,6 +284,30 @@ impl<'a> Checker<'a> {
                 x
             })
             .collect()
+    }
+
+    /// The text of `x` in `f"{x}"`: `__format__("")` where a class has this method, `str(x)` everywhere else.
+    pub(super) fn shown_text(&mut self, x: TExpr) -> TExpr {
+        let ty = self.concrete(x.ty);
+        let inner = if let TyK::Optional(t) = self.t.get(ty) { t } else { ty };
+        if !self.formats_itself(inner) {
+            return self.to_str(x);
+        }
+        let span = x.span;
+        self.prelude_call("__format", vec![x, str_lit("", span)], span)
+    }
+
+    /// A class of the program with `__format__`, or a value of any kind that can be an object of one. The library has
+    /// this method only where an empty format gives `str(x)`.
+    fn formats_itself(&mut self, ty: Ty) -> bool {
+        if !matches!(self.t.get(ty), TyK::Nom(..)) {
+            return false;
+        }
+        if self.is_json(ty) {
+            return self.d.types.iter().any(|t| t.methods.contains_key("__format__") && !self.is_std_mod(t.module));
+        }
+        let owner = self.find_method(ty, "__format__", Some(1)).map(|(_, t)| self.t.get(t));
+        matches!(owner, Some(TyK::Nom(d, _)) if !self.is_std_mod(self.d.ty(d).module))
     }
 
     /// `x` as text; `spec` as in `f"{x:spec}"`.
@@ -376,6 +390,9 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 let x = self.value(right, None);
+                if need != 1 && self.is_json(x.ty) {
+                    return self.percent_value(str_lit(text, at), x, span);
+                }
                 self.each(x, &mut ss)
             }
         };
@@ -454,6 +471,11 @@ impl<'a> Checker<'a> {
             }
         }
         let d = self.value(right, None);
+        if self.is_json(d.ty) {
+            let (s, d) = self.hoist(d, "d");
+            ss.extend(s);
+            return Some(keys.iter().map(|k| self.method_call_typed(d.clone(), "__getitem__", vec![str_lit(k, at)], at)).collect());
+        }
         let TyK::Dict(k, v) = self.kind(d.ty) else {
             if !matches!(d.kind, TK::Error) {
                 let shown = self.show(d.ty);
@@ -695,8 +717,12 @@ impl<'a> Checker<'a> {
             if f.repr {
                 x = self.repr_of(x, span);
             }
-            let spec = if f.spec.is_empty() { None } else { Some(self.new_text(&f.spec, span, pick)?) };
-            let t = self.formatted(x, spec, span);
+            let t = if f.spec.is_empty() {
+                self.shown_text(x)
+            } else {
+                let spec = self.new_text(&f.spec, span, pick)?;
+                self.formatted(x, Some(spec), span)
+            };
             if matches!(t.kind, TK::Error) {
                 return None;
             }

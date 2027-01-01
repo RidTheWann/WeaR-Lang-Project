@@ -41,6 +41,7 @@ pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
             implied(d, l, DeclId(i), &mut done, &mut out);
             equality(d, l, DeclId(i), &mut out);
             truth(d, l, DeclId(i), &mut out);
+            format(d, l, DeclId(i), &mut out);
         }
     }
     out
@@ -107,6 +108,31 @@ fn truth(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) {
         }
         todo.extend(&t.children);
     }
+}
+
+/// `f"{shape:>8}"` asks the class the object really has, so a class without `__format__` whose subclasses have one
+/// gets the format of any other object.
+fn format(d: &Decls, l: &Loaded, c: DeclId, out: &mut Vec<(DeclId, FuncDef)>) {
+    let t = d.ty(c);
+    let plain = |t: &TypeDecl| t.generics.is_empty() && t.kind == TypeKind::Class;
+    let has = |t: &TypeDecl| t.methods.contains_key("__format__");
+    if t.base.is_some() || !plain(t) || l.mods[t.module.0 as usize].is_std || has(t) {
+        return;
+    }
+    if d.subclass_with(c, has).is_none() || d.subclass_with(c, |t| has(t) && !plain(t)).is_some() {
+        return;
+    }
+    let ident = |n: &str| Ident { name: n.into(), span: t.span };
+    let name = |n: &str| expr(ExprKind::Name(n.into()), t.span);
+    let ty = |n: &str| Some(TypeExpr { kind: TypeExprKind::Name { path: vec![ident(n)], args: vec![] }, span: t.span });
+    let text = ExprKind::Call { callee: name("str").into(), args: vec![Arg { name: None, value: name("self") }] };
+    let args = [expr(text, t.span), name("spec")].map(|value| Arg { name: None, value }).into();
+    let value = ExprKind::Call { callee: name("__format_plain").into(), args };
+    let mut def = getter("", t.span, StmtKind::Return(Some(expr(value, t.span))));
+    def.name = ident("__format__");
+    def.params.push(Param { name: ident("spec"), ty: ty("str"), default: None, star: false, named: false, rest: false });
+    def.ret = ty("str");
+    out.push((c, def));
 }
 
 /// Members of `c` itself and those that all its subclasses have.

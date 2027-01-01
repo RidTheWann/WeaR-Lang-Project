@@ -52,19 +52,19 @@ class _Node:
             for x in v: n.items.append(x)
             return n
         elif __has_method(v, "most_common"):
-            n = _Node(_Kind.Dict, repr(v), name="Counter")
+            n = _Node(_Kind.Dict, repr(v), name=type(v).__name__)
             for k, x in v.most_common():
                 n.keys.append(k)
                 n.items.append(x)
             return n
         elif __has_method(v, "appendleft"):
-            n = _Node(_Kind.Queue, repr(v), f"maxlen={v._limit}" if v._limit >= 0 else "", name="deque")
+            n = _Node(_Kind.Queue, repr(v), f"maxlen={v._limit}" if v._limit >= 0 else "", name=type(v).__name__)
             for x in v: n.items.append(x)
             return n
         elif __has_method(v, "move_to_end"):
             pairs = _Node(_Kind.List)
             for k, x in v.items(): pairs.items.append(_Node.__from_tuple__([k, x]))
-            n = _Node(_Kind.Ordered, repr(v), name="OrderedDict")
+            n = _Node(_Kind.Ordered, repr(v), name=type(v).__name__)
             if len(v) > 0: n.items.append(pairs)
             return n
         elif __has_method(v, "__is_data"): return _of_data(repr(v), __asdict(v, _none))
@@ -74,17 +74,29 @@ class _Node:
             return n
         else: return _Node(_Kind.Plain, repr(v))
 
-    # The order of keys. What has no order stays as it is.
+    # The order of keys: what has none goes by the name of its type, and by that alone stays as it is.
     def __lt__(self, o: _Node) -> bool:
         if self.kind == _Kind.Str and o.kind == _Kind.Str: return self.text < o.text
-        if self.kind == o.kind and (self.kind == _Kind.Int or self.kind == _Kind.Plain): return self.number < o.number
-        if self.kind == _Kind.Float and o.kind == _Kind.Float: return self.real < o.real
+        if self.kind == o.kind and (self.kind == _Kind.Int or self.kind == _Kind.Plain and self.__type() == o.__type()): return self.number < o.number
+        if self.__is_number() and o.__is_number(): return self.__amount() < o.__amount()
         if self.kind == _Kind.Tuple and o.kind == _Kind.Tuple:
             for a, b in zip(self.items, o.items):
                 if a < b: return true
                 if b < a: return false
             return len(self.items) < len(o.items)
-        return false
+        return self.__type() < o.__type()
+
+    def __type(self) -> str:
+        match self.kind:
+            case _Kind.Int: return "int"
+            case _Kind.Float: return "float"
+            case _Kind.Str: return "str"
+            case _Kind.Tuple: return "tuple"
+            case _Kind.Plain if self.line == "none": return "NoneType"
+            case _Kind.Plain if self.line == "true" or self.line == "false": return "bool"
+            case _: return ""
+    def __is_number(self) -> bool: return self.__type() in ["int", "float", "bool"]
+    def __amount(self) -> float: return self.real if self.kind == _Kind.Float else float(self.number)
 
 const _none = _Node(_Kind.Plain, "none")
 
@@ -103,6 +115,18 @@ def _of_json(j: Json) -> _Node:
                 n.keys.append(_Node(_Kind.Str, repr(k), k))
                 n.items.append(_of_json(x))
             return n
+        case Json.Tuple(items): return _Node.__from_tuple__([_of_json(x) for x in items])
+        case Json.Other(x) if x.type_name() == "set":
+            n = _Node(_Kind.Set)
+            n.items = [_of_json(y) for y in x.each()]
+            return n
+        case Json.Other(x) if x.type_name() == "dict":
+            n = _Node(_Kind.Dict)
+            for k, y in x.pairs():
+                n.keys.append(_of_json(k))
+                n.items.append(_of_json(y))
+            return n
+        case Json.Bool(b): return _Node(_Kind.Plain, repr(j), number=1 if b else 0)
         case _: return _Node(_Kind.Plain, repr(j))
 
 def _of_data(line: str, fields: dict[str, _Node]) -> _Node:
@@ -194,7 +218,9 @@ class PrettyPrinter:
 
     # `indent`: the column where the value begins, `allowance`: what must still fit behind it.
     def __put(self, n: _Node, out: list[str], indent: int, allowance: int, level: int):
-        if len(n.line) <= self.__width - indent - allowance or n.kind != _Kind.Str and len(n.items) == 0:
+        # Python indents what an empty dict, list or tuple does not have, too, if there is no room for it.
+        bare = len(n.items) == 0 and n.kind != _Kind.Str and (n.name != "" or n.kind not in (_Kind.Dict, _Kind.List, _Kind.Tuple))
+        if len(n.line) <= self.__width - indent - allowance or bare:
             out.append(n.line)
             return
         let (open, close) = _brackets(n)

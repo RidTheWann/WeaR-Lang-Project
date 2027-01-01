@@ -355,12 +355,15 @@ impl<'a> Checker<'a> {
                 }
                 let o = self.value(obj, None);
                 let o = if &*name.name == "isdisjoint" { self.views(obj, o, obj, TExpr::error(span), Some(ast::CmpOp::In)).0 } else { o };
+                let o = if &*name.name == "format" && !*optional { self.as_format(o) } else { o };
                 if &*name.name == "format" && self.kind(o.ty) == TyK::Str {
                     if let TK::Str(s) = &o.kind {
                         return self.str_format(&s.clone(), args, obj.span, span);
                     }
-                    self.check_only(&args);
-                    return self.unknown_format("`.format`", obj.span);
+                    return match self.constant_text(obj, &o) {
+                        Some(text) => self.str_format(&text, args, obj.span, span),
+                        None => self.format_later(o, args, span),
+                    };
                 }
                 if *optional {
                     return self.optional_chain(o, span, |s, o| s.method_call(o, &name.name, name.span, args, want, span));
@@ -1243,6 +1246,12 @@ impl<'a> Checker<'a> {
                     let mut want = types[p].or_else(|| self.stored_param(def, owner?, &params[p]));
                     if let (None, false, Av::E(e)) = (want, is_std, &a.value) {
                         want = self.any_kind_of_function(e);
+                    }
+                    if collects && types[p].is_some() && !is_element(&params[p], &full) {
+                        self.cx().collecting = match &a.value {
+                            Av::E(e) if matches!(e.kind, ExprKind::Cond { .. }) => Some(e.span),
+                            _ => None,
+                        };
                     }
                     let mut value = a.value.clone();
                     if let (Av::Pack(items, at), true) = (&mut value, any_values(&params[p])) {
@@ -2712,6 +2721,10 @@ impl<'a> Checker<'a> {
                 let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
                 return self.as_top(x, span);
             }
+            Bi::ClassOfAll => {
+                let Some(x) = args.first().map(|a| self.av(&a.value, None)) else { return TExpr::error(span) };
+                return self.class_of_all(x, span);
+            }
             Bi::Clone | Bi::Parts | Bi::Refill => {
                 let mut args = args.iter().map(|a| self.av(&a.value, None)).collect::<Vec<_>>().into_iter();
                 let (Some(x), v) = (args.next(), args.next()) else { return TExpr::error(span) };
@@ -2750,6 +2763,8 @@ impl<'a> Checker<'a> {
             if args[0].name.is_none() && args[1].name.is_none_or(|n| &*n.name == "base") {
                 let base = args.pop().map_or(TExpr::error(span), |a| self.av(&a.value, Some(INT)));
                 let text = self.av(&args[0].value, Some(STR));
+                let text = self.needed(text, Use::Other("int() can't convert non-string with explicit base".into()));
+                let text = if self.is_json(text.ty) { self.method_call_typed(text, "__digits", vec![], span) } else { text };
                 if self.kind(text.ty) != TyK::Str && self.kind(text.ty) != TyK::Error {
                     let shown = self.show(text.ty);
                     self.err(
@@ -2813,7 +2828,7 @@ impl<'a> Checker<'a> {
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf => (&[], String::new()),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::MoreOf => (&[], String::new()),
             Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
         };
         if args.is_empty() {
