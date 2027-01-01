@@ -2542,6 +2542,12 @@ impl<'a> Checker<'a> {
                 })
             }
             ("__holds_any", []) => Some(self.holds_any()),
+            // The type of `x`, which is not evaluated, is some `T?`.
+            ("__takes_none", [x]) => {
+                let x = self.expr(&x.value, None);
+                let ty = self.concrete(x.ty);
+                Some(matches!(self.t.get(ty), TyK::Optional(_)))
+            }
             // An object of a class or a struct.
             ("__is_object", [x]) => {
                 let x = self.expr(&x.value, None);

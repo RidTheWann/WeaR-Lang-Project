@@ -1504,7 +1504,7 @@ impl<'a> Checker<'a> {
         owner
     }
 
-    /// `xs += ys` changes the list that `xs` holds, as in Python, and so do the operators of sets,
+    /// `xs += ys` and `xs *= 2` change the list that `xs` holds, as in Python, and so do the operators of sets,
     /// `d |= e` and classes with `__iadd__`. Gives `y` back if there is no such method.
     fn change_in_place(&mut self, op: ast::BinOp, old: &TExpr, y: TExpr, span: Span) -> Result<TExpr, TExpr> {
         use ast::BinOp::*;
@@ -1516,6 +1516,7 @@ impl<'a> Checker<'a> {
         let more = matches!((&of, op), (TyK::List(_), Add)) && (matches!(self.kind(y.ty), TyK::Tuple(_)) || self.collects(y.ty, false));
         let method = match (of, op, self.kind(y.ty)) {
             (TyK::List(_), Add, k) if more || matches!(k, TyK::List(_)) => "extend",
+            (TyK::List(_), Mul, TyK::Int(_)) => "__times",
             (TyK::Dict(..), BitOr, TyK::Dict(..) | TyK::List(_) | TyK::Nom(..)) | (TyK::Set(_), BitOr, TyK::Set(_)) => "update",
             (TyK::Set(_), BitAnd, TyK::Set(_)) => "intersection_update",
             (TyK::Set(_), Sub, TyK::Set(_)) => "difference_update",
@@ -1538,6 +1539,17 @@ impl<'a> Checker<'a> {
             return Ok(x);
         }
         Ok(block(vec![st(TS::Expr(x), span)], old.clone()))
+    }
+
+    /// What `o.prop += x` and `o[k] += x` put into the place behind a method: the old value, changed if it can change.
+    fn changed_value(&mut self, op: ast::BinOp, old: TExpr, value: &'a Expr, span: Span, out: &mut TBlock) -> TExpr {
+        let (first, old) = self.hoist(old, "old");
+        out.extend(first);
+        let y = self.value(value, None);
+        match self.change_in_place(op, &old, y, span) {
+            Ok(x) => x,
+            Err(y) => self.binary(op, old, y, span),
+        }
     }
 
     fn aug_assign(&mut self, op: ast::BinOp, target: &'a Expr, value: &'a Expr, span: Span) -> TBlock {
@@ -1608,13 +1620,7 @@ impl<'a> Checker<'a> {
                 let (s2, i) = self.hoist(i, "k");
                 out.extend(s1.into_iter().chain(s2));
                 let old = self.method_call_typed(o.clone(), "__getitem__", vec![i.clone()], span);
-                let y = self.value(value, None);
-                let (s3, old) = self.hoist(old, "old");
-                out.extend(s3);
-                let r = match self.change_in_place(op, &old, y, span) {
-                    Ok(x) => x,
-                    Err(y) => self.binary(op, old, y, span),
-                };
+                let r = self.changed_value(op, old, value, span, &mut out);
                 out.extend(self.store(Dest::SetItem(o, i), r, span));
                 out
             }
@@ -1622,8 +1628,7 @@ impl<'a> Checker<'a> {
                 let (first, o) = self.hoist(o, "o");
                 out.extend(first);
                 let old = self.field_of(o.clone(), &name, target.span, None);
-                let y = self.value(value, None);
-                let r = self.binary(op, old, y, span);
+                let r = self.changed_value(op, old, value, span, &mut out);
                 out.extend(self.store(Dest::Things(o, all, name), r, span));
                 out
             }
@@ -1634,8 +1639,7 @@ impl<'a> Checker<'a> {
                 let name = s.key.name.strip_prefix(SET).map_or(s.key.name.trim_end_matches('='), |n| &n[1..]);
                 let name = Ident { name: name.into(), span: s.key.span };
                 let old = self.field_of(o.clone(), &name, target.span, None);
-                let y = self.value(value, None);
-                let r = self.binary(op, old, y, span);
+                let r = self.changed_value(op, old, value, span, &mut out);
                 out.extend(self.store(Dest::Setter(o, s), r, span));
                 out
             }
