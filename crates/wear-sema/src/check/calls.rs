@@ -192,6 +192,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `sorted(xs, key=key)` where `key` is a value of any kind: the library looks for the none of an optional type.
+    fn key_or_none(&mut self, x: TExpr) -> TExpr {
+        let span = x.span;
+        let inner = if let TyK::Optional(t) = self.t.get(x.ty) { Some(t) } else { None };
+        if !self.is_json(inner.unwrap_or(x.ty)) {
+            return x;
+        }
+        let to = if inner.is_some() { x.ty } else { self.t.optional(x.ty) };
+        let (first, x) = self.temp("j", x);
+        let j = inner.map_or(x.clone(), |t| unwrap(x.clone(), t, false));
+        let null = self.method_call_typed(j.clone(), "is_null", vec![], span);
+        let null = if inner.is_some() { or(is_none(x), null) } else { null };
+        let [none, some] = [TK::None, TK::Some(j.boxed())].map(|k| TExpr::new(k, to, span));
+        block(vec![first], TExpr::new(TK::Cond(null.boxed(), none.boxed(), some.boxed()), to, span))
+    }
+
     /// The value of an argument; where a list was too short for it, the default counts.
     /// `ty` is the type of the parameter, fixed here if it was unknown.
     pub(super) fn or_default(&mut self, v: &Av<'a>, x: TExpr, ty: &mut Option<Ty>, why: &Why, default: impl FnOnce(&mut Self, Option<Ty>) -> TExpr) -> TExpr {
@@ -1295,6 +1311,7 @@ impl<'a> Checker<'a> {
             };
             let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
             let x = self.named_value(&a.value, x, types[p]);
+            let x = if is_std && types[p].is_none() && &*params[p].name.name == "key" { self.key_or_none(x) } else { x };
             let x = match &params[p].default {
                 Some(d) => {
                     self.or_default(&a.value, x, &mut types[p], &why, |s, w| s.in_module(module, full.clone(), |s| s.expr(d, w)))
@@ -1317,7 +1334,7 @@ impl<'a> Checker<'a> {
                 }
                 None => {
                     let x = self.require_value(x);
-                    let x = if is_std && NEED_VALUE.contains(&&*name) { self.needed(x, Use::of_function(&name)) } else { x };
+                    let x = if is_std && NEED_VALUE.contains(&&*name) && &*params[p].name.name != "key" { self.needed(x, Use::of_function(&name)) } else { x };
                     if self.t.get(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
@@ -1342,7 +1359,11 @@ impl<'a> Checker<'a> {
             let x = match types[p] {
                 Some(t) => self.in_module(module, full.clone(), |s| s.expr_to(default, t, &why)),
                 None => {
-                    let x = self.in_module(module, full.clone(), |s| s.expr(default, None));
+                    // `log=print`: as an argument, a function may be a value of any kind.
+                    let x = self.in_module(module, full.clone(), |s| {
+                        let want = s.any_kind_of_function(default);
+                        s.expr(default, want)
+                    });
                     types[p] = Some(self.settle(x.ty));
                     x
                 }
@@ -1560,6 +1581,10 @@ impl<'a> Checker<'a> {
                 self.check_only(&args);
                 return TExpr::error(span);
             }
+            // A decorated local function that calls itself, with values of several types
+            TyK::Var(_) if self.any_functions && self.is_slot(&f) && self.program_json().is_some_and(|json| self.t.unify(ty, json)) => {
+                return self.run_any(f, args, span);
+            }
             TyK::Var(_) => {
                 let ps: Vec<Ty> = args.iter().map(|_| self.t.fresh()).collect();
                 let r = self.t.fresh();
@@ -1646,9 +1671,14 @@ impl<'a> Checker<'a> {
             return self.mistake(Raised::Type, false, text, d, span);
         }
         let mut out = vec![];
+        let early = self.is_slot(&f);
         for (i, (a, p)) in args.iter().zip(&ps).enumerate() {
             let x = self.av(&a.value, Some(*p));
             let x = self.require_value(x);
+            if early && self.apart(x.ty, *p) {
+                // `visit(c)` in a decorated `visit` that was called with a value of another type
+                self.wants_callables |= !self.strict;
+            }
             if self.is_rest(*p) && self.apart(x.ty, *p) {
                 self.wants_callables |= !self.strict;
                 self.err(

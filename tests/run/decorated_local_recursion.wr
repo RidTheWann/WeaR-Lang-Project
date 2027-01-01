@@ -1,0 +1,99 @@
+# Decorated local functions that call themselves, or each other
+import functools
+def traced(f):
+    def w(*args):
+        print(f.__name__, *args)
+        return f(*args)
+    return w
+def logged(f):
+    @functools.wraps(f)
+    def w(*args, **kwargs):
+        print("->", f.__name__, args, kwargs)
+        return f(*args, **kwargs)
+    return w
+def times(n):
+    def deco(f):
+        @functools.wraps(f)
+        def w(*a, **k): return [f(*a, **k) for _ in range(n)][-1]
+        return w
+    return deco
+def memo(f):
+    seen = {}
+    @functools.wraps(f)
+    def w(*a):
+        if a not in seen: seen[a] = f(*a)
+        return seen[a]
+    return w
+def outer(n: int):
+    @logged
+    def go(lo, hi=3): return [] if lo >= hi else [lo] + go(lo + 1, hi=hi)
+    print(go.__name__)
+    return go(0, n) + go(1)
+print(outer(2))
+def parity(n):
+    @traced
+    def even(k): return True if k == 0 else odd(k - 1)
+    @traced
+    def odd(k): return False if k == 0 else even(k - 1)
+    return even(n), odd(n)
+print(parity(3))
+def fibs(n):
+    @memo
+    def fib(k: int) -> int:
+        return k if k < 2 else fib(k - 1) + fib(k - 2)
+    return [fib(i) for i in range(n)]
+print(fibs(12))
+def total(*xs):
+    @traced
+    def add(*ys): return 0 if not ys else ys[0] + add(*ys[1:])
+    return add(*xs)
+print(total(1, 2, 3))
+def local_deco(n):
+    calls = []
+    def count(f):
+        def w(k):
+            calls.append(k)
+            return f(k)
+        return w
+    @count
+    def fact(k): return 1 if k == 0 else k * fact(k - 1)
+    return fact(n), calls
+print(local_deco(4))
+for r in range(2):
+    @memo
+    def down(k): return 0 if k == 0 else down(k - 1) + r
+    print(down(3))
+def total2(*xs):
+    @traced
+    def add(*ys): return 0 if not ys else ys[0] + add(*ys[1:])
+    return add(*xs)
+print(total2(1, 2, 3))
+def walk(tree):
+    out = []
+    @traced
+    def visit(node, depth=0):
+        out.append((depth, node["v"]))
+        for c in node["kids"]: visit(c, depth + 1)
+    visit(tree)
+    return out
+print(len(walk({"v": 1, "kids": [{"v": 2, "kids": []}, {"v": 3, "kids": [{"v": 4, "kids": []}]}]})))
+def outer3(n):
+    @traced
+    def go(lo, hi): return [] if lo >= hi else [lo] + go(lo + 1, hi)
+    return go(0, n)
+print(outer3(2))
+def outer4(n):
+    @traced
+    def fact(k): return 1 if k == 0 else k * fact(k - 1)
+    return fact(n)
+print(outer4(2))
+def outer5(n):
+    @functools.lru_cache(maxsize=None)
+    def fib(k): return k if k < 2 else fib(k - 1) + fib(k - 2)
+    return fib(n)
+print(outer5(30))
+def outer6(n):
+    @logged
+    def go(lo, hi=3): return [] if lo >= hi else [lo] + go(lo + 1, hi=hi)
+    return go(0, n)
+print(outer6(2))

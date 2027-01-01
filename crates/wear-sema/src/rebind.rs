@@ -34,9 +34,11 @@ pub fn plain_names(d: &mut Diag) {
         if t.contains(MARK) {
             let mut parts = t.split(MARK);
             let first = parts.next().unwrap_or_default().to_string();
-            // `total.raw` of a decorated function is `total`, too.
-            let rest = |p: &str| p.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches("raw").to_string();
-            *t = parts.fold(first, |t, p| t + &rest(p));
+            *t = parts.fold(first, |t, p| {
+                let p = p.trim_start_matches(|c: char| c.is_ascii_digit());
+                // `total.raw` of a decorated function is `total`, too.
+                t + crate::decorate::ENDS.iter().find_map(|end| p.strip_prefix(end)).unwrap_or(p)
+            });
         }
     };
     let msg = |m: &mut wear_syntax::diag::Msg| {

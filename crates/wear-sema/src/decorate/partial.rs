@@ -153,8 +153,16 @@ impl Pass<'_> {
         let mut callee = f.clone();
         let starred = args[1..].iter().any(|a| matches!(a.value.kind, ExprKind::Star(_)) || is_names(a));
         let count = args[1..].iter().filter(|a| a.name.is_none()).count();
-        let known = if starred { None } else { self.parameters(f, count) };
         let builtin = !path.is_empty() && !self.own.contains_key(path.as_str()) && !path.contains('.') && self.is_fixed(&path);
+        // `partial(max, 3)(x)` compares two values, `partial(max, 3, 4)` any number of them, `partial(max, [3, 4])` has all.
+        let compares = builtin && count > 0 && matches!(path.as_str(), "max" | "min");
+        let is_list = |a: &Arg| a.name.is_none() && matches!(a.value.kind, ExprKind::List(_) | ExprKind::ListComp { .. } | ExprKind::GenExp { .. } | ExprKind::Set(_));
+        let known = match () {
+            _ if starred => None,
+            _ if compares && count == 1 && args[1..].iter().any(is_list) => Some(vec![]),
+            _ if compares => Some(vec![Param { star: count > 1, ..param("x", None, span) }]),
+            _ => self.parameters(f, count),
+        };
         let known = known.unwrap_or_else(|| {
             let x = param("x", None, span);
             let print = matches!(path.as_str(), "print" | "cetak");

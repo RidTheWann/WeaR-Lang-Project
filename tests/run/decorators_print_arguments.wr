@@ -1,0 +1,53 @@
+# Wrappers that print their arguments, and lambdas as options of decorators
+import functools, logging
+def timed(label, log=print):
+    def deco(f):
+        name = f.__name__
+        @functools.wraps(f)
+        def w(*args, **kwargs):
+            log(label, name, *args)
+            return f(*args, **kwargs)
+        return w
+    return deco
+seen = []
+@timed("t")
+def area(w, h=2): return w * h
+print(area(3), area(3, 4), area(w=5))
+@timed("s", log=lambda *a: seen.append(a))
+def vol(w, h=2, d=1): return w * h * d
+print(vol(3), vol(3, d=4), seen)
+def run(f):
+    @functools.wraps(f)
+    def w(*args): return functools.partial(f, *args)()
+    return w
+@run
+def sub(a, b=3): return a - b
+print(sub(1), sub(1, 1))
+def counted(f):
+    @functools.wraps(f)
+    def w(*a):
+        w.calls += 1
+        return f(*a)
+    w.calls = 0
+    return w
+@counted
+def inc(x, by=1): return x + by
+print(inc(1), inc(1, 5), inc.calls)
+def traced2(f):
+    def w(*args):
+        print(f.__name__, *args)
+        return f(*args)
+    return w
+@traced2
+def add2(a, b=1): return a + b
+print(add2(1), add2(1, 2))
+def traced3(f):
+    def w(*args):
+        print(f.__name__, args)
+        return f(*args)
+    return w
+def outer3():
+    @traced3
+    def add(a, b=1): return a + b if a > 3 else add(a + 1)
+    print(add(1), add(1, 2))
+outer3()
