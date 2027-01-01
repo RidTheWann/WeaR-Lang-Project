@@ -53,6 +53,7 @@ impl Hook {
 /// Remembers the methods of a module before the other passes change `getattr` and `object.__setattr__`.
 /// They are only compiled as they are if the program calls them itself.
 pub fn take(body: &mut Block) -> Vec<Hook> {
+    hook_above(body);
     let mut out = vec![];
     for s in body {
         let StmtKind::Class(c) = &mut s.kind else { continue };
@@ -72,6 +73,57 @@ pub fn take(body: &mut Block) -> Vec<Hook> {
         }
     }
     out
+}
+
+/// `shape.size = 3` has to call the `__setattr__` of a class below `Shape` as well. So `Shape` gets one that only sets.
+fn hook_above(body: &mut Block) {
+    let known: HashMap<Name, Rc<ClassDef>> = classes(body).map(|c| (c.name.name.clone(), c.clone())).collect();
+    let sets = |c: &ClassDef| c.methods.iter().any(|m| &*m.name.name == SET);
+    let frozen = |c: &ClassDef| c.decorators.iter().any(|d| matches!(&d.expr.kind, ExprKind::Call { args, .. } if args.iter().any(|a| a.name.as_ref().is_some_and(|n| &*n.name == "frozen"))));
+    let mut tops = BTreeSet::new();
+    for c in known.values().filter(|c| sets(c)) {
+        let above = |c: &Rc<ClassDef>| match &c.base.as_ref()?.kind {
+            TypeExprKind::Name { path, .. } if path.len() == 1 => known.get(&path[0].name).cloned(),
+            _ => None,
+        };
+        let line: Vec<Rc<ClassDef>> = std::iter::successors(above(c), above).take(known.len()).collect();
+        let top = line.last().filter(|_| !line.iter().any(|c| sets(c) || frozen(c)));
+        tops.extend(top.filter(|t| t.base.is_none() && t.more.is_empty() && !t.is_struct).map(|t| t.name.name.clone()));
+    }
+    for s in body {
+        let StmtKind::Class(c) = &mut s.kind else { continue };
+        if tops.contains(&c.name.name) {
+            let at = c.name.span;
+            let params = ["self", "name", "value"].map(|n| crate::decorate::param(n, None, at)).into();
+            let set = call(attr_of(call(name("super", at), vec![], at), SET, at), vec![name("name", at), name("value", at)], at);
+            let set = Stmt { kind: StmtKind::Expr(set), span: at };
+            Rc::make_mut(c).methods.push(crate::decorate::method(SET, params, None, vec![set], at));
+        }
+    }
+}
+
+fn attr_of(obj: Expr, n: &str, span: Span) -> Expr {
+    Expr { kind: ExprKind::Attr { obj: obj.into(), name: ident(n, span), optional: false }, span }
+}
+
+/// `[Log(), Plain()]`, which get a common base class from the compiler: where `Log` has `__setattr__`, `t.size = 3` goes
+/// through a method of both. `others` is `Plain`, and `sets` are the compiled methods of `Log`.
+pub fn plain_sets(other: &mut ClassDef, sets: &BTreeSet<Name>) {
+    let at = other.name.span;
+    let mut fields = vec![];
+    other.methods.iter().for_each(|m| scan::init_fields(&m.body, &mut fields));
+    let mut own: BTreeSet<Name> = fields.into_iter().map(|f| f.0).collect();
+    own.extend(other.fields.iter().map(|f| f.name.name.clone()).chain(other.consts.iter().map(|c| c.0.name.clone())));
+    for n in own {
+        let key: Name = hook(SET, &n).into();
+        if !sets.contains(&key) || other.methods.iter().any(|m| m.name.name == key) {
+            continue;
+        }
+        let params = ["self", "value"].map(|n| crate::decorate::param(n, None, at)).into();
+        let place = attr_of(call(name("object", at), vec![name("self", at)], at), &n, at);
+        let set = Stmt { kind: StmtKind::Assign { targets: vec![place], value: name("value", at) }, span: at };
+        other.methods.push(crate::decorate::method(&key, params, None, vec![set], at));
+    }
 }
 
 /// Adds the methods for the names in the program.

@@ -562,7 +562,7 @@ enum Shape:
   that names the way to do it.
 * The constructor, `update()` and `setdefault()` of a class below `UserDict` go through its `__setitem__`, `get()` and `in` through `__getitem__` and `__contains__`; those of `class Settings(dict)` do not, as in Python.
 * `__getattr__(self, name)` is called for `x.name` when the class has no such field or method, `__setattr__(self, name, value)` for every `x.name = value`, in `__init__` too;
-  `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. Both are compiled once for every name in the program:
+  `super().__setattr__(name, value)`, `object.__setattr__(self, name, value)` and `self.__dict__[name] = value` in it set the field. The class of the object decides, also where the variable has the type of a base class of the same file. Both are compiled once for every name in the program:
   `name == "size"`, `name.startswith("_")` and `name in FIELDS` are known then, and `return getattr(self._target, name)` hands every attribute on with its own type and every method with
   its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. `setattr(x, name, value)` and `getattr(x, name)` with a name that the program computes ask them, too; values are `Json` then. A name that `self._target` does not have raises an `AttributeError`
   where `hasattr`, a default or an `except` waits for it, elsewhere it is an error of the compiler. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
