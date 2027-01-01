@@ -1960,12 +1960,16 @@ impl<'a> Checker<'a> {
                 let n = ts.len() as i128;
                 let i = if v < 0 { v + n } else { v };
                 if i < 0 || i >= n {
-                    self.err(
+                    let d = Diag::error(
                         index.span,
                         format!("index {v} is outside this tuple of {n}"),
                         format!("indeks {v} di luar tuple yang berisi {n} elemen ini"),
                     );
-                    return TExpr::error(span);
+                    let x = self.mistake(Raised::Index, false, "tuple index out of range".into(), d, span);
+                    return match ts.first() {
+                        Some(t) => self.mistake_as(x, *t),
+                        None => x,
+                    };
                 }
                 TExpr::new(TK::TupleField(o.boxed(), i as u32), ts[i as usize], span)
             }

@@ -1,5 +1,7 @@
-//! `d[k]` with a missing key, `xs[i]` with a wrong index, a division by zero, a failed `assert` and
-//! `a, b = xs` with another number of elements stop the program. Where a `try` can catch the error of Python, they raise it instead.
+//! `d[k]` with a missing key, `xs[i]` with a wrong index, a division by zero, a failed `assert`,
+//! `a, b = xs` with another number of elements, `chr(-1)`, `ord("ab")`, `1 << -1` and `xs[::0]` stop the program. Where a `try` can
+//! catch the error of Python, they raise it instead. In the same way `math.sqrt(-1)`, `0.0 ** -1` and `10.0 ** 400` raise an error
+//! there, and give nan or an infinity elsewhere.
 //!
 //! That is the case in the body of such a `try` and in everything that is called from there.
 //! Closures, overridden methods, operators and generators can be reached from anywhere, so they
@@ -17,14 +19,17 @@ use std::collections::HashMap;
 
 pub type Kinds = u8;
 
-const KINDS: [(Stop, &str); 5] = [
+const KINDS: [(Stop, &str); 8] = [
     (Stop::Key, "KeyError"),
     (Stop::Index, "IndexError"),
     (Stop::Zero, "ZeroDivisionError"),
     (Stop::Assert, "AssertionError"),
     (Stop::Value, "ValueError"),
+    (Stop::Type, "TypeError"),
+    (Stop::Overflow, "OverflowError"),
+    (Stop::Runtime, "RuntimeError"),
 ];
-const ALL: Kinds = 0b11111;
+const ALL: Kinds = Kinds::MAX;
 
 impl Stop {
     pub fn bit(self) -> Kinds {

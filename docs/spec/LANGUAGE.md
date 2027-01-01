@@ -650,12 +650,15 @@ The names below need no import; importing them as in Python is fine.
   PermissionError TimeoutError ConnectionError BrokenPipeError(ConnectionError)`. The library picks the subclass that fits; `raise OSError(2, ...)` in a program stays an `OSError`.
 * An error that nobody catches prints `error: ValueError: text` and the position (`  at main.wr:12`) to stderr and exits with status 1. When the library raised it (or panicked), the position is the line of the program that called the library.
 * A wrong index, a missing key, an integer division by zero, a failed `assert` and `a, b = xs` with a list of another length raise `IndexError`, `KeyError`, `ZeroDivisionError`,
-  `AssertionError` and `ValueError` in code that runs inside a `try` (or `with`) which can catch them or has a `finally`. The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
+  `AssertionError` and `ValueError` in code that runs inside a `try` (or `with`) which can catch them or has a `finally`. So do `s.remove(x)` of a set without `x` (`KeyError`), `chr(-1)`, `1 << -1`, `xs[::0]` and
+  `range(a, b, 0)` (`ValueError`), `ord("ab")` (`TypeError`) and adding to a dict or set in a loop over it (`RuntimeError`). The compiler finds the functions that are called from there. Code that no such `try` can reach pays nothing for it: there the
   same mistake is a panic.
+* In the same way floats raise Python's errors only where a `try` waits for them: `0.0 ** -1` and `1 / 0.0` (`ZeroDivisionError`), `10.0 ** 400` and `math.exp(1000)` (`OverflowError`), `math.sqrt(-1)` and `math.log(0)`
+  (`ValueError`), `int(x)` of nan and the infinities. Elsewhere the result is nan or an infinity.
 * What the compiler refuses raises Python's error where a `try` in the same function waits for it, and is a warning there: with `except TypeError` wrong operands, `t[0] = 1` for a tuple or a `str`,
-  a wrong number of arguments, an index or a loop over an int; with `except AttributeError` a missing attribute; with `except NameError` an unknown name. Creating an object of an abstract class,
+  a wrong number of arguments, an index or a loop over an int; with `except IndexError` `(1, 2)[5]`; with `except ValueError` `a, b = (1, 2, 3)`; with `except AttributeError` a missing attribute; with `except NameError` an unknown name. Creating an object of an abstract class,
   changing a frozen object (`dataclasses.FrozenInstanceError`) and assigning a property without a setter count for `except Exception` and `except:`, too.
-* **Panics** are programming errors that nobody catches: these five, and always unwrapping none, integer overflow in debug builds and changing a dict or set while a loop runs over it.
+* **Panics** are programming errors that nobody catches: these, and always unwrapping none and integer overflow in debug builds.
   They print `panic: text` and `  at file.wr:12` and exit with status 101. Neither `except` nor `finally` sees them.
 * Recursion that is too deep is the panic `stack overflow (infinite recursion?)`, not a `RecursionError`. Release builds for native and wasm turn simple recursion into loops, so there
   `def f(n): return f(n + 1)` runs for ever; `--debug` shows the mistake.
@@ -934,7 +937,7 @@ The compiler finds the test classes of the module that calls `unittest.main()`. 
 ### 8.11 Numbers
 
 * `math`: all functions of Python, and `clamp lerp is_prime ...`. Outside the domain of a function the result is nan or an infinity, as for `/` on floats: `math.sqrt(-1.0)` is nan, `math.log(0.0)` is
-  -inf, `math.exp(1000.0)` is inf; only the functions for whole numbers and lists raise `ValueError` or `OverflowError`. The last digits of `cbrt` may differ from Python's.
+  -inf, `math.exp(1000.0)` is inf. Inside a `try` that waits for it they raise `ValueError` or `OverflowError` (section 7); the functions for whole numbers and lists do so everywhere. The last digits of `cbrt` may differ from Python's.
 * Complex numbers: `3 + 4j`, `complex(3, 4)`, `complex("3+4j")`, with `+ - * / **`, `==`, `abs`, `real`, `imag`, `conjugate()` and the format specs of Python (3.13). They have no order. A variable that
   starts as `z = 0` is complex if it gets a complex number later, and prints as `0j` then; so is every element of `[1, 2j]`. `cmath` has all functions of Python and raises its errors:
   `cmath.sqrt(-1)` is `1j`, `cmath.log(0)` a `ValueError`.
@@ -1034,7 +1037,7 @@ the program with status 1. `run` as an expression (`x = asyncio.run(f())`) raise
 ## 9. Built-in functions and methods
 
 `print(a, b, sep=" ", end="\n")` (also `cetak x` / `print x` without parentheses), `eprint(...)`, `input(prompt="") -> str` (`EOFError` at the end of the input),
-`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ValueError with the text of Python; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
+`len`, `str`, `repr`, `int(x)` (from a number: truncates; from str: raises ValueError with the text of Python; infinities give the largest or smallest int and nan gives 0, also in `round`, `floor` and `ceil`, but see section 7 for `try`; only the digits 0 to 9 count, also for `Decimal` and `Fraction`), `int(text, base)` (2 to 36, or 0 for the prefix in the text), `float(x)`, `bool(x)`, `i32(x)` ... (wraps), `abs`, `min`, `max`
 (2+ arguments or an iterable; `key=`, `default=`), `sum(xs, start=0)`, `round(x) -> int` (ties to even), `round(x, n)` (a float; an int stays an int), `floor`/`ceil -> int`, `pow(a, b)`, `pow(a, b, mod)`, `divmod`, `sorted(iterable, key=, reverse=)` (a key may be an optional: none comes first),
 `reversed(list)`, `list(iterable)`, `set(iterable)`, `dict(list of pairs)`, `dict(a=1, b=2)`, `range`, `enumerate(xs, start=0)`, `zip` (up to 5 iterables, `strict=true`), `map(f, xs)` (up to 3 iterables), `filter(f, xs)`, `filter(none, xs)` (outside `for`: lists, or generators if an argument is one), `iter(x)`, `next(it)`, `any`, `all`, `ord`, `chr`, `hex`, `bin`, `hash` (of ints and whole floats as in Python; the hash of a text is the same in every run), `id`, `ascii`, `callable(x)` (known when the program is compiled),
 `type(x) -> str`, `args() -> list[str]`, `exit(code=0)`, `panic(msg)`, `read_file(path)`, `write_file(path, text)`, `append_file(path, text)`, `file_exists(path)`.
@@ -1056,7 +1059,7 @@ where `bytes` are expected; text is not converted. There is no `%` for bytes and
 first -> T? last -> T? find(f) -> T? sum min max slice swap reserve is_empty`. `sort` is stable.
 
 **dict**: `get(k) -> V?`, `get(k, default)`, `keys values items pop(k) -> V` (a missing key is an error, as with `d[k]`) `pop(k, default)` `setdefault update clear copy contains remove(k) -> bool is_empty`; `dict.fromkeys(keys, value=none)`.
-**set**: `add remove(x) -> bool discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
+**set**: `add remove` (a missing element is an error, as in Python; `discard` ignores it) `discard union intersection difference symmetric_difference issubset issuperset update intersection_update difference_update
 symmetric_difference_update clear copy contains is_empty` (`union`, `intersection` and `update` take any number of sets), operators `| & - ^`.
 **numbers**: `x.abs()`, `x.to_str()`, `clamp(lo, hi)`; int: `bit_count()`, `bit_length()`, `as_integer_ratio()`; float: `is_integer()`, `as_integer_ratio()`, `hex()`, `float.fromhex(text)`.
 

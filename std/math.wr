@@ -1,4 +1,5 @@
-# Mathematical functions. Results outside the domain are nan or inf as in IEEE 754, not errors.
+# Mathematical functions. Results outside the domain are nan or inf as in IEEE 754; inside a `try` that waits for it they
+# raise the error of Python, see `raising.rs`.
 
 const pi = 3.141592653589793
 const e = 2.718281828459045
@@ -6,7 +7,14 @@ const tau = 6.283185307179586
 const inf = 1.0 / 0.0
 const nan = inf - inf
 
-def sqrt(x: float) -> float: return __sqrt(x)
+def _no_domain():
+    if __raises_value(): __stop_value("math domain error")
+def _no_range():
+    if __raises_overflow(): __stop_overflow("math range error")
+
+def sqrt(x: float) -> float:
+    if __raises_value() and x < 0.0: _no_domain()
+    return __sqrt(x)
 def cbrt(x: float) -> float:
     if x == 0.0 or x - x != 0.0:
         return x
@@ -16,9 +24,15 @@ def cbrt(x: float) -> float:
     cube, b = _exact_product(square, r)
     y = r - ((cube - __abs(x)) + b + a * r) / (3.0 * square)
     return -y if x < 0.0 else y
-def exp(x: float) -> float: return __exp(x)
-def log(x: float) -> float: return __log(x)
+def exp(x: float) -> float:
+    if __raises_overflow() and x > 709.782712893384 and x != inf: _no_range()
+    return __exp(x)
+def log(x: float) -> float:
+    if __raises_value() and x <= 0.0: _no_domain()
+    return __log(x)
 def log(x: float, base: float) -> float:
+    if __raises_value() and (x <= 0.0 or base <= 0.0): _no_domain()
+    if __raises_zero() and base == 1.0: __stop_zero("float division by zero")
     if base == 2.0:
         return __log2(x)
     if base == 10.0:
@@ -26,6 +40,7 @@ def log(x: float, base: float) -> float:
     return __log(x) / __log(base)
 # log(1 + x), exact for small x too: the method of the C library.
 def log1p(x: float) -> float:
+    if __raises_value() and x <= -1.0: _no_domain()
     if x < 1e-9 and x > -1e-9:
         return x - x * x * 0.5
     if x <= -1.0 or x - x != 0.0:
@@ -55,6 +70,7 @@ def log1p(x: float) -> float:
     return k * 0.6931471803691238 - ((half - (s * (half + r) + (k * 1.9082149292705877e-10 + c))) - f)
 # exp(x) - 1, exact for small x too: the method of the C library.
 def expm1(x: float) -> float:
+    if __raises_overflow() and x > 709.782712893384 and x != inf: _no_range()
     if x - x != 0.0 or __abs(x) < 1e-17:
         return -1.0 if x == -inf else x
     if __abs(x) > 38.0:
@@ -82,16 +98,40 @@ def expm1(x: float) -> float:
     if k < -1:
         return (1.0 - (e - y)) * p - 1.0
     return (1.0 - 1.0 / p - (e - y)) * p if k < 20 else (y - (e + 1.0 / p) + 1.0) * p
-def exp2(x: float) -> float: return __pow(2.0, x)
-def log2(x: float) -> float: return __log2(x)
-def log10(x: float) -> float: return __log10(x)
-def pow(x: float, y: float) -> float: return __pow(x, y)
+def exp2(x: float) -> float:
+    if __raises_overflow() and x >= 1024.0 and x != inf: _no_range()
+    return __pow(2.0, x)
+def log2(x: float) -> float:
+    if __raises_value() and x <= 0.0: _no_domain()
+    return __log2(x)
+def log10(x: float) -> float:
+    if __raises_value() and x <= 0.0: _no_domain()
+    return __log10(x)
+def pow(x: float, y: float) -> float:
+    if __raises_value() or __raises_overflow(): return _tested_pow(x, y)
+    return __pow(x, y)
+def _tested_pow(x: float, y: float) -> float:
+    r = __pow(x, y)
+    if r - r != 0.0 and x - x == 0.0 and y - y == 0.0:
+        if x == 0.0 or r != r: _no_domain()
+        else: _no_range()
+    return r
 
-def sin(x: float) -> float: return __sin(x)
-def cos(x: float) -> float: return __cos(x)
-def tan(x: float) -> float: return __tan(x)
-def asin(x: float) -> float: return __asin(x)
-def acos(x: float) -> float: return __acos(x)
+def sin(x: float) -> float:
+    if __raises_value() and isinf(x): _no_domain()
+    return __sin(x)
+def cos(x: float) -> float:
+    if __raises_value() and isinf(x): _no_domain()
+    return __cos(x)
+def tan(x: float) -> float:
+    if __raises_value() and isinf(x): _no_domain()
+    return __tan(x)
+def asin(x: float) -> float:
+    if __raises_value() and __abs(x) > 1.0: _no_domain()
+    return __asin(x)
+def acos(x: float) -> float:
+    if __raises_value() and __abs(x) > 1.0: _no_domain()
+    return __acos(x)
 def atan(x: float) -> float: return __atan(x)
 def atan2(y: float, x: float) -> float: return __atan2(y, x)
 def asinh(x: float) -> float:
@@ -103,6 +143,7 @@ def asinh(x: float) -> float:
         else log1p(a + t / (1.0 + __sqrt(1.0 + t))))
     return -r if x < 0.0 else r
 def acosh(x: float) -> float:
+    if __raises_value() and x < 1.0: _no_domain()
     if x > 268435456.0:
         return __log(x) + 0.6931471805599453
     if x > 2.0:
@@ -111,13 +152,18 @@ def acosh(x: float) -> float:
     return log1p(t + __sqrt(2.0 * t + t * t))
 def atanh(x: float) -> float:
     a = __abs(x)
+    if __raises_value() and a >= 1.0: _no_domain()
     if a < 3.7e-9:
         return x
     t = a + a
     r = 0.5 * log1p(t + t * a / (1.0 - a) if a < 0.5 else t / (1.0 - a))
     return -r if x < 0.0 else r
-def sinh(x: float) -> float: return __sinh(x)
-def cosh(x: float) -> float: return __cosh(x)
+def sinh(x: float) -> float:
+    if __raises_overflow() and __abs(x) > 710.4758600739439 and isfinite(x): _no_range()
+    return __sinh(x)
+def cosh(x: float) -> float:
+    if __raises_overflow() and __abs(x) > 710.4758600739439 and isfinite(x): _no_range()
+    return __cosh(x)
 def tanh(x: float) -> float: return __tanh(x)
 
 def degrees(x: float) -> float: return x * (180.0 / pi)
@@ -153,6 +199,7 @@ def modf(x: float) -> (float, float):
     return (copysign(x - whole, x), whole)
 # Remainder with the sign of x, like C.
 def fmod(x: float, y: float) -> float:
+    if __raises_value() and (isinf(x) and y == y or y == 0.0 and x == x): _no_domain()
     if y - y != 0.0 and y == y and x - x == 0.0:
         return x
     return copysign(__abs(x) % __abs(y), x)
@@ -212,6 +259,7 @@ def copysign(x: float, y: float) -> float:
 
 # x - n * y for the nearest integer n, of two the even one
 def remainder(x: float, y: float) -> float:
+    if __raises_value() and (isinf(x) and y == y or y == 0.0 and x == x): _no_domain()
     if x != x or y != y or isinf(x) or y == 0.0:
         return nan
     if isinf(y):
@@ -280,6 +328,13 @@ def frexp(x: float) -> (float, int):
 
 # x * 2**i
 def ldexp(x: float, i: int) -> float:
+    if __raises_overflow(): return _tested_ldexp(x, i)
+    return _shifted(x, i)
+def _tested_ldexp(x: float, i: int) -> float:
+    r = _shifted(x, i)
+    if isinf(r) and isfinite(x): _no_range()
+    return r
+def _shifted(x: float, i: int) -> float:
     var r = x
     var e = i
     while e > 1000 and r - r == 0.0 and r != 0.0:
@@ -406,12 +461,16 @@ def _polynomial(x: float, a: float, b: float, c: float, d: float = 0.0, e: float
     return a + x * b + x2 * (c + x * d) + x4 * (e + x * f) + x4 * x2 * (g + x * h) + x4 * x4 * i
 
 def gamma(x: float) -> float:
+    if __raises_overflow() and x > 171.6243769563027 and x != inf: _no_range()
     if x - x != 0.0:
+        if x < 0.0: _no_domain()
         return x if x > 0.0 else nan
     if x == 0.0:
+        _no_domain()
         return copysign(inf, x)
     whole = __floor(x) == x
     if whole and x < 0.0:
+        _no_domain()
         return nan
     if whole and x <= 23.0:
         var r = 1.0
@@ -445,6 +504,7 @@ def lgamma(x: float) -> float:
     if x - x != 0.0:
         return x * x
     if __floor(x) == x and x <= 2.0:
+        if x <= 0.0: _no_domain()
         return inf if x <= 0.0 else 0.0
     a = __abs(x)
     if a < 1e-20:

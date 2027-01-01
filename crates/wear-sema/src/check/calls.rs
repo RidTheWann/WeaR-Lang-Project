@@ -2803,6 +2803,7 @@ impl<'a> Checker<'a> {
                 return self.collect_list(&mut src, span);
             }
             Bi::Args => (&[], format!("{name}() -> list[str]")),
+            Bi::Raises(_) => (&[], format!("{name}() -> bool")),
             Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
             Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
             Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
@@ -2866,6 +2867,7 @@ impl<'a> Checker<'a> {
                 let x = self.to_str(x);
                 builtin(Builtin::Panic, vec![x], NEVER, span)
             }
+            Bi::Raises(kind) => TExpr::new(TK::Raises(kind), BOOL, span),
             Bi::Stop(kind) => {
                 let x = arg.map_or(TExpr::error(span), |a| self.av(&a, Some(STR)));
                 TExpr::new(TK::Stop(kind, x.boxed()), NEVER, span)

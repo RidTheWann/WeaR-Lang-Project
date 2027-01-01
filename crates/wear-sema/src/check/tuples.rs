@@ -180,6 +180,11 @@ impl<'a> Checker<'a> {
         let (s, i) = self.hoist(i, "i");
         out.extend(s);
         let n = items.len() as i128;
+        let (low, high) = (binary(Op2::Lt, i.clone(), int_lit(-n, span)), binary(Op2::Ge, i.clone(), int_lit(n, span)));
+        let test = and(TExpr::new(TK::Raises(Stop::Index), BOOL, span), or(low, high));
+        let text = str_lit("tuple index out of range", span);
+        let stop = TStmt { kind: TS::Expr(TExpr::new(TK::Stop(Stop::Index, text.boxed()), NEVER, span)), span };
+        out.push(TStmt { kind: TS::If(test, vec![stop], vec![]), span });
         let list = self.t.list(elem);
         // Reached only by an index that is out of range, or if there are too many parts to test.
         let all = TExpr::new(TK::ListLit(items.clone()), list, span);

@@ -661,7 +661,7 @@ impl<'a> Checker<'a> {
             };
             let r = match small {
                 Some(n) => self.repeat_mul(a, n, span),
-                None => builtin(Builtin::Pow, vec![a, b], FLOAT, span),
+                None => self.prelude_call("__power", vec![a, b], span),
             };
             return if f32s { self.cast(r, F32) } else { r };
         }
