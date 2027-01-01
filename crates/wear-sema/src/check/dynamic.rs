@@ -312,7 +312,7 @@ impl<'a> Checker<'a> {
 
     /// `p: Player = state["player"]`, `f: Callable = state["on_win"]`
     fn reads_thing(&mut self, to: Ty) -> bool {
-        if self.cxr().env.is_std || self.strict {
+        if self.cxr().env.is_std && !self.calls_any || self.strict {
             return false;
         }
         match self.t.get(to) {

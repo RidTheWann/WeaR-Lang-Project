@@ -1,0 +1,8 @@
+true true false true true
+1 9 6.5
+1.5 -1/2 3 false (5, 2) 3
+true true true false
+20.99 4
+3.5
+zero: division by zero
+type: unsupported operand type(s) for /: 'str' and 'int'

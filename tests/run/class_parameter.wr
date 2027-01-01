@@ -1,0 +1,36 @@
+# type[T] as the type of a parameter tells T
+from dataclasses import dataclass, replace
+from typing import Generic, TypeVar
+T = TypeVar("T")
+@dataclass
+class User:
+    id: int = 0
+    name: str = ""
+@dataclass
+class Order:
+    id: int = 0
+    total: float = 0
+class Table(Generic[T]):
+    def __init__(self, kind: type[T]):
+        self.kind = kind
+        self.rows: dict[int, T] = {}
+        self.next_id = 1
+    def add(self, **values) -> T:
+        row = self.kind(id=self.next_id, **values)
+        self.next_id += 1
+        self.rows[row.id] = row
+        return row
+    def get(self, id) -> T: return self.rows[id]
+    def update(self, id, **changes) -> T:
+        new = replace(self.get(id), **changes)
+        self.rows[id] = new
+        return new
+users = Table(User)
+orders = Table(Order)
+u = users.add(name="Ann")
+users.add(name="Bob")
+print(u, u.name.upper(), users.rows)
+print(orders.add(total=2.5), orders.kind.__name__)
+print(users.update(1, name="Zed"), users.get(1).name)
+xs = [User(1, "Zed"), User(2, "Bob")]
+print(list(users.rows.values()) == xs, xs == list(users.rows.values()))

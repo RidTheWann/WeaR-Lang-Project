@@ -238,7 +238,7 @@ impl<'a> Checker<'a> {
                     out.push(TStmt { kind: TS::If(is(self, &key, n), vec![give(x)], vec![]), span });
                 }
                 if let TK::Var(v) = o.kind {
-                    for n in &own.methods {
+                    for n in own.methods.iter().filter(|n| &***n != "__init__") {
                         let before = self.moment();
                         let x = self.any_function(LamSrc::Any(AnyFn::Method(v, n.clone())), span);
                         if self.failed_since(&before) {
@@ -266,6 +266,10 @@ impl<'a> Checker<'a> {
                 let frozen = !past && matches!(self.t.get(o.ty), TyK::Nom(d, _) if self.d.ty(d).frozen);
                 let names: Vec<Name> = own.fields.iter().map(|f| f.1.clone()).chain(own.properties.iter().cloned()).collect();
                 for n in &names {
+                    // The value must not be the one that tells the type of the field.
+                    if own.fields.iter().any(|f| f.1 == *n && self.t.has_vars(f.2) && self.put_off(f.2, span)) {
+                        continue;
+                    }
                     let ss = if frozen {
                         vec![st(self.json_call("__is_fixed_attr", vec![kind.clone(), key.clone()], span))]
                     } else {

@@ -135,6 +135,8 @@ pub const PYTHON_NAMES: &[&str] = &[
     "Annotated",
     "asdict",
     "astuple",
+    "fields",
+    "is_dataclass",
     "replace",
     "cache",
     "cached_property",
@@ -1098,6 +1100,8 @@ impl Pass<'_> {
                 Some("replace") => callee.kind = ExprKind::Name("__replace".into()),
                 Some("asdict") => callee.kind = ExprKind::Name("__asdict".into()),
                 Some("astuple") => callee.kind = ExprKind::Name("__astuple".into()),
+                Some("fields") => callee.kind = ExprKind::Name("__fields".into()),
+                Some("is_dataclass") => callee.kind = ExprKind::Name("__is_dataclass".into()),
                 _ => {}
             }
         }

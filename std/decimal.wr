@@ -176,7 +176,7 @@ struct Decimal:
             d = _of_float(value)
         elif value is bool:
             d = _small(0, int(value), 0)
-        elif __has_method(value, "bit_count"):
+        elif __has_method(value, "bit_count") and not __has_method(value, "__as_text"):
             d = _of_int(int(value))
         elif __has_method(value, "__as_text"):
             # A value from JSON

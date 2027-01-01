@@ -54,6 +54,8 @@ pub enum Bi {
     DataReplace,
     DataDict,
     DataTuple,
+    DataFields,
+    IsData,
     /// Library: `__clone`, `__parts` and `__refill` of the module `copy`.
     Clone,
     /// Library: an object as one of the first class above its own.
@@ -127,6 +129,8 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     ("__replace", Bi::DataReplace),
     ("__asdict", Bi::DataDict),
     ("__astuple", Bi::DataTuple),
+    ("__fields", Bi::DataFields),
+    ("__is_dataclass", Bi::IsData),
     ("__clone", Bi::Clone),
     ("__top", Bi::Top),
     ("__class_of_all", Bi::ClassOfAll),

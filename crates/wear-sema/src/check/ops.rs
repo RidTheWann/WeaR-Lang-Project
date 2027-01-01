@@ -1080,7 +1080,14 @@ impl<'a> Checker<'a> {
         let (a, b) = self.ints_and_floats(a, b);
         let (a, b) = if equality { self.with_none(a, b) } else { (a, b) };
         let mark = self.t.mark();
-        let Some(common) = self.join_types(a.ty, b.ty) else {
+        let mut common = self.join_types(a.ty, b.ty);
+        if common.is_none() && equality && !self.strict && self.mentions_json(a.ty) != self.mentions_json(b.ty) {
+            // `users == rows` with a `list[User]` and a `list[Json]`
+            self.t.rollback(mark);
+            let holds = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::List(_) | TyK::Dict(..) | TyK::Set(_) | TyK::Tuple(_));
+            common = self.mixed_type().filter(|_| holds(self, a.ty) && holds(self, b.ty));
+        }
+        let Some(common) = common else {
             self.t.rollback(mark);
             let (x, y) = (self.show(a.ty), self.show(b.ty));
             let mut d = Diag::error(

@@ -1,4 +1,4 @@
-//! `dataclasses.replace(x, a=1)`, `asdict(x)` and `astuple(x)`. They work on the fields of the type of `x`.
+//! `dataclasses.replace(x, a=1)`, `asdict(x)`, `astuple(x)`, `fields(x)` and `is_dataclass(x)`. They work on the fields of the type of `x`.
 
 use super::calls::{Av, CallArg};
 use super::exprs::*;
@@ -21,7 +21,8 @@ impl<'a> Checker<'a> {
             self.check_only(args);
             return None;
         }
-        if !self.may_be_data(ty) {
+        let any = matches!(name, "asdict" | "fields") && self.is_json(ty);
+        if !any && !self.may_be_data(ty) {
             self.check_only(args);
             let shown = self.show(ty);
             self.diag(
@@ -31,6 +32,68 @@ impl<'a> Checker<'a> {
             return None;
         }
         Some(if x.is_simple() { (vec![], TExpr { ty, ..x }) } else { self.hoist(TExpr { ty, ..x }, "x") })
+    }
+
+    /// `fields(User)`: the class itself.
+    fn class_named(&mut self, args: &[CallArg<'a>]) -> Option<Ty> {
+        let [CallArg { name: None, value: Av::E(e) }] = args else { return None };
+        let d = self.static_entry(e)?.ty?;
+        Some(self.open_type(d, None, e.span))
+    }
+
+    /// `fields(User)` and `fields(user)`: objects with the name and the type of each field.
+    pub(super) fn field_list(&mut self, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
+        if let Some(ty) = self.class_named(&args).filter(|t| self.may_be_data(*t)) {
+            return self.fields_of_class(ty, span);
+        }
+        let Some((setup, x)) = self.data_object("fields", &mut args, span) else { return TExpr::error(span) };
+        if self.is_json(x.ty) {
+            return block(setup, self.method_call_typed(x, "__fields", vec![], span));
+        }
+        let r = self.by_data_class(x, "fields", false, span, |s, x, _| s.fields_of_class(x.ty, span));
+        block(setup, r)
+    }
+
+    fn fields_of_class(&mut self, ty: Ty, span: Span) -> TExpr {
+        let (mut names, mut types) = (vec![], vec![]);
+        for (n, t) in self.data_fields(ty) {
+            names.push(str_lit(&n, span));
+            let t = self.concrete(t);
+            let shown = self.show(t);
+            types.push(str_lit(&shown, span));
+        }
+        let texts = self.t.list(STR);
+        let list = |xs| TExpr::new(TK::ListLit(xs), texts, span);
+        self.prelude_call("__field_list", vec![list(names), list(types)], span)
+    }
+
+    /// `is_dataclass(x)` for a class or an object.
+    pub(super) fn data_test(&mut self, e: &'a ast::Expr, span: Span) -> Cond {
+        let is_data = |s: &mut Self, t: Ty| s.find_method(t, "__is_data", Some(0)).is_some();
+        if let Some(d) = self.static_entry(e).and_then(|en| en.ty) {
+            let ty = self.open_type(d, None, e.span);
+            let known = is_data(self, ty);
+            return self.known_test(boolean(known, span), known, span);
+        }
+        let x = self.expr(e, None);
+        let ty = self.concrete(x.ty);
+        let here = self.cxr().flow.clone();
+        let open = |expr| Cond { expr, yes: here.clone(), no: here.clone(), known: None };
+        if self.t.open_var(ty).is_some() && self.put_off(ty, e.span) {
+            return open(boolean(false, span));
+        }
+        if self.is_json(ty) {
+            return open(self.method_call_typed(x, "__holds_data", vec![], span));
+        }
+        let kinds = self.data_kinds(ty, false);
+        let mut made: Vec<(Ty, TExpr)> = kinds.iter().map(|t| (*t, boolean(is_data(self, *t), span))).collect();
+        let (_, base) = made.remove(0);
+        if made.is_empty() {
+            let known = is_data(self, ty);
+            return self.known_test(x, known, span);
+        }
+        let (setup, x) = self.hoist(TExpr { ty, ..x }, "x");
+        open(self.choose_by_class(setup, x, made, base, span))
     }
 
     /// The fields a data class knows as such: with a type, and not those of a base class that is no
@@ -49,7 +112,7 @@ impl<'a> Checker<'a> {
         all.into_iter().filter(|f| known.contains(&&f.0)).map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect()
     }
 
-    fn one_object(&mut self, name: &str, span: Span) {
+    pub(super) fn one_object(&mut self, name: &str, span: Span) {
         let (en, id) = if name == "replace" {
             ("; new values are written with their names, for example `x=1`", "; nilai baru ditulis dengan namanya, misalnya `x=1`")
         } else {
@@ -230,6 +293,10 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             }
         };
+        if self.is_json(x.ty) {
+            let all = self.method_call_typed(x, "__as_data", vec![], span);
+            return block(setup, all);
+        }
         let r = self.by_data_class(x, name, false, span, |s, x, common| s.fields_as_dict(x, each.as_ref(), wanted, common, span));
         block(setup, r)
     }
