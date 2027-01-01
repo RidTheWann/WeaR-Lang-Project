@@ -89,18 +89,24 @@ pub fn once(b: &mut Block) {
     let mut enums: HashSet<Name> = HashSet::new();
     // Names that the program defines further down: `right = Right()` above `class Right` cannot be made yet.
     let mut below: Vec<Name> = b.iter().rev().filter_map(defined).collect();
+    // Classes with such a value: their objects cannot be made yet either.
+    let mut waiting: Vec<Name> = vec![];
     for s in b {
         let own_name = defined(s);
-        let before = |e: &Expr, below: &[Name]| !below.iter().any(|n| scan::mentions(e, n) && (own_name.as_ref() != Some(n) || !only_attrs(e, n)));
+        let before = |e: &Expr| !below.iter().chain(&waiting).any(|n| scan::mentions(e, n) && (own_name.as_ref() != Some(n) || !only_attrs(e, n)));
         let StmtKind::Class(c) = &mut s.kind else {
             below.truncate(below.len() - usize::from(own_name.is_some()));
             continue;
         };
         let last = |t: &TypeExpr| if let TypeExprKind::Name { path, .. } = &t.kind { path.last().map(|n| n.name.clone()) } else { None };
         let own = |f: &FieldDef| f.ty.as_ref().is_none_or(|t| !names_any(t, &c.generics) && !is_class_var(t));
-        let part = |f: &FieldDef| f.default.as_ref().and_then(|e| known.part(e)).is_some_and(|(e, _)| before(e, &below));
-        let mut found: Vec<usize> = (0..c.fields.len()).filter(|i| own(&c.fields[*i]) && part(&c.fields[*i])).collect();
+        let part = |f: &FieldDef| f.default.as_ref().and_then(|e| known.part(e)).map(|(e, _)| before(e));
+        let waits = c.fields.iter().any(|f| part(f) == Some(false));
+        let mut found: Vec<usize> = (0..c.fields.len()).filter(|i| own(&c.fields[*i]) && part(&c.fields[*i]) == Some(true)).collect();
         below.pop();
+        if waits {
+            waiting.extend(own_name);
+        }
         if c.bases().filter_map(last).any(|n| n.ends_with("Enum") || n.ends_with("Flag") || enums.contains(&n)) {
             enums.insert(c.name.name.clone());
             found.clear();

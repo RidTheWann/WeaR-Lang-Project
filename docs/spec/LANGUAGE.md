@@ -508,7 +508,8 @@ enum Shape:
 * Without `__init__`, a class or struct gets a constructor with one parameter per field in order (base fields first),
   using the defaults. `Dog("Rex")` calls `__init__`; there is no `new`.
 * The names of a class body may be used further down in it: `SIZE = LIMIT * 2`, `def f(self, n=SIZE)`. In `width = width + 1` the second `width` is the one outside of
-  the class. Every new object evaluates the defaults of its fields, so `next = Node()` in the body of `Node` is an error. `__slots__` is accepted and means nothing.
+  the class. A value there is computed once, where the class is defined, as in Python (`size = limit * 2`, `_ids = itertools.count()`), and every object starts with it; only a list, dict or set behind a type
+  (`items: list[int] = []`) and a value that uses something defined further down are made for every object, so `next = Node()` in the body of `Node` is an error. `__slots__` is accepted and means nothing.
 * The type of a field without annotation is the type of its default or of the first value assigned in `__init__`, possibly from the
   arguments of the first constructor call. `sound = "woof"` in a subclass gives an inherited field another default there.
 * Every field must have a value when `__init__` ends. Fields of number, bool, str, list, dict, set and optional type
@@ -558,7 +559,7 @@ enum Shape:
   `name == "size"`, `name.startswith("_")` and `name in FIELDS` are known then, and `return getattr(self._target, name)` hands every attribute on with its own type and every method with
   its parameters. `hasattr(x, "name")` and `getattr(x, "name", default)` ask `__getattr__`. A name that `self._target` does not have raises an `AttributeError`
   where `hasattr`, a default or an `except` waits for it, elsewhere it is an error of the compiler. Whether a field has been set before cannot be found out: `hasattr(self, name)` in `__setattr__` is an error.
-* `__rmul__ = __mul__` in a class body gives a method of the same class a second name.
+* `__rmul__ = __mul__` in a class body gives a method of the same class a second name, and `__repr__ = lambda self: ...` or `area = lambda self, k=2: ...` is a method.
 * `int(x)` and `float(x)` call `__int__` and `__float__`; `xs[x]` and `range(x)` call `__index__`. A static method `__from__(value)` lets a type accept values of other types wherever it is
   expected: they are converted with it.
 * `__del__` runs exactly when the last reference disappears (native and wasm). JavaScript never calls it.
