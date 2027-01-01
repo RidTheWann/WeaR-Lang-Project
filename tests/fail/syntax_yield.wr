@@ -1,0 +1,2 @@
+def b(): print((yield 2))
+yield 3  # error: `yield` outside a function

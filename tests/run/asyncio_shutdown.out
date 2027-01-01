@@ -1,0 +1,22 @@
+Task-1 true
+2 ['w-a', 'w-b']
+a stopping
+b stopping
+a stopped
+b stopped
+2 true
+x stopping
+x stopped
+true true 1
+y result
+z stopping
+z stopped
+1 true
+true ValueError('oops')
+again oops
+no limit
+inside
+out custom
+5
+v
+v v

@@ -1,0 +1,8 @@
+# `{x=}` shows texts with their quotes, and `print(range(3))` the range.
+def f(name, n):
+    print(f"{name=} {n=} {n + 1=} {name!r} {n=:>4} {name=!s}")
+f("ann", 3)
+d = {"a": 1.0}
+print(f"{d=} {d['a']=}")
+print(range(3), range(1, 10, 2), str(range(2, 5)))
+print(f"{range(2, 9, 3)}", sum(range(4)), [*range(2)])

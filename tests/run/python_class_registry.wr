@@ -1,0 +1,47 @@
+class Registry:
+    _items = {}
+
+    @classmethod
+    def register(cls, name):
+        def deco(klass):
+            cls._items[name] = klass
+            return klass
+        return deco
+
+    @classmethod
+    def create(cls, name, *args):
+        if name not in cls._items:
+            raise KeyError(f"no plugin {name}")
+        return cls._items[name](*args)
+
+
+class Plugin:
+    def run(self, x):
+        raise NotImplementedError
+
+
+@Registry.register("double")
+class Double(Plugin):
+    def run(self, x):
+        return x * 2
+
+
+@Registry.register("half")
+class Half(Plugin):
+    def run(self, x):
+        return x / 2
+
+
+@Registry.register("text")
+class Text(Plugin):
+    def run(self, x):
+        return f"<{x}>"
+
+
+for name in ["double", "half", "text", "nope"]:
+    try:
+        p = Registry.create(name)
+        print(name, p.run(10), isinstance(p, Plugin))
+    except KeyError as e:
+        print("error:", e)
+print(sorted(Registry._items))

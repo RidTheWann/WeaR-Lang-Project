@@ -1,0 +1,29 @@
+# Stacked decorators with arguments that keep a function: the order of the calls and the names
+T = {}
+def tag(k, *more):
+    print("tag", k)
+    def deco(f):
+        print("deco", k, f.__name__)
+        T[k] = f
+        return f
+    return deco
+def plain(f): print("plain", f.__name__); T["p"] = f; return f
+@tag("a")
+@plain
+@tag("b", 1)
+def f(x, y=2): return x + y
+@tag("c")
+@tag("d")
+def g(*xs): return xs
+print([h(1) for h in T.values()], T["a"](1, y=5), T["d"](1, 2))
+class K:
+    @tag("m")
+    @tag("n")
+    def m(self, z=3): return z
+print(K().m(), T["m"](K(), 4))
+def local():
+    @tag("e")
+    @tag("f")
+    def h(x=1): return x
+    return h() + T["f"](2)
+print(local())

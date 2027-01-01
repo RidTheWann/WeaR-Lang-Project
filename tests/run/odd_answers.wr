@@ -1,0 +1,17 @@
+# in with a result that is no bool, 2 < object, setattr in a lambda
+class T:
+    def __init__(self, d): self.d = d
+    def __contains__(self, k): return self.d.get(k)
+print("a" in T({"a": 1}), "b" in T({"a": 0}), "a" not in T({"a": 0}))
+class N:
+    def __init__(self, v): self.v = v
+    def __lt__(self, o): return self.v < o
+    def __gt__(self, o): return self.v > o
+    def __ge__(self, o): return self.v >= o
+    def __eq__(self, o): return self.v == o
+a = N(3)
+print(a < 4, a == 3, 2 < a, 3 == a, 9 > a, 1 > a, 3 <= a, 4 <= a)
+class Ctx:
+    def __init__(self): self.retries = 0
+def run(f, c): f(c); return c.retries
+print(run(lambda c: setattr(c, "retries", 7), Ctx()))

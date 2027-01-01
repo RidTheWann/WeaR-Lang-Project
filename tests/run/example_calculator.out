@@ -1,0 +1,10 @@
+1 + 2 * 3 = 7
+2 ^ 3 ^ 2 = 512
+-2 ^ 2 = -4
+r = 2.5 = 2.5
+pi * r ^ 2 = 19.63495408
+sqrt(16) + abs(-3) = 7
+(1 + 2   <- ParseError: missing ')'
+4 / 0   <- ZeroDivisionError: division by zero
+2 $ 3   <- ParseError: unexpected character '$'
+speed * 2   <- ValueError: unknown variable 'speed'

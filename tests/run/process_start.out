@@ -1,0 +1,16 @@
+Process-1 false none none
+hello Ana 0
+hello Ana 1
+false 0 true
+0
+3
+255
+Process-5 1
+[1] 4
+['counting-5', '10']
+counting-5 0
+['inner'] ['outer', '0']
+MainProcess 0
+AssertionError: cannot start a process twice
+AssertionError: can only join a started process
+hello late 0

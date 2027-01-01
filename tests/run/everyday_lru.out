@@ -1,0 +1,14 @@
+1
+evict 2
+-1
+evict 1
+-1 3 4
+LRUCache(3: 3, 4: 4) 2 true false
+hits: 3 misses: 2
+miss one ['one']
+miss two ['two', 'one']
+miss three ['three', 'two', 'one']
+hit  one ['one', 'three', 'two']
+miss four ['four', 'one', 'three']
+miss five ['five', 'four', 'one']
+hit  one ['one', 'five', 'four']

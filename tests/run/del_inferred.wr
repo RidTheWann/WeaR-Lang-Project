@@ -1,0 +1,25 @@
+# The element type of the class is known only after the object was made.
+class Kept[T]:
+    items: list[T] = []
+    name: str
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def put(self, x: T):
+        self.items.append(x)
+
+    def __del__(self):
+        print(self.name, "had", self.items)
+
+class More[T](Kept[T]): pass
+
+def work():
+    a = Kept("a")
+    b = More("b")
+    a.put(1)
+    b.put("x")
+    print("full")
+
+work()
+print("done")

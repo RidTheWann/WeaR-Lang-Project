@@ -1,0 +1,79 @@
+# Closures that keep state, parameters with defaults, functions that make functions.
+def make_counter():
+    count = 0
+    def inc(by):
+        count += by
+        return count
+    def reset():
+        nonlocal count
+        count = 0
+    return inc, reset
+inc, reset = make_counter()
+inc(1)
+inc(5)
+print(inc(1))
+reset()
+print(inc(1))
+def memoize(f):
+    cache = {}
+    def wrapper(n):
+        if n not in cache:
+            print("compute", n)
+            cache[n] = f(n)
+        return cache[n]
+    return wrapper
+fast = memoize(lambda n: n * n)
+print(fast(4), fast(4), fast(5))
+# A default is evaluated once, when the lambda is created.
+adders = []
+for i in range(3):
+    adders.append(lambda x, i=i: x + i)
+print([f(10) for f in adders])
+late = []
+for name in ["a", "b"]:
+    late.append(lambda greeting, name=name: greeting + " " + name)
+print([f("hi") for f in late])
+def curry(f):
+    return lambda a: lambda b: f(a, b)
+print(curry(lambda a, b: a * b)(3)(4), curry(lambda a, b: a + b)("x")("y"))
+def apply_n(f, n, x):
+    for _ in range(n):
+        x = f(x)
+    return x
+print(apply_n(lambda v: v * 2, 5, 1), apply_n(lambda s: s + "!", 3, "hey"))
+handlers = {}
+def on(name):
+    def register(f):
+        handlers[name] = f
+        return f
+    return register
+on("double")(lambda x: x * 2)
+on("negate")(lambda x: -x)
+for name in sorted(handlers):
+    print(name, handlers[name](21))
+def account(balance):
+    history = []
+    def deposit(x):
+        balance += x
+        history.append(("deposit", x))
+        return balance
+    def withdraw(x):
+        if x > balance:
+            return none
+        balance -= x
+        history.append(("withdraw", x))
+        return balance
+    def show():
+        return history
+    return deposit, withdraw, show
+deposit, withdraw, show = account(100)
+print(deposit(50), withdraw(500), withdraw(30), show())
+def fib_gen():
+    a, b = 0, 1
+    def step():
+        r = a
+        a, b = b, a + b
+        return r
+    return step
+step = fib_gen()
+print([step() for _ in range(10)])

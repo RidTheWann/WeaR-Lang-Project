@@ -1,0 +1,39 @@
+# Loop variables in `except`, and in lambdas made outside of the loop
+words = ["1", "x", "2"]
+try:
+    for w in words:
+        print(int(w))
+except ValueError:
+    print("bad word", w)
+def first_bad(words):
+    try:
+        for i, w in enumerate(words):
+            int(w)
+    except ValueError as e:
+        return i, w
+    return None
+print(first_bad(words), first_bad(["1"]))
+def line_of(rows):
+    n = 0
+    try:
+        for n, r in enumerate(rows, 1):
+            if r < 0: raise ValueError("neg")
+    finally:
+        print("seen", n)
+    return n
+print(line_of([1, 2]))
+now = 0
+read = lambda: now
+for now in [1, 2]:
+    print(now, read())
+print(read())
+def inside():
+    t = 0
+    get = lambda k: t + k
+    out = []
+    for t in range(3): out.append(get(10))
+    return out, get(0)
+print(inside())
+fs = []
+for i in range(3): fs.append(lambda i=i: i)
+print([f() for f in fs])

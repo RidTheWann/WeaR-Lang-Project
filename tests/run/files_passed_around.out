@@ -1,0 +1,20 @@
+['0', '1', '2']
+1 false
+'x\ny\n' 2
+'x\ny\nz\n'
+['x', 'y', 'z'] x
+['x\n', 'y\n'] ['x\n', 'y\n', 'z\n']
+x 'y\nz\n'
+x
+y
+z
+X|
+|Y|
+|Z|
+|
+4
+['x\n', 'z\n']
+no
+[Errno 2] No such file or directory: 'nope'
+stop some
+'ab\n1\t2.0\tnone\n1 2 3\n'

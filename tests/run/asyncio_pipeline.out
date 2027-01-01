@@ -1,0 +1,7 @@
+[pay] order 2: too much
+['kopi=25.50', 'teh=12.00', 'buku=60.25']
+1 paid Order(id=1, item='kopi', amount=25.5, status=<Status.PAID: 'paid'>)
+2 failed Order(id=2, item='laptop', amount=900.5, status=<Status.FAILED: 'failed'>)
+3 paid Order(id=3, item='teh', amount=12.0, status=<Status.PAID: 'paid'>)
+4 paid Order(id=4, item='buku', amount=60.25, status=<Status.PAID: 'paid'>)
+waited 1

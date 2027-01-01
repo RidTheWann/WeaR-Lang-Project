@@ -1,0 +1,74 @@
+# Classes with their own `__getitem__` get slice objects, and slices can stand in variables.
+from typing import Union
+class Poly:
+    def __init__(self, xs): self.xs = list(xs)
+    def __getitem__(self, i):
+        if isinstance(i, slice): return Poly(self.xs[i])
+        return self.xs[i]
+    def __setitem__(self, i, v):
+        if isinstance(i, slice): self.xs[i.start:i.stop] = v
+        else: self.xs[i] = v
+    def __delitem__(self, i): del self.xs[i]
+    def __len__(self): return len(self.xs)
+    def __repr__(self): return f"Poly({self.xs})"
+p = Poly([1, 2, 3, 4, 5]); print(p[0], p[-1], p[1:3], p[::2], p[::-1], p[:])
+p[1] = 9; p[2:4] = [7, 7, 7]; print(p); del p[0]; print(p, len(p)); del p[1:3]; print(p)
+class Seq:
+    def __init__(self, n): self.n = n
+    def __len__(self): return self.n
+    def __getitem__(self, key):
+        if isinstance(key, slice): return [self[i] for i in range(*key.indices(len(self)))]
+        elif isinstance(key, int):
+            if key < 0: key += self.n
+            if not 0 <= key < self.n: raise IndexError("out of range")
+            return key * key
+        else: raise TypeError("Invalid argument type")
+s = Seq(6); print(s[2], s[-1], s[1:4], s[::2], s[::-1], s[-2:], s[10:], list(s), 16 in s)
+try: s[6]
+except IndexError as e: print(e)
+class T:
+    def __init__(self, xs): self.xs = xs
+    def __getitem__(self, i: Union[int, slice]): return self.xs[i]
+class U:
+    def __init__(self, xs: list[str]): self.xs = xs
+    def __getitem__(self, i: int | slice) -> "U | str":
+        if isinstance(i, slice): return U(self.xs[i])
+        return self.xs[i]
+t = T("hello"); print(t[1], t[1:3], t[::-1])
+u = U(["a", "b", "c"]); print(u[0], u[1:].xs)
+a = slice(1, 4); print(a, a.start, a.stop, a.step, "abcdef"[a], [1, 2, 3, 4, 5][a], slice(3).indices(10), slice(None, None, -1).indices(5), a == slice(1, 4))
+NAME, AGE = slice(0, 5), slice(5, 8)
+for line in ["ann   30", "bob   41"]: print(line[NAME].strip(), int(line[AGE]))
+class Loud(list):
+    def __getitem__(self, i):
+        r = super().__getitem__(i)
+        return Loud(r) if isinstance(i, slice) else r
+l = Loud([1, 2, 3]); print(l[0], l[1:], type(l[1:]).__name__)
+class Grid:
+    def __init__(self, w, h): self.w, self.d = w, [0] * (w * h)
+    def __getitem__(self, k): x, y = k; return self.d[y * self.w + x]
+    def __setitem__(self, k, v): x, y = k; self.d[y * self.w + x] = v
+g = Grid(3, 2); g[1, 1] = 5; print(g[1, 1], g[0, 0], g.d)
+class M:
+    def __init__(self, rows): self.rows = rows
+    def __getitem__(self, key):
+        r, c = key
+        if isinstance(r, slice): return [row[c] for row in self.rows[r]]
+        return self.rows[r][c]
+m = M([[1, 2], [3, 4], [5, 6]]); print(m[1, 0], m[:, 1], m[0:2, 0], m[0, :])
+class Vec(list):
+    def __getitem__(self, i):
+        r = super().__getitem__(i)
+        return Vec(r) if isinstance(i, slice) else r
+    def total(self): return sum(self)
+    def __add__(self, o): return Vec([a + b for a, b in zip(self, o)])
+v = Vec([1, 2, 3]); print(v[1:].total(), v[0] + 1, (v + v).total())
+class Noisy(list):
+    def __setitem__(self, i, v):
+        print("set", i); super().__setitem__(i, v)
+    def __delitem__(self, i):
+        print("del", i); super().__delitem__(i)
+n = Noisy([1, 2, 3, 4]); n[0] = 5; n[1:3] = [8]; del n[0]; print(n, len(n), n[-1]); n.append(3); print(n[1:], n + [1])
+two = slice(0, 2); ys = [1, 2, 3, 4]; ys[two] = [9]; print(ys); del ys[two]; print(ys)
+try: slice(1, 2, 0).indices(5)
+except ValueError as e: print(e)

@@ -1,0 +1,176 @@
+import asyncio
+import json
+import sys
+from asyncio import Queue, Semaphore, create_task, gather, run, sleep
+from dataclasses import dataclass
+from enum import Enum, auto
+from typing import AsyncIterator, Awaitable, Callable, Generic, TypeVar
+
+T = TypeVar("T")
+
+class State(Enum):
+    IDLE = auto()
+    BUSY = auto()
+
+@dataclass(order=True)
+class Order:
+    prio: int
+    name: str
+
+class Cache(Generic[T]):
+    def __init__(self, load: Callable[[str], Awaitable[T]]):
+        self._load = load
+        self._data: dict[str, T] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        self.misses = 0
+
+    async def get(self, key: str) -> T:
+        lock = self._locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            if key not in self._data:
+                self.misses += 1
+                self._data[key] = await self._load(key)
+            return self._data[key]
+
+class Connection:
+    count = 0
+    def __init__(self, host: str):
+        self.host = host
+        self.state = State.IDLE
+        Connection.count += 1
+
+    async def __aenter__(self) -> "Connection":
+        await sleep(0)
+        self.state = State.BUSY
+        return self
+
+    async def __aexit__(self, *exc_info) -> bool:
+        self.state = State.IDLE
+        return exc_info[0] is not None and False
+
+    async def lines(self, n: int) -> AsyncIterator[str]:
+        for i in range(n):
+            await sleep(0)
+            yield f"{self.host}:{i}"
+
+class Machine:
+    def __init__(self):
+        self.inbox: Queue[tuple[str, int]] = Queue()
+        self.total = 0
+        self.running = True
+
+    async def loop(self):
+        while self.running:
+            cmd, value = await self.inbox.get()
+            match cmd:
+                case "add":
+                    self.total += value
+                case "stop":
+                    self.running = False
+                case _:
+                    print("unknown", cmd)
+
+async def load(key: str) -> int:
+    await sleep(0.001)
+    return len(key)
+
+async def worker(name: str, q: "Queue[Order | None]", out: list[str]) -> None:
+    while (order := await q.get()) is not None:
+        out.append(f"{name}:{order.name}")
+        await sleep(0)
+        q.task_done()
+    q.task_done()
+
+async def bounded(sem: Semaphore, i: int, active: list[int]) -> int:
+    async with sem:
+        active[0] += 1
+        active[1] = max(active[1], active[0])
+        await sleep(0.001)
+        active[0] -= 1
+        return i * i
+
+async def countdown(n: int):
+    while n > 0:
+        yield n
+        n -= 1
+        await sleep(0)
+
+async def first(*coros):
+    tasks = [create_task(c) for c in coros]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for p in pending:
+        p.cancel()
+    await gather(*pending, return_exceptions=True)
+    return next(iter(done)).result()
+
+async def after(x: str, delay: float) -> str:
+    try:
+        await sleep(delay)
+        return x
+    except asyncio.CancelledError:
+        print("cancelled", x)
+        raise
+
+async def main(argv: list[str]) -> int:
+    cache = Cache(load)
+    print(await gather(*(cache.get(k) for k in ["aa", "b", "aa", "aa"])), cache.misses)
+    async with Connection("db") as c, Connection("web") as w:
+        print(c.state, w.state.name, Connection.count)
+        async for line in c.lines(2):
+            print(line)
+        print([line async for line in w.lines(2)])
+    print(c.state)
+    m = Machine()
+    t = create_task(m.loop())
+    for i in range(4):
+        m.inbox.put_nowait(("add", i))
+    await m.inbox.put(("jump", 1))
+    await m.inbox.put(("stop", 0))
+    await t
+    print(m.total, t.done())
+    q = Queue()
+    out = []
+    ws = [create_task(worker(f"w{i}", q, out)) for i in range(2)]
+    for i, n in enumerate(["tea", "rice", "soup"]):
+        await q.put(Order(3 - i, n))
+    for _ in ws:
+        await q.put(None)
+    await q.join()
+    await gather(*ws)
+    print(out)
+    pq = asyncio.PriorityQueue()
+    for o in [Order(2, "b"), Order(1, "z"), Order(1, "a")]:
+        await pq.put(o)
+    print([(await pq.get()).name for _ in range(pq.qsize())])
+    active = [0, 0]
+    sem = Semaphore(2)
+    print(sum(await gather(*[bounded(sem, i, active) for i in range(6)])), active)
+    print([n async for n in countdown(3)], await first(after("slow", 9), after("fast", 0.001)))
+    total = 0
+    async for n in countdown(5):
+        if n == 4:
+            continue
+        if n == 1:
+            break
+        total += n
+    print(total)
+    results = await gather(load("x"), after("y", 0), sleep(0, True))
+    n, s, b = results
+    print(n + 1, s.upper(), b)
+    loop = asyncio.get_running_loop()
+    log = []
+    loop.call_soon(log.append, "soon")
+    h = loop.call_later(0.001, lambda: log.append("later"))
+    loop.call_later(5, log.append, "never").cancel()
+    await sleep(0.005)
+    print(log, h.cancelled())
+    print(json.dumps({"ok": await load("abc")}))
+    try:
+        async with asyncio.timeout(0.005):
+            await asyncio.Event().wait()
+    except TimeoutError:
+        print("timed out")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(run(main(sys.argv[1:])))

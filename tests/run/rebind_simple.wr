@@ -1,0 +1,22 @@
+# The simplest cases of a variable that changes its type.
+for i in range(2):
+    line = " 3 4 "
+    line = line.split()
+    print(line)
+def f(s):
+    n = s.strip()
+    n = int(n)
+    return n * 2
+print(f(" 21 "))
+data = [3, 1, 2]
+data = sorted(set(data))
+data = ",".join(str(d) for d in data)
+print(data)
+def g():
+    r = 5
+    print(r)
+    r = "five"
+    print(r)
+    r = [r]
+    return r
+print(g())

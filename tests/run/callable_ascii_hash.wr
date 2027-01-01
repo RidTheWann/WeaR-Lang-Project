@@ -1,0 +1,26 @@
+# Functions of Python: callable, ascii, hash; true is the number 1.
+def show(x):
+    return x() if callable(x) else x
+print(show(3), show(lambda: "f"), show("s"))
+class Caller:
+    def __init__(self): self.n = 1
+    def __call__(self): return self.n
+    def method(self): return 2
+    @property
+    def prop(self): return 3
+class Plain:
+    pass
+c = Caller()
+print(callable(c), callable(Plain()), callable(Plain), callable(c.method), callable(c.n), callable(c.prop), callable(len), callable(show))
+print(show(c), callable(int), callable("x"), callable([len][0]), callable(None))
+if callable(c): print("yes")
+print(ascii("é"), ascii("plain"), ascii(["ü", "€", "😀"]), ascii("a'b"), ascii(5))
+print(hash(5), hash(-1), hash(0), hash(True), hash(2.0), hash(1.0) == hash(1), hash(-7))
+print(True == 1, False == 0, 1 == True, True == 1.0, True != 2, 0.5 < True, True + 1 == 2, [True, False].count(True), True >= 1, 5 > False)
+d = {1: "a"}
+print(d[1], 1 in {1, 2}, issubclass(bool, int), issubclass(int, bool), issubclass(Plain, Caller))
+xs = [3, 1, 2]
+print(sum(x == 1 for x in xs), sum([x > 1 for x in xs]) == 2)
+flag = "a" in "abc"
+n = 1
+print(flag == n, n == flag)

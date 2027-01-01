@@ -1,0 +1,62 @@
+# int(x) or round(x) next to a float: the place keeps ints and floats
+def number(s):
+    try:
+        return int(s)
+    except ValueError:
+        return float(s)
+def number2(s):
+    if "." in s: return float(s)
+    return int(s)
+def number3(s):
+    for t in (int, float):
+        try: return t(s)
+        except ValueError: pass
+    return s
+def number4(s):
+    try: v = int(s)
+    except ValueError: v = float(s)
+    return v
+def number6(s): return float(s) if "." in s else int(s)
+def number7(s):
+    try: return int(s)
+    except ValueError:
+        try: return float(s)
+        except ValueError: return s
+for f in (number, number2, number3, number4, number6, number7):
+    print(f("5"), f("2.5"), f("5") + f("2.5"), f("5") * 2, f("7") // 2, f("7") / 2, [f(x) for x in "1 2.5 3".split()])
+total = 0
+for w in "1 2 3.5 4".split():
+    total += number(w)
+    print(total)
+v = number("3")
+print(v + 1, v ** 2, -v, v < 4, round(v, 1), f"{v:.2f}", f"{v:>4}", str(v) + "!", max(v, 2), list(range(number("3"))), [10, 20, 30, 40][number("3")], sum([number("1"), number("2")]), abs(number("-3")), isinstance(number("3"), int), isinstance(number("3.0"), float), type(number("3")).__name__)
+import math
+print(math.sqrt(number("16")), math.floor(number("2.5")), int(number("2.5")), number("2") == 2, number("2") in [1, 2], {2: "two"}[number("2")])
+x = number("2.5")
+y: float = x
+z = y * 2
+print(z, x % 1, divmod(number("7"), 2))
+x = float("3.0")
+x = int(x)
+print(x)
+def f(s):
+    v = float(s)
+    v = int(v)
+    return v
+print(f("4.5"))
+def g(s):
+    v = float(s)
+    if v == int(v):
+        v = int(v)
+    return v
+print(g("4.0"), g("4.5"))
+def h(s) -> int | float:
+    if "." in s: return float(s)
+    return int(s)
+print(h("4"), h("4.5"))
+def k(s):
+    n = 0
+    for c in s: n = n * 10 + int(c)
+    n = float(n)
+    return n
+print(k("12"))

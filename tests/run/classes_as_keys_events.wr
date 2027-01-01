@@ -1,0 +1,20 @@
+# An event bus with classes as keys.
+# class registries, plugins, DI, event buses with classes as keys
+from collections import defaultdict
+class Event: pass
+class Created(Event):
+    def __init__(self, n): self.n = n
+class Deleted(Event):
+    def __init__(self, n): self.n = n
+class Bus:
+    def __init__(self): self.subs = defaultdict(list)
+    def on(self, kind, f): self.subs[kind].append(f)
+    def emit(self, e):
+        for f in self.subs[type(e)]: f(e)
+bus = Bus()
+log = []
+bus.on(Created, lambda e: log.append(("created", e.n)))
+bus.on(Deleted, lambda e: log.append(("deleted", e.n)))
+bus.on(Created, lambda e: log.append(("again", e.n)))
+bus.emit(Created(1)); bus.emit(Deleted(2)); bus.emit(Event())
+print(log)

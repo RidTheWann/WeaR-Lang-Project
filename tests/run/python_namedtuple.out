@@ -1,0 +1,4 @@
+Point(x=3, y=4) 7 3 4 false Point(x=4, y=3) Point(x=1, y=0)
+true true [Point(x=1, y=9), Point(x=2, y=1)] here
+0 3 4; 1 7 0; {4: 3} [3]
+[Token(kind='name', text='ab'), Token(kind='op', text='+'), Token(kind='num', text='3.5'), Token(kind='op', text='*'), Token(kind='name', text='c')]

@@ -1,0 +1,38 @@
+# `__eq__` that changes the dict or set while it is being searched.
+class K:
+    v: int
+    def __hash__(self) -> int: return 1
+    def __eq__(self, o: K) -> bool:
+        global calls, growing
+        calls += 1
+        if armed and calls % 3 == 0:
+            d.clear()
+            s.clear()
+        if growing:
+            growing = false
+            for i in range(100): d[K(1000 + i)] = "extra"
+        return self.v == o.v
+calls = 0
+armed = false
+growing = false
+d: dict[K, str] = {}
+s: set[K] = {K(0)}
+for i in range(20):
+    d[K(i)] = "v" + str(i)
+    s.add(K(i))
+print(len(d), len(s))
+armed = true
+print(d.get(K(19)) ?? "gone")
+for i in range(20):
+    d[K(i)] = "w" + str(i)
+    s.add(K(i))
+print(len(d) <= 20, len(s) <= 20)
+armed = false
+d.clear()
+for i in range(5): d[K(i)] = "v" + str(i)
+growing = true
+print(d[K(4)], len(d))
+growing = true
+d[K(2)] = "two"
+growing = true
+print(d[K(2)], d[K(4)], len(d))

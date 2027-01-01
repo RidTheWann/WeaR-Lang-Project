@@ -1,0 +1,11 @@
+# `__hash__` with a division in a class whose objects are among mixed values
+class H:
+    def __init__(self, v): self.v = v
+    def __hash__(self): return hash(self.v) // 1 % 7
+    def __eq__(self, o): return isinstance(o, H) and self.v == o.v
+class K:
+    def __init__(self, v): self.v = v
+    def __hash__(self): return len(str(10 // self.v))
+    def __eq__(self, o): return isinstance(o, K) and self.v == o.v
+j = [H(1), 2, "x", H(1)]
+print(len({j[0], j[3], j[1]}), hash(H(1)) == hash(j[0]))

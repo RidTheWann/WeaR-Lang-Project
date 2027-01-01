@@ -1,0 +1,88 @@
+from datetime import datetime, date, time, timedelta, timezone
+import datetime as dt
+
+for d in [timedelta(days=1.5), timedelta(hours=25, minutes=61), timedelta(seconds=-1), timedelta(milliseconds=1500, microseconds=7),
+          timedelta(0), timedelta(weeks=2), timedelta(days=-3, hours=5), timedelta(seconds=0.1), timedelta(minutes=0.25), timedelta(microseconds=1.5), timedelta(microseconds=2.5)]:
+    print(d, repr(d), d.days, d.seconds, d.microseconds, d.total_seconds(), bool(d))
+a = timedelta(days=1, hours=2)
+b = timedelta(hours=7)
+print(a + b, a - b, -b, abs(-b), a * 2, 2 * a, a * 1.5, a / 2, a // 7, a / b, a // b, a % b, divmod(a, b))
+print(a / 2.5, timedelta(microseconds=5) / 2, timedelta(microseconds=7) / 2, timedelta(microseconds=-5) // 2)
+print(a > b, a == timedelta(hours=26), max(a, b), sorted([a, b, timedelta(1)]), sum([a, b], timedelta(0)))
+print({a: "a", b: "b"}[timedelta(hours=26)])
+for bad in [0, 1]:
+    try:
+        if bad == 0:
+            print(a / timedelta(0))
+        else:
+            print(a // timedelta(0))
+    except ZeroDivisionError as e:
+        print("ZeroDivisionError")
+
+d = date(2024, 2, 29)
+print(d, repr(d), d.weekday(), d.isoweekday(), d.isocalendar(), d.toordinal(), d.isoformat(), d.ctime())
+print(d + timedelta(days=366), d - timedelta(days=60), d - date(2023, 12, 25), (d - date(2023, 12, 25)).days, d.replace(year=2023, day=1))
+print(date.fromordinal(738945), date.fromisoformat("2021-12-31"), date.fromisoformat("20211231"), date.fromisoformat("2020-W53-5"), date.fromisocalendar(2020, 53, 5))
+print(f"{d:%d/%m/%y}", d.strftime("%A, %d. %B %Y"), format(d, "%j"), d < date(2024, 3, 1), d == date(2024, 2, 29), date.min, date.max)
+y, w, n = d.isocalendar()
+print(y, w, n, d.isocalendar()[1], d.isocalendar().week)
+print(d.timetuple())
+
+t = time(13, 5, 9, 1200)
+print(t, repr(t), t.isoformat(), t.isoformat("minutes"), t.isoformat("milliseconds"), t.replace(hour=1), t.strftime("%H-%M-%S.%f"), t < time(14))
+print(time(8), repr(time(8)), time.fromisoformat("04:23:01"), time.fromisoformat("04:23:01.000384"), repr(time.fromisoformat("T0423")), time.max, time.min)
+
+x = datetime(2024, 2, 29, 13, 5, 9)
+print(x, repr(x), x.date(), x.time(), x.isoformat(), x.isoformat(" "), x.isoformat(timespec="hours"), x.ctime())
+print(x + timedelta(hours=11), x - timedelta(microseconds=1), x - datetime(2024, 1, 1), x.replace(minute=0, second=0), x.weekday(), x.timetuple().tm_yday)
+print(datetime.strptime("2021-03-04 05:06:07", "%Y-%m-%d %H:%M:%S"), datetime.strptime("4 Mar 21, 5PM", "%d %b %y, %I%p"), repr(datetime.strptime("0.25", "%S.%f")))
+print(datetime.combine(d, t), datetime.combine(d, time(), timezone.utc), datetime.combine(d, time.max))
+print(f"{x:%Y%m%d-%H%M%S}", f"{x}", f"{x!r}", x.strftime("%I:%M %p %f %a %b"), "é" + x.strftime("%Y年"))
+for s in ["2024-01-02", "2024-01-02T03:04", "2024-01-02 03:04:05.678", "2024-01-02T03:04:05Z", "2024-01-02T03:04:05+07:00", "20240102T030405-0330", "2024-01-02T03:04:05.123456+05:30"]:
+    print(datetime.fromisoformat(s), repr(datetime.fromisoformat(s)))
+
+utc = timezone.utc
+jkt = timezone(timedelta(hours=7))
+named = timezone(timedelta(hours=-3, minutes=-30), "NST")
+u = datetime(2024, 1, 1, 20, 30, tzinfo=utc)
+print(u, u.astimezone(jkt), u.astimezone(named), u.astimezone(jkt) == u, u.astimezone(jkt).date(), u.timestamp(), u.utcoffset(), u.tzname(), u.astimezone(named).tzname())
+print(utc, repr(utc), jkt, repr(jkt), named, repr(named), jkt.utcoffset(None), jkt.tzname(None), dt.UTC == utc)
+print(u.astimezone(jkt).strftime("%z %Z %:z"), u.astimezone(named).isoformat(), u - datetime(2024, 1, 1, tzinfo=jkt), u.replace(tzinfo=None), u.replace(tzinfo=jkt), u.replace(hour=1))
+print(datetime.fromtimestamp(1700000000.5, utc), datetime.fromtimestamp(1700000000, tz=jkt), datetime.fromtimestamp(86400 * 365.25, tz=utc), datetime.fromtimestamp(-1.5, utc))
+print(datetime.fromtimestamp(1700000000).timestamp(), datetime(2024, 6, 1).timestamp() == datetime(2024, 6, 1).astimezone().timestamp())
+now = datetime.now()
+print(now - now, (datetime.now() - now).total_seconds() < 5, datetime.now(utc).tzinfo == utc, date.today() == datetime.today().date(), now.tzinfo is None)
+print(datetime.strptime("2024-01-01T00:00:00+0530", "%Y-%m-%dT%H:%M:%S%z"), datetime.min, datetime.max, datetime.resolution)
+print({date(2024, 1, 1), date(2024, 1, 1)} == {date(2024, 1, 1)}, hash(u) == hash(u.astimezone(jkt)))
+try:
+    print(now < u)
+except TypeError as e:
+    print("TypeError", e)
+try:
+    print(now - u)
+except TypeError as e:
+    print("TypeError", e)
+
+def tried(f):
+    try:
+        print(f())
+    except ValueError as e:
+        print("ValueError", e)
+    except OverflowError as e:
+        print("OverflowError", e)
+
+tried(lambda: date(2023, 2, 29))
+tried(lambda: date(2023, 13, 1))
+tried(lambda: datetime(2023, 1, 1, 25))
+tried(lambda: time(1, 60))
+tried(lambda: date.fromisoformat("2023-1-1"))
+tried(lambda: datetime.fromisoformat("nope"))
+tried(lambda: datetime.fromisoformat("2023-01-01T1"))
+tried(lambda: time.fromisoformat("25:00"))
+tried(lambda: datetime.strptime("2023/01/01", "%Y-%m-%d"))
+tried(lambda: datetime.strptime("2023-01-01 10", "%Y-%m-%d"))
+tried(lambda: date.max + timedelta(days=1))
+tried(lambda: datetime.max + timedelta(seconds=1))
+tried(lambda: date.fromisocalendar(2021, 53, 1))
+tried(lambda: timezone(timedelta(hours=24)))
+tried(lambda: timedelta(days=1000000000))

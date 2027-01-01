@@ -1,0 +1,63 @@
+# Every operation with random numbers in random contexts
+from decimal import *
+state = 12345
+def rnd(n):
+    global state
+    state = (state * 1103515245 + 12345) % 2147483648
+    return (state >> 8) % n
+def number():
+    k = rnd(20)
+    if k == 0: return Decimal("0E" + str(rnd(10) - 5))
+    if k == 1: return Decimal("-0")
+    n = 1 + rnd(rnd(30) + 1)
+    s = "".join([str(rnd(10)) for i in range(n)])
+    if rnd(4) == 0: s = str(1 + rnd(9)) + "0" * rnd(12)
+    e = rnd(2 * rnd(20) + 1) - 10
+    return Decimal(("-" if rnd(2) else "") + s + "E" + str(e))
+modes = [ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_HALF_DOWN, ROUND_UP, ROUND_DOWN, ROUND_CEILING, ROUND_FLOOR, ROUND_05UP]
+seen = ""
+def show(name, f):
+    global seen
+    try:
+        seen += name + " " + str(f()) + "\n"
+    except InvalidOperation as e:
+        seen += (name + " InvalidOperation")
+    except DivisionByZero as e:
+        seen += (name + " DivisionByZero")
+    except Overflow as e:
+        seen += (name + " Overflow")
+for i in range(120):
+    ctx = getcontext()
+    ctx.prec = 1 + rnd(40)
+    ctx.rounding = modes[rnd(8)]
+    a, b = number(), number()
+    show("+", lambda: a + b)
+    show("-", lambda: a - b)
+    show("*", lambda: a * b)
+    show("/", lambda: a / b)
+    show("//", lambda: a // b)
+    show("%", lambda: a % b)
+    show("rem", lambda: a.remainder_near(b))
+    show("neg", lambda: -a)
+    show("abs", lambda: abs(a))
+    show("cmp", lambda: (a < b, a == b, a.compare(b), a.compare_total(b), max(a, b), a.max(b), a.min(b)))
+    show("q", lambda: a.quantize(Decimal(1).scaleb(rnd(6) - 3)))
+    show("round", lambda: (round(a, rnd(5)), round(a, -2)))
+    show("norm", lambda: (a.normalize(), a.adjusted(), a.to_eng_string(), a.to_integral_value(), a.as_tuple().exponent))
+    show("fmt", lambda: f"{a:.3f}|{a:e}|{a:.2e}|{a:,}|{a:g}|{a:.4g}|{a:%}|{a:>20}|{a:+}")
+    show("sqrt", lambda: abs(a).sqrt())
+    show("next", lambda: (a.next_plus(), a.next_minus()))
+    show("divmod", lambda: divmod(a, b))
+    show("fma", lambda: a.fma(b, 3))
+    if i % 5 == 0:
+        c = a.scaleb(-a.adjusted()) if a != 0 else a
+        show("exp", lambda: c.exp())
+        show("ln", lambda: abs(a).ln())
+        show("log10", lambda: abs(a).log10())
+        show("**", lambda: abs(c) ** Decimal("1.7"))
+        show("**i", lambda: c ** (rnd(9) - 3))
+    # A number that stands for all of the results.
+    h = 0
+    for c in seen.replace("True", "true").replace("False", "false"): h = (h * 31 + ord(c)) % 1000003
+    print(i, ctx.prec, ctx.rounding, a, b, h)
+    seen = ""

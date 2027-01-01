@@ -1,0 +1,96 @@
+class Countable:
+    total = 0
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        Countable.total += 1
+
+
+class Point:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+    def __repr__(self):
+        return f"({self.x}, {self.y})"
+
+    def __eq__(self, other):
+        return self.x == other.x and self.y == other.y
+
+    def __hash__(self):
+        return hash((self.x, self.y))
+
+
+class CountedPoint(Countable, Point):
+    pass
+
+
+a = CountedPoint(1, 2)
+b = CountedPoint(1, 2)
+print(a, b, a == b, Countable.total, len({a, b}))
+ps = {a: "x"}
+print(ps[CountedPoint(1, 2)])
+
+
+class Iter:
+    def __iter__(self):
+        for i in range(self.size()):
+            yield self.at(i)
+
+    def size(self):
+        return 0
+
+    def at(self, i):
+        return 0
+
+    def __len__(self):
+        return self.size()
+
+    def __contains__(self, x):
+        for y in self:
+            if x == y:
+                return True
+        return False
+
+
+class Named:
+    name = "nobody"
+
+    def title(self):
+        return self.name.title()
+
+
+class Squares(Named, Iter):
+    name = "square numbers"
+
+    def __init__(self, n):
+        self.n = n
+
+    def size(self):
+        return self.n
+
+    def at(self, i):
+        return i * i
+
+
+q = Squares(5)
+print(list(q), len(q), 9 in q, 10 in q, q.title(), sum(q), max(q))
+
+
+class Ctx:
+    def __enter__(self):
+        print("enter")
+        return self
+
+    def __exit__(self, *exc):
+        print("exit")
+        return False
+
+
+class Job(Named, Ctx):
+    def go(self):
+        print("go", self.title())
+
+
+with Job() as j:
+    j.go()

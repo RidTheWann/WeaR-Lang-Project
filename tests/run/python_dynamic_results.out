@@ -1,0 +1,11 @@
+[1, 2.5, 'abc']
+2.0 Error: division by zero
+1.25
+3 none
+even
+add 3
+div Error: division by zero
+1 empty
+['Ann', 3, 2.5] Ann 3 2.5
+{'name': 'Bob', 'n': 5, 'ok': true}
+[3, 'a']

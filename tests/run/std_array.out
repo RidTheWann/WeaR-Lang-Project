@@ -1,0 +1,34 @@
+array('i', [9, 1, 2, 3, 4, 5, 6]) 7 9 6 array('i', [1, 2]) array('i', [6, 5, 4, 3, 2, 1, 9]) i 4
+6 9 2 1 true 15 5 [1, 2, 3, 4, 5] [1, 2, 3, 4, 5]
+array('i', [5, 4, 2, 1])
+array('i', [100, 4, 2, 1]) true array('i', [100, 4, 2, 1, 1]) array('i', [100, 4, 2, 1, 100, 4, 2, 1])
+array('d', [1.0, 2.5, 3.0]) b'\x00\x00\x00\x00\x00\x00\xf0?\x00\x00\x00\x00\x00\x00\x04@\x00\x00\x00\x00\x00\x00\x08@' 0.5
+array('d', [1.0, 2.5, 3.0, 0.0, 0.25, 0.5])
+array('f', [0.10000000149011612, 0.3333333432674408])
+array('B', [97, 98, 99]) b'abc'
+array('B', [97, 98, 99, 0, 255])
+array('h') 0
+b'\x01\x00\xfe\xff,\x01'
+array('h', [256, -257, 11265])
+array('u', 'héllo') héllo é
+array('l', [0, 1, 2, 3, 4]) [0, 2, 4, 6, 8]
+array('l', [1, 2, 3, 4])
+OverflowError signed char is less than minimum
+OverflowError signed char is greater than maximum
+OverflowError unsigned byte integer is greater than maximum
+OverflowError unsigned byte integer is less than minimum
+OverflowError signed short integer is greater than maximum
+OverflowError unsigned short is greater than maximum
+OverflowError signed integer is greater than maximum
+OverflowError unsigned int is greater than maximum
+OverflowError can't convert negative value to unsigned int
+OverflowError can't convert negative int to unsigned
+IndexError array index out of range
+IndexError pop index out of range
+IndexError pop from empty array
+ValueError array.remove(x): x not in array
+ValueError array.index(x): x not in array
+ValueError bytes length not a multiple of item size
+3 2.5
+array('I', [0, 0, 7, 0, 0])
+[2, 3, 5, 7, 11, 13, 17, 19, 23, 29]

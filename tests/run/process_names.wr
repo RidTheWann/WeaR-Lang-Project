@@ -1,0 +1,53 @@
+# Named arguments for functions that run in other processes.
+from functools import partial
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import Pool, Process
+import multiprocessing as mp
+
+def f(a: int, b: int = 1, *, c: int = 0) -> int:
+    return a * 100 + b * 10 + c
+
+def say(name, times=1, *, end="!"):
+    print(name * times + end, flush=True)
+
+class Shop:
+    def __init__(self, tax: int):
+        self.tax = tax
+    def price(self, net: int, extra: int = 0) -> int:
+        return net + self.tax + extra
+
+# Methods of the program with the same names get their arguments as they are.
+class Desk:
+    def apply_async(self, a: int, b: int, c: dict[str, int], kwds: int = 0):
+        print(a, b, c, kwds)
+
+if __name__ == "__main__":
+    Desk().apply_async(1, 2, {"x": 3}, kwds=4)
+    with ProcessPoolExecutor(2) as ex:
+        print(ex.submit(partial(f, c=3), 1).result())
+        n = 5
+        fs = [ex.submit(f, i, c=n + i) for i in range(3)]
+        n = 7
+        print([x.result() for x in fs])
+        print(ex.submit(f, a=2, b=3).result())
+        args = (4, 5)
+        print(ex.submit(f, *args, c=6).result())
+        s = Shop(10)
+        print(ex.submit(s.price, 100, extra=2).result())
+        print(ex.submit(Shop(20).price, net=1).result())
+    with ThreadPoolExecutor() as ex:
+        print(ex.submit(f, 1, c=2).result())
+    for kw in [1, 2]:
+        p = Process(target=say, args=("ho",), kwargs={"times": kw, "end": "?"})
+        p.start()
+        p.join()
+    p = mp.Process(target=say, kwargs={"name": "x"})
+    p.start()
+    p.join()
+    p = mp.Process(target=say, kwargs=dict(name="y", times=2))
+    p.start()
+    p.join()
+    with Pool(2) as pool:
+        print(pool.apply(f, (1,), {"c": 4}))
+        print(pool.apply(f, kwds={"a": 9}))
+        print(pool.apply(f, args, {}))

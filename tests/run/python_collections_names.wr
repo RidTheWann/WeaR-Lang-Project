@@ -1,0 +1,48 @@
+# Counter, deque, OrderedDict and defaultdict: names of their classes, of classes derived from them and of factories; counters without an order
+from collections import Counter, deque, OrderedDict, defaultdict, ChainMap
+import pprint
+class Quiet:
+    def __enter__(self): return self
+    def __exit__(self, *error): return False
+class MyC(Counter):
+    pass
+class Ring(deque):
+    pass
+class Lru(OrderedDict):
+    pass
+class Groups(defaultdict):
+    pass
+class Item:
+    def __init__(self): self.n = 0
+    def __repr__(self): return f"Item({self.n})"
+print(MyC("aab"), Ring([1, 2]), Lru(a=1), MyC(), Lru(), Ring([1], maxlen=3), Ring())
+print(Counter("aab"), deque([1, 2]), OrderedDict(a=1), Counter(), OrderedDict(), deque(maxlen=2), Groups(list), ChainMap({"a": 1}))
+print(type(deque()).__name__, type(defaultdict(int)).__name__, type(Ring()).__name__, type(MyC("a")).__name__, type(Counter()).__name__, type(OrderedDict()).__name__)
+print(defaultdict(Counter), defaultdict(deque), defaultdict(OrderedDict), defaultdict(Item))
+d = defaultdict(Counter)
+d["x"].update("aab")
+print(d)
+i = defaultdict(Item)
+i["k"].n += 1
+print(i, defaultdict(list, {"a": [1]}), defaultdict(int, a=1))
+def same(a, b): return a == b
+try:
+    print(Counter("ab") == Counter("cd"), Counter("ab") != Counter("cd"), Counter("ab") <= Counter("cd"), Counter("a") < Counter("ab"), same(Counter("a"), Counter("b")), Counter("ab") >= Counter("a"), Counter("ab") > Counter("cd"))
+except Exception as e:
+    print(type(e).__name__, e)
+def gen():
+    for x in ["ab", "ba", "cd"]:
+        yield Counter(x) == Counter("ab")
+print(list(gen()))
+with Quiet():
+    print(Counter("ab") == Counter("cd"), Counter("ab") == {"a": 1, "b": 1}, Counter("ab") == {"a": 1, "b": 2})
+def anagrams(a, b):
+    try: return Counter(a) == Counter(b)
+    finally: pass
+print(anagrams("listen", "silent"), anagrams("a", "b"))
+pprint.pprint(MyC({"apple" * 4: 3, "pear" * 5: 2}), width=30)
+pprint.pprint(Ring([10 ** 15, 2 * 10 ** 15]), width=30)
+pprint.pprint(Lru([("apple" * 4, 3), ("pear" * 5, 2)]), width=30)
+def show(x): return f"{type(x).__name__}: {x}"
+for q in [deque([1]), Ring([2])]: print(show(q))
+print(isinstance(Ring(), deque), isinstance(MyC(), Counter), {"q": deque([1]), "c": MyC("a"), "n": 1}, str(MyC("a")), repr(Ring([1])), f"{MyC('b')!r}")

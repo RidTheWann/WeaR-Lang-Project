@@ -1,0 +1,11 @@
+start
+stop true none
+in
+bye
+start
+stop false v
+ValueError v
+start
+stop false 'k'
+KeyError 'k'
+out 'k'

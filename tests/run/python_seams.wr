@@ -1,0 +1,53 @@
+# Features that meet: generators with super(), properties, *args, patterns and unpacking.
+class Base:
+    def items(self):
+        yield "base"
+    def keys(self): yield 1
+
+class Child(Base):
+    def __init__(self, n): self.n = n
+    def items(self):
+        yield from super().items()
+        for i in range(self.n):
+            yield f"child{i}"
+    def keys(self):
+        for k in super().keys(): yield k + 1
+
+print(list(Child(2).items()), list(Child(0).keys()))
+
+# A call without a result is false in `or` and `and`.
+seen = set()
+print([w for w in "the cat the dog cat".split() if not (w in seen or seen.add(w))])
+log = []
+def note(x): log.append(x)
+for i in range(4):
+    if i > 1 and note(i): print("never")
+    if i < 1 or note(-i): print("first", i)
+print(log)
+
+def spread(*xs, step=1):
+    for i, x in enumerate(xs):
+        if i % step == 0: yield x
+def running(xs):
+    total = 0
+    for x in xs:
+        total += x
+        yield total
+first, *mid, last = running(spread(1, 2, 3, 4, 5, 6, 7, 8, 9, step=2))
+print(first, mid, last, sum(spread(*range(5))))
+
+def shapes(rows):
+    for r in rows:
+        match r:
+            case []: yield "empty"
+            case [x]: yield f"one {x}"
+            case [x, *rest] if x > 9: yield f"big, then {len(rest)}"
+            case [x, *_, y]: yield f"{x}..{y}"
+print(list(shapes([[], [1], [1, 2, 3], [10, 1]])))
+
+# true counts as 1.
+hits = 0
+for x in [1, 5, 9]: hits += x > 3
+print(hits, 10 - (hits == 2), "ab" * (hits > 5) + "|", 0.5 + True, (1 > 0) + (2 > 0))
+word = ""
+print(f"{word or 'none'!r} {'a' + 'b'!r:>6}")

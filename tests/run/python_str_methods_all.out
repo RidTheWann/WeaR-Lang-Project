@@ -1,0 +1,345 @@
+''      
+false false false false false false false false false false true true
+[] [] [] [''] [''] [''] [''] [''] [] [] []
+'' '' '' '' '' ''
+('', '', '') ('', '', '') ('', '', '') -1 -1 -1 -1 -1 0 0 1 0 0
+  - -  
+false false false false false false true false
+'            ' '***********' '........' '........' 000000 -0000000 +0000000
+    b'' b'' b'' b'' b''
+       
+substring not found substring not found substring not found 
+'a' A a A A A a
+true false false false true false false true false true true true
+['a'] ['a'] ['a'] ['a'] ['a'] ['a'] ['a'] ['a'] ['a'] ['a'] ['a']
+'a' 'a' 'a' '' 'a' 'a'
+('a', '', '') ('', '', 'a') ('a', '', '') -1 -1 -1 -1 -1 1 0 2 0 1
+XY  -a- -a- a 
+true false false false false true true false
+'     a      ' '*****a*****' 'a.......' '.......a' 00000a -000000a +000000a
+a a  a b'a' b'a' b'a' b'a' b'a'
+x 1 b a a  a aa
+substring not found substring not found substring not found 
+'Hello World' HELLO WORLD hello world Hello World Hello world hELLO wORLD hello world
+false false false false false false false false true false true true
+['Hello', 'World'] ['Hello', 'World'] ['Hello', 'World'] ['Hello World'] ['Hello World'] ['Hello World'] ['Hello World'] ['Hello World'] ['Hello World'] ['Hello World'] ['Hello World']
+'Hello World' 'Hello World' 'Hello World' 'Hello World' 'ello World' 'Hello Worl'
+('Hello World', '', '') ('', '', 'Hello World') ('Hello World', '', '') -1 -1 -1 -1 -1 0 0 12 0 0
+Hello World Hello World -H-e-l-l-o- -W-o-r-l-d- -H-ello World Hello World 
+false true true false false false true true
+'Hello World ' 'Hello World' 'Hello World' 'Hello World' Hello World -Hello World +Hello World
+Hello World Hello World Hello World Hello World b'Hello World' b'Hello World' b'Hello World' b'Hello World' b'Hello World'
+Hello World Hello World Hello World H-e-l-l-o- -W-o-r-l-d dlroW olleH el ld Hello WorldHello World
+substring not found substring not found substring not found 
+'hello world' HELLO WORLD hello world Hello World Hello world HELLO WORLD hello world
+false false false false false false false true false false true true
+['hello', 'world'] ['hello', 'world'] ['hello', 'world'] ['hello world'] ['hello world'] ['hello world'] ['hello world'] ['hello world'] ['hello world'] ['hello world'] ['hello world']
+'hello world' 'hello world' 'hello world' 'hello world' 'ello world' 'hello worl'
+('hello world', '', '') ('', '', 'hello world') ('hello world', '', '') -1 -1 -1 -1 -1 0 0 12 0 0
+hello world hello world -h-e-l-l-o- -w-o-r-l-d- -h-ello world hello world 
+false true true false false false true true
+'hello world ' 'hello world' 'hello world' 'hello world' hello world -hello world +hello world
+hello world hello world hello world hello world b'hello world' b'hello world' b'hello world' b'hello world' b'hello world'
+hello world hello world hello world h-e-l-l-o- -w-o-r-l-d dlrow olleh el ld hello worldhello world
+substring not found substring not found substring not found 
+'HELLO' HELLO hello Hello Hello hello hello
+true false false false true false true false false true true true
+['HELLO'] ['HELLO'] ['HELLO'] ['HELLO'] ['HELLO'] ['HELLO'] ['HELLO'] ['HELLO'] ['HELLO'] ['HELLO'] ['HELLO']
+'HELLO' 'HELLO' 'HELLO' 'HELLO' 'ELLO' 'HELLO'
+('HELLO', '', '') ('', '', 'HELLO') ('HELLO', '', '') -1 -1 -1 -1 -1 0 0 6 0 0
+HELLO HELLO -H-E-L-L-O- -H-ELLO HELLO 
+false true false false false false true true
+'   HELLO    ' '***HELLO***' 'HELLO...' '...HELLO' 0HELLO -00HELLO +00HELLO
+HELLO HELLO HELLO HELLO b'HELLO' b'HELLO' b'HELLO' b'HELLO' b'HELLO'
+HELLO HELLO HELLO H-E-L-L-O OLLEH EL LO HELLOHELLO
+substring not found substring not found substring not found 
+'123' 123 123 123 123 123 123
+false true true true true false false false false false true true
+['123'] ['123'] ['123'] ['123'] ['123'] ['123'] ['123'] ['123'] ['123'] ['123'] ['123']
+'123' '123' '123' '123' '123' '123'
+('123', '', '') ('', '', '123') ('123', '', '') -1 -1 -1 -1 -1 0 0 4 0 0
+123 123 -1-2-3- -1-23 123 
+false false false false false false true true
+'    123     ' '****123****' '123.....' '.....123' 000123 -0000123 +0000123
+123 123 123 123 b'123' b'123' b'123' b'123' b'123'
+123 123 123 1-2-3 321 23 23 123123
+substring not found substring not found substring not found 
+'  pad  '   PAD     pad     Pad     pad     PAD     pad  
+false false false false false false false true false false true true
+['pad'] ['pad'] ['pad'] ['  pad  '] ['  pad  '] ['  pad  '] ['  pad  '] ['  pad  '] ['  pad  '] ['  pad  '] ['  pad  ']
+'pad' 'pad  ' '  pad' 'pad' '  pad  ' '  pad  '
+('  pad  ', '', '') ('', '', '  pad  ') ('  pad  ', '', '') -1 -1 -1 -1 -1 1 0 8 1 0
+  pXYd     pd   - - -p-a-d- - - - - pad     pad   
+false false false false false false true true
+'    pad     ' '**  pad  **' '  pad  .' '.  pad  '   pad   -  pad   +  pad  
+  pad     pad     pad     pad   b'  pad  ' b'  pad  ' b'  pad  ' b'  pad  ' b'  pad  '
+  pxd     p1d     pbd    - -p-a-d- -    dap    p      pad    pad  
+substring not found substring not found substring not found 
+'a,b,,c' A,B,,C a,b,,c A,B,,C A,b,,c A,B,,C a,b,,c
+false false false false false false false true false false true true
+['a,b,,c'] ['a,b,,c'] ['a,b,,c'] ['a', 'b', '', 'c'] ['a,', ',,c'] ['a,b,,c'] ['a,b,,c'] ['a', 'b,,c'] ['a,b,,c'] ['a,b,,c'] ['a,b,,c']
+'a,b,,c' 'a,b,,c' 'a,b,,c' ',b,,c' 'a,b,,c' 'a,b,,'
+('a,', 'b', ',,c') ('a,', 'b', ',,c') ('a', ',', 'b,,c') 2 2 2 2 2 1 0 7 0 1
+XY,b,,c ,b,,c -a-,-b-,-,-c- -a-,b,,c a,c,,c 
+true false false true false true true true
+'   a,b,,c   ' '***a,b,,c**' 'a,b,,c..' '..a,b,,c' a,b,,c -0a,b,,c +0a,b,,c
+a,b,,c a,b,,c ,b,,c a,b,, b'a,b,,c' b'a,b,,c' b'a,b,,c' b'a,b,,c' b'a,b,,c'
+x,y,,c 1,,,33 b,b,, a-,-b-,-,-c c,,b,a ,b ,c a,b,,ca,b,,c
+2 2 substring not found 
+'tab\tsep' TAB	SEP tab	sep Tab	Sep Tab	sep TAB	SEP tab	sep
+false false false false false false false true false false false true
+['tab', 'sep'] ['tab', 'sep'] ['tab', 'sep'] ['tab\tsep'] ['ta', '\tsep'] ['t', '\tsep'] ['t', '\tsep'] ['tab\tsep'] ['tab\tsep'] ['tab\tsep'] ['tab\tsep']
+'tab\tsep' 'tab\tsep' 'tab\tsep' 'tab\tsep' 'tab\tsep' 'tab\tsep'
+('ta', 'b', '\tsep') ('ta', 'b', '\tsep') ('tab\tsep', '', '') 2 2 2 2 2 1 1 8 1 1
+tXYb	sep tb	sep -t-a-b-	-s-e-p- -t-ab	sep tac	sep 
+false false false false false false true true
+'  tab\tsep   ' '**tab\tsep**' 'tab\tsep.' '.tab\tsep' tab	sep -tab	sep +tab	sep
+tab     sep tab sep tab	sep tab	sep b'tab\tsep' b'tab\tsep' b'tab\tsep' b'tab\tsep' b'tab\tsep'
+txy	sep t1	sep tbb	sep t-a-b-	-s-e-p pes	bat ab ep tab	septab	sep
+2 2 substring not found 
+'line1\nline2\r\nline3' LINE1
+LINE2
+LINE3 line1
+line2
+line3 Line1
+Line2
+Line3 Line1
+line2
+line3 LINE1
+LINE2
+LINE3 line1
+line2
+line3
+false false false false false false false true false false false true
+['line1', 'line2', 'line3'] ['line1', 'line2\r\nline3'] ['line1\nline2', 'line3'] ['line1\nline2\r\nline3'] ['line1\nline2\r\nline3'] ['line1\nline2\r\nline3'] ['line1\nline2\r\nline3'] ['line1\nline2\r\nline3'] ['line1', 'line2', 'line3'] ['line1\n', 'line2\r\n', 'line3'] ['line1\n', 'line2\r\n', 'line3']
+'line1\nline2\r\nline3' 'line1\nline2\r\nline3' 'line1\nline2\r\nline3' 'line1\nline2\r\nline3' 'line1\nline2\r\nline3' 'line1\nline2\r\nline3'
+('line1\nline2\r\nline3', '', '') ('', '', 'line1\nline2\r\nline3') ('line1\nline2\r\nline3', '', '') -1 -1 -1 -1 -1 0 0 19 0 0
+line1
+line2
+line3 line1
+line2
+line3 -l-i-n-e-1-
+-l-i-n-e-2--
+-l-i-n-e-3- -l-ine1
+line2
+line3 line1
+line2
+line3 
+false false false false false false true true
+'line1\nline2\r\nline3' 'line1\nline2\r\nline3' 'line1\nline2\r\nline3' 'line1\nline2\r\nline3' line1
+line2
+line3 -line1
+line2
+line3 +line1
+line2
+line3
+line1
+line2
+line3 line1
+line2
+line3 line1
+line2
+line3 line1
+line2
+line3 b'line1\nline2\r\nline3' b'line1\nline2\r\nline3' b'line1\nline2\r\nline3' b'line1\nline2\r\nline3' b'line1\nline2\r\nline3'
+line1
+line2
+line3 line1
+line2
+line3 line1
+line2
+line3 l-i-n-e-1-
+-l-i-n-e-2--
+-l-i-n-e-3 3enil
+2enil
+1enil in e3 line1
+line2
+line3line1
+line2
+line3
+substring not found substring not found substring not found 
+'xxxxx' XXXXX xxxxx Xxxxx Xxxxx XXXXX xxxxx
+true false false false true false false true false true true true
+['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx'] ['xxxxx']
+'xxxxx' 'xxxxx' 'xxxxx' 'xxxxx' 'xxxxx' 'xxxxx'
+('xxxxx', '', '') ('', '', 'xxxxx') ('xxxxx', '', '') -1 -1 -1 -1 -1 0 0 6 0 0
+xxxxx xxxxx -x-x-x-x-x- -x-xxxx xxxxx 
+false false false false false false true true
+'   xxxxx    ' '***xxxxx***' 'xxxxx...' '...xxxxx' 0xxxxx -00xxxxx +00xxxxx
+xxxxx xxxxx xxxxx xxxxx b'xxxxx' b'xxxxx' b'xxxxx' b'xxxxx' b'xxxxx'
+xxxxx xxxxx xxxxx x-x-x-x-x xxxxx xx xx xxxxxxxxxx
+substring not found substring not found substring not found 
+'Straße' STRASSE straße Straße Straße sTRASSE strasse
+true false false false true false false false true true true false
+['Straße'] ['Straße'] ['Straße'] ['Straße'] ['Straße'] ['Straße'] ['Straße'] ['Straße'] ['Straße'] ['Straße'] ['Straße']
+'Straße' 'Straße' 'Straße' 'Straße' 'Straße' 'Straße'
+('Straße', '', '') ('', '', 'Straße') ('Straße', '', '') -1 -1 -1 -1 -1 1 0 7 1 0
+StrXYße Strße -S-t-r-a-ß-e- -S-traße Straße 
+false false false false false false true true
+'   Straße   ' '***Straße**' 'Straße..' '..Straße' Straße -0Straße +0Straße
+Straße Straße Straße Straße b'Stra\xc3\x9fe' b'Stra\xc3\x9fe' b'Stra?e' b'Strae' b'Stra\xdfe'
+Strxße Str1ße Strbße S-t-r-a-ß-e eßartS tr ße StraßeStraße
+substring not found substring not found substring not found 
+'ÀÉ' ÀÉ àé Àé Àé àé àé
+true false false false true false true false false true true false
+['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ'] ['ÀÉ']
+'ÀÉ' 'ÀÉ' 'ÀÉ' 'ÀÉ' 'ÀÉ' 'ÀÉ'
+('ÀÉ', '', '') ('', '', 'ÀÉ') ('ÀÉ', '', '') -1 -1 -1 -1 -1 0 0 3 0 0
+ÀÉ ÀÉ -À-É- -À-É ÀÉ 
+false false false false false false true false
+'     ÀÉ     ' '*****ÀÉ****' 'ÀÉ......' '......ÀÉ' 0000ÀÉ -00000ÀÉ +00000ÀÉ
+ÀÉ ÀÉ ÀÉ ÀÉ b'\xc3\x80\xc3\x89' b'\xc3\x80\xc3\x89' b'??' b'' b'\xc0\xc9'
+ÀÉ ÀÉ ÀÉ À-É ÉÀ É ÀÉ ÀÉÀÉ
+substring not found substring not found substring not found 
+'ﬁn' FIN ﬁn Fin Fin FIN fin
+true false false false true false false true false true true false
+['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn'] ['ﬁn']
+'ﬁn' 'ﬁn' 'ﬁn' 'ﬁn' 'ﬁn' 'ﬁn'
+('ﬁn', '', '') ('', '', 'ﬁn') ('ﬁn', '', '') -1 -1 -1 -1 -1 0 0 3 0 0
+ﬁn ﬁn -ﬁ-n- -ﬁ-n ﬁn 
+false false false false false false true false
+'     ﬁn     ' '*****ﬁn****' 'ﬁn......' '......ﬁn' 0000ﬁn -00000ﬁn +00000ﬁn
+ﬁn ﬁn ﬁn ﬁn b'\xef\xac\x81n' b'\xef\xac\x81n' b'?n' b'n' b'?n'
+ﬁn ﬁn ﬁn ﬁ-n nﬁ n ﬁn ﬁnﬁn
+substring not found substring not found substring not found 
+'١٢' ١٢ ١٢ ١٢ ١٢ ١٢ ١٢
+false true true true true false false false false false true false
+['١٢'] ['١٢'] ['١٢'] ['١٢'] ['١٢'] ['١٢'] ['١٢'] ['١٢'] ['١٢'] ['١٢'] ['١٢']
+'١٢' '١٢' '١٢' '١٢' '١٢' '١٢'
+('١٢', '', '') ('', '', '١٢') ('١٢', '', '') -1 -1 -1 -1 -1 0 0 3 0 0
+١٢ ١٢ -١-٢- -١-٢ ١٢ 
+false false false false false false true false
+'     ١٢     ' '*****١٢****' '١٢......' '......١٢' 0000١٢ -00000١٢ +00000١٢
+١٢ ١٢ ١٢ ١٢ b'\xd9\xa1\xd9\xa2' b'\xd9\xa1\xd9\xa2' b'??' b'' b'??'
+١٢ ١٢ ١٢ ١-٢ ٢١ ٢ ١٢ ١٢١٢
+substring not found substring not found substring not found 
+'½' ½ ½ ½ ½ ½ ½
+false false false true true false false false false false true false
+['½'] ['½'] ['½'] ['½'] ['½'] ['½'] ['½'] ['½'] ['½'] ['½'] ['½']
+'½' '½' '½' '½' '½' '½'
+('½', '', '') ('', '', '½') ('½', '', '') -1 -1 -1 -1 -1 0 0 2 0 0
+½ ½ -½- -½- ½ 
+false false false false false false true false
+'     ½      ' '*****½*****' '½.......' '.......½' 00000½ -000000½ +000000½
+½ ½ ½ ½ b'\xc2\xbd' b'\xc2\xbd' b'?' b'' b'\xbd'
+½ ½ ½ ½ ½  ½ ½½
+substring not found substring not found substring not found 
+'_id1' _ID1 _id1 _Id1 _id1 _ID1 _id1
+false false false false false false false true false true true true
+['_id1'] ['_id1'] ['_id1'] ['_id1'] ['_id1'] ['_id1'] ['_id1'] ['_id1'] ['_id1'] ['_id1'] ['_id1']
+'_id1' '_id1' '_id1' '_id1' '_id1' '_id1'
+('_id1', '', '') ('', '', '_id1') ('_id1', '', '') -1 -1 -1 -1 -1 0 0 5 0 0
+_id1 _id1 -_-i-d-1- -_-id1 _id1 
+false false false false false false true true
+'    _id1    ' '****_id1***' '_id1....' '...._id1' 00_id1 -000_id1 +000_id1
+_id1 _id1 _id1 _id1 b'_id1' b'_id1' b'_id1' b'_id1' b'_id1'
+_id1 _id1 _id1 _-i-d-1 1di_ id d1 _id1_id1
+substring not found substring not found substring not found 
+'9lives' 9LIVES 9lives 9Lives 9lives 9LIVES 9lives
+false false false false true false false true false false true true
+['9lives'] ['9lives'] ['9lives'] ['9lives'] ['9lives'] ['9lives'] ['9lives'] ['9lives'] ['9lives'] ['9lives'] ['9lives']
+'9lives' '9lives' '9lives' '9lives' '9lives' '9lives'
+('9lives', '', '') ('', '', '9lives') ('9lives', '', '') -1 -1 -1 -1 -1 0 0 7 0 0
+9lives 9lives -9-l-i-v-e-s- -9-lives 9lives 
+false false false false false false true true
+'   9lives   ' '***9lives**' '9lives..' '..9lives' 9lives -09lives +09lives
+9lives 9lives 9lives 9lives b'9lives' b'9lives' b'9lives' b'9lives' b'9lives'
+9lives 9lives 9lives 9-l-i-v-e-s sevil9 li es 9lives9lives
+substring not found substring not found substring not found 
+'aXbXc' AXBXC axbxc Axbxc Axbxc AxBxC axbxc
+true false false false true false false false false true true true
+['aXbXc'] ['aXbXc'] ['aXbXc'] ['aXbXc'] ['aX', 'Xc'] ['aXbXc'] ['aXbXc'] ['aXbXc'] ['aXbXc'] ['aXbXc'] ['aXbXc']
+'aXbXc' 'aXbXc' 'aXbXc' 'XbXc' 'aXbXc' 'aXbX'
+('aX', 'b', 'Xc') ('aX', 'b', 'Xc') ('aXbXc', '', '') 2 2 2 2 2 1 0 6 0 1
+XYXbXc XbXc -a-X-b-X-c- -a-XbXc aXcXc 
+true false false true false true true true
+'   aXbXc    ' '***aXbXc***' 'aXbXc...' '...aXbXc' 0aXbXc -00aXbXc +00aXbXc
+aXbXc aXbXc XbXc aXbX b'aXbXc' b'aXbXc' b'aXbXc' b'aXbXc' b'aXbXc'
+xXyXc 1XX33 bXbX a-X-b-X-c cXbXa Xb Xc aXbXcaXbXc
+2 2 substring not found 
+'%' % % % % % %
+false false false false false false false false false false true true
+['%'] ['%'] ['%'] ['%'] ['%'] ['%'] ['%'] ['%'] ['%'] ['%'] ['%']
+'%' '%' '%' '%' '%' '%'
+('%', '', '') ('', '', '%') ('%', '', '') -1 -1 -1 -1 -1 0 0 2 0 0
+% % -%- -%- % 
+false false false false false false true false
+'     %      ' '*****%*****' '%.......' '.......%' 00000% -000000% +000000%
+% % % % b'%' b'%' b'%' b'%' b'%'
+% % % % %  % %%
+substring not found substring not found substring not found 
+'ab ab ab' AB AB AB ab ab ab Ab Ab Ab Ab ab ab AB AB AB ab ab ab
+false false false false false false false true false false true true
+['ab', 'ab', 'ab'] ['ab', 'ab ab'] ['ab ab', 'ab'] ['ab ab ab'] ['a', ' a', ' a', ''] ['', ' ab ab'] ['ab ab ', ''] ['ab ab ab'] ['ab ab ab'] ['ab ab ab'] ['ab ab ab']
+'ab ab ab' 'ab ab ab' 'ab ab ab' '' 'ab ab ab' 'ab ab ab'
+('a', 'b', ' ab ab') ('ab ab a', 'b', '') ('ab ab ab', '', '') 1 7 4 1 1 3 3 9 2 1
+XYb XYb XYb b ab ab -a-b- -a-b- -a-b- -a-b ab ab ac ac ac 
+true false false false true true true true
+'  ab ab ab  ' '**ab ab ab*' 'ab ab ab' 'ab ab ab' ab ab ab -ab ab ab +ab ab ab
+ab ab ab ab ab ab b ab ab ab ab ab b'ab ab ab' b'ab ab ab' b'ab ab ab' b'ab ab ab' b'ab ab ab'
+xy xy xy 1 1 1 bb bb bb a-b- -a-b- -a-b ba ba ba b  ab ab ab abab ab ab
+1 7 substring not found 
+'\u3000w' 　W 　w 　W 　w 　W 　w
+false false false false false false false true false false false false
+['w'] ['w'] ['w'] ['\u3000w'] ['\u3000w'] ['\u3000w'] ['\u3000w'] ['\u3000w'] ['\u3000w'] ['\u3000w'] ['\u3000w']
+'w' 'w' '\u3000w' '\u3000w' '\u3000w' '\u3000w'
+('\u3000w', '', '') ('', '', '\u3000w') ('\u3000w', '', '') -1 -1 -1 -1 -1 0 0 3 0 0
+　w 　w -　-w- -　-w 　w 
+false false false false false false true false
+'     \u3000w     ' '*****\u3000w****' '\u3000w......' '......\u3000w' 0000　w -00000　w +00000　w
+　w 　w 　w 　w b'\xe3\x80\x80w' b'\xe3\x80\x80w' b'?w' b'w' b'?w'
+　w 　w 　w 　-w w　 w 　w 　w　w
+substring not found substring not found substring not found 
+'İi' İI i̇i İi İi i̇I i̇i
+true false false false true false false false true true true false
+['İi'] ['İi'] ['İi'] ['İi'] ['İi'] ['İi'] ['İi'] ['İi'] ['İi'] ['İi'] ['İi']
+'İi' 'İi' 'İi' 'İi' 'İi' 'İi'
+('İi', '', '') ('', '', 'İi') ('İi', '', '') -1 -1 -1 -1 -1 0 0 3 0 0
+İi İi -İ-i- -İ-i İi 
+false false false false false false true false
+'     İi     ' '*****İi****' 'İi......' '......İi' 0000İi -00000İi +00000İi
+İi İi İi İi b'\xc4\xb0i' b'\xc4\xb0i' b'?i' b'i' b'?i'
+İi İi İi İ-i iİ i İi İiİi
+substring not found substring not found substring not found 
+'ǆ' Ǆ ǆ ǅ ǅ Ǆ ǆ
+true false false false true false false true false true true false
+['ǆ'] ['ǆ'] ['ǆ'] ['ǆ'] ['ǆ'] ['ǆ'] ['ǆ'] ['ǆ'] ['ǆ'] ['ǆ'] ['ǆ']
+'ǆ' 'ǆ' 'ǆ' 'ǆ' 'ǆ' 'ǆ'
+('ǆ', '', '') ('', '', 'ǆ') ('ǆ', '', '') -1 -1 -1 -1 -1 0 0 2 0 0
+ǆ ǆ -ǆ- -ǆ- ǆ 
+false false false false false false true false
+'     ǆ      ' '*****ǆ*****' 'ǆ.......' '.......ǆ' 00000ǆ -000000ǆ +000000ǆ
+ǆ ǆ ǆ ǆ b'\xc7\x86' b'\xc7\x86' b'?' b'' b'?'
+ǆ ǆ ǆ ǆ ǆ  ǆ ǆǆ
+substring not found substring not found substring not found 
+"don't stop" DON'T STOP don't stop Don'T Stop Don't stop DON'T STOP don't stop
+false false false false false false false true false false true true
+["don't", 'stop'] ["don't", 'stop'] ["don't", 'stop'] ["don't stop"] ["don't stop"] ["don't stop"] ["don't stop"] ["don't stop"] ["don't stop"] ["don't stop"] ["don't stop"]
+"don't stop" "don't stop" "don't stop" "don't stop" "don't stop" "don't stop"
+("don't stop", '', '') ('', '', "don't stop") ("don't stop", '', '') -1 -1 -1 -1 -1 0 0 11 0 0
+don't stop don't stop -d-o-n-'-t- -s-t-o-p- -d-on't stop don't stop 
+false false false false false false true true
+" don't stop " "*don't stop" "don't stop" "don't stop" don't stop -don't stop +don't stop
+don't stop don't stop don't stop don't stop b"don't stop" b"don't stop" b"don't stop" b"don't stop" b"don't stop"
+don't stop don't stop don't stop d-o-n-'-t- -s-t-o-p pots t'nod on op don't stopdon't stop
+substring not found substring not found substring not found 
+'a-b_c d' A-B_C D a-b_c d A-B_C D A-b_c d A-B_C D a-b_c d
+false false false false false false false true false false true true
+['a-b_c', 'd'] ['a-b_c', 'd'] ['a-b_c', 'd'] ['a-b_c d'] ['a-', '_c d'] ['a-b_c d'] ['a-b_c d'] ['a-b_c d'] ['a-b_c d'] ['a-b_c d'] ['a-b_c d']
+'a-b_c d' 'a-b_c d' 'a-b_c d' '-b_c d' 'a-b_c d' 'a-b_c '
+('a-', 'b', '_c d') ('a-', 'b', '_c d') ('a-b_c d', '', '') 2 2 2 2 2 1 0 8 0 1
+XY-b_c d -b_c d -a---b-_-c- -d- -a--b_c d a-c_c d 
+true false true false false true true true
+'  a-b_c d   ' '**a-b_c d**' 'a-b_c d.' '.a-b_c d' a-b_c d -a-b_c d +a-b_c d
+a-b_c d a-b_c d -b_c d a-b_c d b'a-b_c d' b'a-b_c d' b'a-b_c d' b'a-b_c d' b'a-b_c d'
+x-y_c d 1-_33 d b-b_ d a---b-_-c- -d d c_b-a -b  d a-b_c da-b_c d
+2 2 substring not found 
+x y x 1 'q'     a|b    |  c  |00042|+3.14|1,234,567|1_234_567|ff|0xff|101|10|1.234568e+04|25.000000%|12.3%
+{} ab   |    3.14 2 5 Hi    1
+a 'b' 3    42|42   |00042 ff FF 10 1.234500e+03 2.35 0.0001 c %   3.1|ab      |      cd|+5  5 abc 7
+Al is 3     3 3.14 0xff 0o10
+1 a and [1, 2] 50%   1.5%
+true  true true e o ['e', 'h', 'l', 'l', 'o'] ['c', 'b', 'a'] 5 false 97 €
+a	b\nAB raw\n ab tri
+ple
+false e o el  ab 0,1,2 k

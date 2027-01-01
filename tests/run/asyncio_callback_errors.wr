@@ -1,0 +1,32 @@
+import asyncio
+
+# callbacks that raise do not stop the loop
+def bad():
+    raise ValueError("in callback")
+
+def ok():
+    print("ok callback")
+
+async def t():
+    await asyncio.sleep(0)
+    return 5
+
+def cb(task):
+    print("cb", task.result())
+    raise RuntimeError("cb failed")
+
+async def main():
+    loop = asyncio.get_running_loop()
+    loop.call_soon(bad)
+    loop.call_soon(ok)
+    await asyncio.sleep(0)
+    print("still here")
+    x = asyncio.create_task(t())
+    x.add_done_callback(cb)
+    x.add_done_callback(lambda t: print("second", t.done()))
+    print(await x)
+    await asyncio.sleep(0)
+    print("end")
+
+asyncio.run(main())
+print("after")

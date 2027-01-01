@@ -1,0 +1,142 @@
+import sys
+from contextlib import contextmanager, suppress
+def t(name: str, f):
+    try:
+        try:
+            f()
+            print(name, "returned")
+        except Exception as e:
+            print(name, "Exception", type(e).__name__)
+    except SystemExit as e:
+        print(name, "SystemExit", e.code)
+def local():
+    e = SystemExit(3)
+    raise e
+def typed():
+    e: Exception = SystemExit(4)
+    raise e
+def make() -> Exception:
+    return SystemExit(5)
+def made():
+    raise make()
+class Keep:
+    def __init__(self):
+        self.error: Exception = ValueError("v")
+        try:
+            sys.exit(6)
+        except SystemExit as e:
+            self.error = e
+    def go(self):
+        raise self.error
+def kept():
+    Keep().go()
+def listed():
+    xs: list[Exception] = [ValueError("a"), SystemExit(7)]
+    raise xs[1]
+class Mine(SystemExit):
+    pass
+def mine():
+    raise Mine(8)
+@contextmanager
+def ctx():
+    try:
+        yield 1
+    except Exception:
+        print("ctx took it")
+    finally:
+        print("ctx end")
+def through():
+    with ctx():
+        sys.exit(9)
+def eaten():
+    with ctx():
+        raise ValueError("v")
+def sup():
+    with suppress(ValueError):
+        sys.exit(10)
+def supall():
+    with suppress(Exception):
+        sys.exit(11)
+def lam():
+    f = lambda: sys.exit(12)
+    f()
+class A:
+    def run(self): pass
+class B(A):
+    def run(self): sys.exit(13)
+def virtual():
+    xs: list[A] = [A(), B()]
+    for x in xs:
+        x.run()
+def tup():
+    try:
+        sys.exit(14)
+    except (ValueError, Exception):
+        print("never")
+    except (OSError, SystemExit) as e:
+        print("tuple", isinstance(e, SystemExit))
+        raise
+def els():
+    try:
+        pass
+    except Exception:
+        print("never")
+    else:
+        sys.exit(15)
+def nested():
+    try:
+        try:
+            raise ValueError("first")
+        except Exception:
+            sys.exit(16)
+    except ValueError:
+        print("never")
+def basic():
+    try:
+        sys.exit(17)
+    except BaseException as e:
+        print("base", isinstance(e, SystemExit), isinstance(e, ValueError))
+        raise
+def again():
+    try:
+        sys.exit(18)
+    except Exception as e:
+        print("never", e)
+        raise
+def comp():
+    print([int("7") if x == 0 else sys.exit(19) for x in range(2)])
+t("local", local)
+t("typed", typed)
+t("made", made)
+t("kept", kept)
+t("listed", listed)
+t("mine", mine)
+t("through", through)
+t("eaten", eaten)
+t("sup", sup)
+t("supall", supall)
+t("lam", lam)
+t("virtual", virtual)
+t("tup", tup)
+t("els", els)
+t("nested", nested)
+t("basic", basic)
+t("again", again)
+t("comp", comp)
+class D:
+    def __init__(self, x: int):
+        self.x = x
+    def __eq__(self, other):
+        try:
+            if self.x < 0:
+                raise Exception("negative")
+            return self.x == other.x
+        except Exception:
+            return False
+    def __hash__(self):
+        try:
+            return int("7")
+        except Exception:
+            return 0
+print(D(1) == D(1), D(-1) == D(-1), len({D(1), D(1), D(2)}))
+raise SystemExit

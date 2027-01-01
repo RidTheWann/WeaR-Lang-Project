@@ -1,0 +1,81 @@
+import os
+def B(xs: list[int]):
+    with open("tmp", "w", encoding="latin-1", newline="") as f:
+        f.write("".join([chr(x) for x in xs]))
+    with open("tmp", "rb") as f:
+        return f.read()
+def show(name: str):
+    with open(name, "rb") as f:
+        print(list(f.read()), os.path.getsize(name))
+with open("a", "wb") as f:
+    print(f.write(B([1, 2, 3])), f.tell(), f.write(B([])), f.write(B([10, 255, 0])), f.tell(), f.mode, f.name, f.readable(), f.writable())
+    print(f.seek(1), f.write(B([9])), f.tell(), f.seek(-1, 2), f.tell(), f.seek(-2, 1), f.seek(3, 1))
+show("a")
+with open("a", "rb") as f:
+    print(list(f.read(2)), list(f.read(0)), list(f.readline()), list(f.read()), list(f.read()), f.tell())
+    print(f.seek(-2, 2), list(f.read(1)), f.seek(-1, 1), f.seek(100), list(f.read()), f.tell())
+    try:
+        f.seek(-1)
+    except OSError as e:
+        print(type(e).__name__, e)
+    except ValueError as e:
+        print(type(e).__name__, e)
+    try:
+        f.write(B([1]))
+    except OSError as e:
+        print(type(e).__name__, e)
+with open("a", "r+b") as f:
+    f.seek(8)
+    print(f.write(B([7])), f.tell())
+    print(f.truncate(4), f.tell(), f.truncate(6))
+show("a")
+with open("a", "ab") as f:
+    print(f.tell(), f.write(B([5])), f.tell())
+show("a")
+with open("a", "ab+") as f:
+    print(f.tell(), list(f.read()), f.seek(0), list(f.read(2)), f.write(B([8])))
+show("a")
+with open("a", "wb+") as f:
+    print(f.write(B([i for i in range(20)])), f.seek(8), [list(x) for x in f], f.seek(0), [list(x) for x in f.readlines()])
+try:
+    open("a", "xb")
+except FileExistsError as e:
+    print(e)
+try:
+    open("nope", "rb")
+except FileNotFoundError as e:
+    print(e)
+try:
+    open("nope/x", "wb")
+except FileNotFoundError as e:
+    print(e)
+try:
+    open(".", "rb")
+except IsADirectoryError as e:
+    print(e)
+with open("new", "xb") as f:
+    f.write(B([1]))
+    f.flush()
+    print(os.path.getsize("new"))
+f = open("new", "rb")
+f.close()
+f.close()
+try:
+    f.read()
+except ValueError as e:
+    print(e)
+big = B([i % 251 for i in range(200000)])
+with open("big", "wb") as f:
+    print(f.write(big))
+with open("big", "rb") as f:
+    n = 0
+    k = 0
+    while True:
+        part = f.read(4096)
+        if not part:
+            break
+        n += len(part)
+        k += 1
+    print(n, k)
+with open("big", "rb") as f:
+    print(list(f.read()) == list(big))

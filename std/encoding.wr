@@ -1,0 +1,191 @@
+# Bytes and text: UTF-8, hexadecimal, Base64, percent encoding, CRC-32 and SHA-256.
+# `data` may be a list[u8] or a str, which stands for its UTF-8 bytes. Python's modules `base64`,
+# `binascii`, `hashlib` and `urllib.parse` do the same for `bytes`.
+
+import hashlib
+
+def _bytes(data) -> list[u8]:
+    if data is str:
+        return data.bytes()
+    else:
+        return data
+
+def utf8_encode(text: str) -> list[u8]: return text.bytes()
+
+# Invalid sequences raise ValueError.
+def utf8_decode(data: list[u8]) -> str:
+    var out = ""
+    n = len(data)
+    var i = 0
+    while i < n:
+        b = int(data[i])
+        var need = 0
+        var c = b
+        var least = 0
+        if b >= 0xF0 and b < 0xF8:
+            need = 3
+            c = b & 7
+            least = 0x10000
+        elif b >= 0xE0 and b < 0xF0:
+            need = 2
+            c = b & 15
+            least = 0x800
+        elif b >= 0xC0 and b < 0xE0:
+            need = 1
+            c = b & 31
+            least = 0x80
+        elif b >= 0x80:
+            raise ValueError(f"invalid UTF-8 at byte {i}")
+        if i + need >= n:
+            raise ValueError(f"invalid UTF-8 at byte {i}")
+        for k in range(need):
+            more = int(data[i + 1 + k])
+            if more & 0xC0 != 0x80:
+                raise ValueError(f"invalid UTF-8 at byte {i}")
+            c = c << 6 | more & 63
+        if c < least or c > 0x10FFFF or c >= 0xD800 and c < 0xE000:
+            raise ValueError(f"invalid UTF-8 at byte {i}")
+        out += chr(c)
+        i += need + 1
+    return out
+
+const _hex_digits = "0123456789abcdef"
+
+def hex_encode(data) -> str:
+    var out = ""
+    for b in _bytes(data):
+        out += _hex_digits[int(b >> 4)]
+        out += _hex_digits[int(b & 15)]
+    return out
+
+def _hex_value(c: str) -> int:
+    n = ord(c)
+    if n >= 48 and n <= 57:
+        return n - 48
+    if n >= 97 and n <= 102:
+        return n - 87
+    if n >= 65 and n <= 70:
+        return n - 55
+    raise ValueError("not a hexadecimal digit: " + repr(c))
+
+def hex_decode(text: str) -> list[u8]:
+    if len(text) % 2 == 1:
+        raise ValueError("hexadecimal text needs an even number of digits")
+    out: list[u8] = []
+    var high = -1
+    for c in text:
+        d = _hex_value(c)
+        if high < 0:
+            high = d
+        else:
+            out.append(u8(high * 16 + d))
+            high = -1
+    return out
+
+const _base64_digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+def base64_encode(data) -> str:
+    bytes = _bytes(data)
+    n = len(bytes)
+    var out = ""
+    for i in range(0, n, 3):
+        b = int(bytes[i + 1]) if i + 1 < n else 0
+        c = int(bytes[i + 2]) if i + 2 < n else 0
+        w = int(bytes[i]) << 16 | b << 8 | c
+        out += _base64_digits[w >> 18]
+        out += _base64_digits[w >> 12 & 63]
+        out += _base64_digits[w >> 6 & 63] if i + 1 < n else "="
+        out += _base64_digits[w & 63] if i + 2 < n else "="
+    return out
+
+# Accepts the URL-safe alphabet, missing padding and line breaks.
+def base64_decode(text: str) -> list[u8]:
+    out: list[u8] = []
+    var bits = 0
+    var count = 0
+    var digits = 0
+    var padding = 0
+    for ch in text:
+        c = ord(ch)
+        var v = 0
+        if c >= 65 and c <= 90:
+            v = c - 65
+        elif c >= 97 and c <= 122:
+            v = c - 71
+        elif c >= 48 and c <= 57:
+            v = c + 4
+        elif c == 43 or c == 45:
+            v = 62
+        elif c == 47 or c == 95:
+            v = 63
+        elif c == 61:
+            padding += 1
+            continue
+        elif c == 10 or c == 13 or c == 32:
+            continue
+        else:
+            raise ValueError("not a Base64 character: " + repr(ch))
+        if padding > 0:
+            raise ValueError("Base64 data after the padding")
+        digits += 1
+        bits = bits << 6 | v
+        count += 6
+        if count >= 8:
+            count -= 8
+            out.append(u8(bits >> count & 255))
+            bits = bits & (1 << count) - 1
+    if digits % 4 == 1 or padding > 2 or padding > 0 and (digits + padding) % 4 != 0:
+        raise ValueError("Base64 text has a wrong length")
+    return out
+
+# Percent encoding for URLs: letters, digits and -_.~ stay.
+def url_encode(text: str) -> str:
+    var out = ""
+    for b in text.bytes():
+        c = int(b)
+        if c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 45 or c == 46 or c == 95 or c == 126:
+            out += chr(c)
+        else:
+            out += f"%{c:02X}"
+    return out
+
+# "+" stands for a space, as in form data.
+def url_decode(text: str) -> str:
+    out: list[u8] = []
+    bytes = text.bytes()
+    n = len(bytes)
+    var i = 0
+    while i < n:
+        c = int(bytes[i])
+        if c == 37:
+            if i + 2 >= n:
+                raise ValueError("incomplete percent escape at the end of the text")
+            out.append(u8(_hex_value(chr(int(bytes[i + 1]))) * 16 + _hex_value(chr(int(bytes[i + 2])))))
+            i += 3
+        else:
+            out.append(32 if c == 43 else bytes[i])
+            i += 1
+    return utf8_decode(out)
+
+def _crc_table() -> list[u32]:
+    table: list[u32] = []
+    for i in range(256):
+        var c = u32(i)
+        for k in range(8):
+            c = 0xEDB88320 ^ c >> 1 if c & 1 == 1 else c >> 1
+        table.append(c)
+    return table
+
+const _crc = _crc_table()
+
+# The checksum of zip, gzip and png. `before` is the checksum of the data that came earlier.
+def crc32(data, before: int = 0) -> int:
+    var c: u32 = u32(before) ^ 0xFFFFFFFF
+    for b in _bytes(data):
+        c = _crc[int((c ^ u32(b)) & 255)] ^ c >> 8
+    return int(c ^ 0xFFFFFFFF)
+
+# 32 bytes.
+def sha256(data) -> list[u8]: return hashlib.sha256(bytes(__Octets(_bytes(data)))).digest().__data
+
+def sha256_hex(data) -> str: return hex_encode(sha256(data))

@@ -1,0 +1,6 @@
+from collections import UserString    # error: module `collections` has no `UserString`
+from functools import partialmethod   # error: module `functools` has no `partialmethod`
+from decimal import Inexact           # error: module `decimal` has no `Inexact`
+import functools
+@functools.singledispatchmethod             # error: module `functools` has no `singledispatchmethod`
+def show(x: int): print(x)

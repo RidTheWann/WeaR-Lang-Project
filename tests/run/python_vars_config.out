@@ -1,0 +1,9 @@
+localhost 81 true
+debug = true
+host = localhost
+port = 80
+true false
+'Config' object has no attribute 'nope'
+81 {'debug': true, 'host': 'localhost', 'port': 81}
+1 x [1, 2] 3
+0 1 {'p': 0, 'q': 1}

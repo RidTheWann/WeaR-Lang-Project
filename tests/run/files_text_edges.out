@@ -1,0 +1,72 @@
+'' ['one\r\n', 'two\r', 'three\n', 'four']
+'one\r\ntwo\rthree\nfour'
+'\n' ['one\r\n', 'two\rthree\n', 'four']
+'one\r\ntwo\rthree\nfour'
+'\r' ['one\r', '\ntwo\r', 'three\nfour']
+'one\r\ntwo\rthree\nfour'
+'\r\n' ['one\r\n', 'two\rthree\nfour']
+'one\r\ntwo\rthree\nfour'
+['one\n', 'two\n', 'three\n', 'four'] true true []
+7
+'' 'x\ny\r\nz\r'
+7
+'\n' 'x\ny\r\nz\r'
+7
+'\r' 'x\ry\r\rz\r'
+7
+'\r\n' 'x\r\ny\r\r\nz\r'
+illegal newline value: x
+'' 'hél' 'lo\n' 'wörl' '' 'd 😀!\n' ['\n', 'last'] ''
+false c.txt r true false true
+true
+read I/O operation on closed file.
+readline I/O operation on closed file.
+write I/O operation on closed file.
+tell I/O operation on closed file.
+flush I/O operation on closed file.
+seek I/O operation on closed file.
+iter I/O operation on closed file.
+readlines I/O operation on closed file.
+truncate I/O operation on closed file.
+not writable UnsupportedOperation
+not writable
+truncate
+not readable UnsupportedOperation
+not readable UnsupportedOperation
+not readable UnsupportedOperation
+false true
+['héllo\n'] ['wörld 😀!\n'] ['\n', 'last']
+'' Must have exactly one of create/read/write/append mode and at most one plus
+'rw' must have exactly one of create/read/write/append mode
+'z' invalid mode: 'z'
+'r+w' must have exactly one of create/read/write/append mode
+'wx' must have exactly one of create/read/write/append mode
+'rr' invalid mode: 'rr'
+'r++' invalid mode: 'r++'
+'+' Must have exactly one of create/read/write/append mode and at most one plus
+'t' Must have exactly one of create/read/write/append mode and at most one plus
+'U' invalid mode: 'U'
+'rU' invalid mode: 'rU'
+wt+ ok wt+
++w ok +w
+'t+r' FileNotFoundError [Errno 2] No such file or directory: 'm.txt'
+'rt+' FileNotFoundError [Errno 2] No such file or directory: 'm.txt'
+'xx' invalid mode: 'xx'
+FileNotFoundError 2 No such file or directory nope | [Errno 2] No such file or directory: 'nope'
+FileNotFoundError 2 No such file or directory nope/x | [Errno 2] No such file or directory: 'nope/x'
+IsADirectoryError 21 Is a directory dir | [Errno 21] Is a directory: 'dir'
+IsADirectoryError 21 Is a directory dir | [Errno 21] Is a directory: 'dir'
+IsADirectoryError 21 Is a directory dir | [Errno 21] Is a directory: 'dir'
+FileExistsError 17 File exists c.txt | [Errno 17] File exists: 'c.txt'
+NotADirectoryError 20 Not a directory c.txt/x | [Errno 20] Not a directory: 'c.txt/x'
+NotADirectoryError 20 Not a directory c.txt/x | [Errno 20] Not a directory: 'c.txt/x'
+FileNotFoundError 2 No such file or directory  | [Errno 2] No such file or directory: ''
+FileNotFoundError 2 No such file or directory  | [Errno 2] No such file or directory: ''
+FileNotFoundError 2 No such file or directory nope | [Errno 2] No such file or directory: 'nope'
+FileExistsError 17 File exists dir | [Errno 17] File exists: 'dir'
+IsADirectoryError 21 Is a directory dir/ | [Errno 21] Is a directory: 'dir/'
+OSError 36 File name too long nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn | [Errno 36] File name too long: 'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn'
+IsADirectoryError 21 Is a directory new/ | [Errno 21] Is a directory: 'new/'
+IsADirectoryError 21 Is a directory dir | [Errno 21] Is a directory: 'dir'
+ValueError embedded null byte
+['a.txt', 'b.txt', 'c.txt', 'd.txt', 'dir']

@@ -1,0 +1,16 @@
+class A:
+    n: int = 0
+a = A()
+a.n = "x"         # error: cannot store a value of type `str`
+print(a.m)        # error: `A` has no field or method `m`
+A.n = 3           # error: fields belong to objects
+# The setter of a subclass is no new field of the base class.
+class Shape: pass
+class Square(Shape):
+    @property
+    def side(self): return 1
+    @side.setter
+    def side(self, v): print(v)
+class Round(Shape): pass
+shapes = [Square(), Round()]
+shapes[0].side = 5   # warning: only a `Square` has `side`, not every `Shape`: other objects raise an AttributeError here

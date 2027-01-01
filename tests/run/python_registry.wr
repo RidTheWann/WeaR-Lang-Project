@@ -1,0 +1,45 @@
+# A registry of functions with different parameters: default values, `*args`, names and options count when they are called.
+import functools, itertools, time
+REGISTRY = {}
+def register(name=None, **meta):
+    def deco(fn):
+        REGISTRY[name or fn.__name__] = (fn, meta); return fn
+    return deco
+@register()
+def hello(who="world"): return f"hello {who}"
+@register("sum", kind="math")
+def add_all(*xs): return sum(xs)
+@register(kind="text")
+def shout(text, times=2): return (text.upper() + "!") * times
+def call(name, *args, **kw):
+    fn, meta = REGISTRY[name]
+    return fn(*args, **kw)
+print(call("hello"), call("hello", "bob"), call("sum", 1, 2, 3), call("shout", "hi", times=3))
+print({k: m for k, (f, m) in REGISTRY.items()}, sorted(REGISTRY))
+def memo(f):
+    cache = {}
+    @functools.wraps(f)
+    def g(*a):
+        if a not in cache: cache[a] = f(*a)
+        return cache[a]
+    g.cache = cache
+    return g
+@memo
+def fib(n): return n if n < 2 else fib(n - 1) + fib(n - 2)
+print(fib(60), len(fib.cache), fib.__name__)
+def count_calls(f):
+    @functools.wraps(f)
+    def g(*a, **k): g.calls += 1; return f(*a, **k)
+    g.calls = 0
+    return g
+@count_calls
+def work(x): return x * 2
+print([work(i) for i in range(4)], work.calls)
+compose = lambda *fs: functools.reduce(lambda f, g: lambda x: g(f(x)), fs)
+print(compose(lambda x: x + 1, lambda x: x * 2, str)(4))
+pipeline = [str.strip, str.lower, lambda s: s.replace(" ", "-")]
+print(functools.reduce(lambda v, f: f(v), pipeline, "  Hello Big World "))
+@functools.lru_cache(maxsize=None)
+def ways(n, coins=(1, 5, 10)): return 1 if n == 0 else 0 if n < 0 or not coins else ways(n - coins[0], coins) + ways(n, coins[1:])
+print(ways(50), ways.cache_info().hits > 0)
+print(list(itertools.takewhile(lambda x: x < 20, (x * x for x in itertools.count(1)))), list(itertools.chain.from_iterable([[1], [2, 3]])), list(zip(*[iter("abcdef")] * 2)))

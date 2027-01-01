@@ -1,0 +1,15 @@
+class Command:
+    def __init__(self, fn, *args, **kwargs): self.fn, self.args, self.kwargs = fn, args, kwargs
+    def run(self): return self.fn(*self.args, **self.kwargs)
+def area(w, h=1, *, unit="cm"): return f"{w * h} {unit}"
+for c in [Command(area, 3, 4), Command(area, 3, unit="m"), Command(area, 2, h=5, unit="km")]: print(c.run())
+def memo(fn):
+    cache = {}
+    def wrap(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        if key not in cache: cache[key] = fn(*args, **kwargs)
+        return cache[key]
+    return wrap
+@memo
+def power(b, e=2): print("compute"); return b ** e
+print(power(3), power(3), power(3, e=3), power(3, e=3))

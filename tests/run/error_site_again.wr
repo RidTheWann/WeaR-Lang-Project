@@ -1,0 +1,13 @@
+class Bad(Error):
+    code: int
+def check(n: int):
+    if n > 2:
+        raise Bad("too big", n)
+    print("fine", n)
+def retry(n: int):
+    try: check(n)
+    except Bad as e:
+        print("caught", e.code)
+        raise
+for i in range(5):
+    retry(i)

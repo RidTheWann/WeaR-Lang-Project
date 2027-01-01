@@ -1,0 +1,134 @@
+import functools
+import time
+
+
+class Traced:
+    """Writes down every call of a method."""
+
+    def __init__(self, obj, log):
+        self._obj = obj
+        self._log = log
+
+    def __getattr__(self, name):
+        attr = getattr(self._obj, name)
+        if not callable(attr):
+            self._log.append(f"read {name}")
+            return attr
+
+        @functools.wraps(attr)
+        def wrapper(*args, **kwargs):
+            result = attr(*args, **kwargs)
+            self._log.append(f"{name}{args} -> {result}")
+            return result
+
+        return wrapper
+
+
+class Account:
+    bank = "B"
+
+    def __init__(self, owner, balance=0):
+        self.owner = owner
+        self.balance = balance
+
+    def deposit(self, amount, note=""):
+        self.balance += amount
+        return self.balance
+
+    def describe(self, prefix="", *, upper=False):
+        s = f"{prefix}{self.owner}: {self.balance}"
+        return s.upper() if upper else s
+
+
+log = []
+acc = Traced(Account("eve"), log)
+acc.deposit(5)
+acc.deposit(7, note="x")
+print(acc.balance, acc.owner, acc.bank)
+print(acc.describe("> ", upper=True), acc.describe())
+print("\n".join(log))
+
+
+class Lazy:
+    def __init__(self, make):
+        self._make = make
+        self._it = None
+
+    def __getattr__(self, name):
+        if self._it is None:
+            self._it = self._make()
+        return getattr(self._it, name)
+
+
+lazy = Lazy(lambda: Account("bob", 3))
+print(lazy.owner, lazy.deposit(4), lazy.balance)
+
+
+class Vec:
+    def __init__(self, *xs):
+        self.xs = list(xs)
+
+    def __getattr__(self, name):
+        if len(name) == 1 and name in "xyzw":
+            i = "xyzw".index(name)
+            if i < len(self.xs):
+                return self.xs[i]
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        if len(name) == 1 and name in "xyzw":
+            self.xs["xyzw".index(name)] = value
+        else:
+            super().__setattr__(name, value)
+
+
+v = Vec(1.0, 2.0, 3.0)
+v.y = 9.5
+v.x += 1
+print(v.x, v.y, v.z, hasattr(v, "w"), hasattr(v, "z"), getattr(v, "w", -1.0), v.xs)
+
+
+class Validated:
+    limits = {"age": 150, "height": 300}
+
+    def __init__(self, name, age, height):
+        self.name = name
+        self.age = age
+        self.height = height
+
+    def __setattr__(self, key, value):
+        if key in self.limits:
+            if not 0 <= value <= self.limits[key]:
+                raise ValueError(f"{key}={value} is out of range")
+        super().__setattr__(key, value)
+
+
+try:
+    p = Validated("Al", 200, 100)
+except ValueError as e:
+    print(e)
+p = Validated("Al", 20, 100)
+p.name = "Bo"
+print(p.name, p.age, p.height)
+
+
+class API:
+    """api.users.list -> "users/list" """
+
+    def __init__(self, path=""):
+        self._path = path
+
+    def __getattr__(self, name):
+        return API(f"{self._path}/{name}")
+
+    def __call__(self, **params):
+        query = "&".join(f"{k}={v}" for k, v in params.items())
+        return f"GET {self._path}?{query}"
+
+    def __repr__(self):
+        return f"API({self._path!r})"
+
+
+api = API()
+print(api.users.list(page=2, size=10))
+print(api.v2.items)

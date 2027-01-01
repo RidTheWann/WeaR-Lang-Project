@@ -1,0 +1,5 @@
+# A list from JSON does not turn into a list of another type on its own: changes to the copy would be lost.
+import json
+data = json.loads("[1, 2]")
+xs: list[int] = data    # error: `xs` is `list[int]`; cannot assign a value of type `Json`
+print(xs)               # help: `list(x)` makes a copy whose elements have the type that is needed

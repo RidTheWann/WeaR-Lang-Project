@@ -1,0 +1,60 @@
+# A defaultdict as a Mapping, an alias of dict[str, int], in a NamedTuple and as the result of an override
+from collections import defaultdict
+from typing import Mapping, MutableMapping, NamedTuple, Callable
+import copy
+Counts = dict[str, int]
+def bump(c: Counts, k: str) -> Counts:
+    c[k] += 1
+    return c
+def see(m: Mapping[str, int], k: str) -> int:
+    return m[k]
+def put(m: MutableMapping[str, int], k: str) -> None:
+    m[k] += 10
+d = defaultdict(int)
+bump(d, "a")["b"] += 1
+print(see(d, "c"), d)
+put(d, "a")
+print(d, bump({"z": 1}, "z"))
+class Base:
+    def make(self) -> dict[str, int]:
+        return {}
+    def name(self) -> str:
+        return type(self).__name__
+class Kid(Base):
+    def make(self) -> dict[str, int]:
+        d = defaultdict(int)
+        d["k"] += 1
+        return d
+for b in [Base(), Kid()]:
+    print(b.name(), b.make())
+try:
+    Base().make()["q"]
+except KeyError as e:
+    print("KeyError", e)
+print(Kid().make()["q"])
+class Cfg(NamedTuple):
+    name: str
+    n: dict[str, int]
+c = Cfg("c", defaultdict(int))
+c.n["x"] += 1
+print(c)
+d2 = copy.deepcopy(d)
+d2["n"] += 1
+print(d2, d, copy.copy(d)["zz"])
+def gen(d: dict[str, int]):
+    for k in sorted(d):
+        yield k, d[k]
+print(list(gen(d)), list(gen({"p": 1})))
+def group(words: list[str]) -> dict[str, list[str]]:
+    groups: dict[str, list[str]] = defaultdict(list)
+    for w in words:
+        groups[w[0]].append(w)
+    return groups
+for k, v in sorted(group(["ab", "b", "ac"]).items()):
+    print(k, v)
+print(group(["x"]) == {"x": ["x"]}, "x" in group(["x"]), [k for k in group(["q"])])
+d.pop("a"); d.pop("none", None); del d["b"]
+d.update({"u": 1}); d.setdefault("s", 4)
+print(d, list(d.keys()), list(d.values()), not d, d.popitem())
+d.clear()
+print(d, bool(d), len(d))

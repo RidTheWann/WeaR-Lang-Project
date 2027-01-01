@@ -1,0 +1,24 @@
+# `__new__` that refuses a value, and one that shares equal objects.
+class Temperature:
+    def __new__(cls, value):
+        if value < -273.15: raise ValueError("too cold")
+        return super().__new__(cls)
+    def __init__(self, value): self.value = value
+    def __repr__(self): return f"{self.value:.1f}C"
+for v in (20.5, -300.0):
+    try: print(Temperature(v))
+    except ValueError as e: print("error:", e)
+class Flyweight:
+    _made = {}
+    def __new__(cls, ch, font="mono"):
+        key = ch + font
+        found = cls._made.get(key)
+        if found is None:
+            found = super().__new__(cls)
+            found.ch = ch
+            found.font = font
+            cls._made[key] = found
+        return found
+    def draw(self, x): return f"{self.ch}@{x}"
+text = [Flyweight(c) for c in "hello"]
+print(len(Flyweight._made), text[2] is text[3], [t.draw(i) for i, t in enumerate(text)])

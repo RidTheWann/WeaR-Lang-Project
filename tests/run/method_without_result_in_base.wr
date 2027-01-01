@@ -1,0 +1,26 @@
+# A base method with only pass gives None for objects that do not override it.
+class Fighter:
+    name = "f"
+    def on_hit(self, d): pass
+    def title(self):
+        """The title."""
+    def cost(self, n): pass
+class Rogue(Fighter):
+    def on_hit(self, d): return " +poison"
+    def title(self): return "rogue"
+    def cost(self, n):
+        super().cost(n)
+        return n * 2
+class Plain(Fighter): pass
+for f in [Rogue(), Fighter(), Plain()]:
+    print(f"hits for 3{f.on_hit(3) or ''}", f.title(), f.cost(2))
+    r = f.on_hit(1)
+    if r is None: print("nothing")
+    else: print(len(r))
+class Shape:
+    def area(self): pass
+    def show(self): return f"{self.area():.1f}"
+class Sq(Shape):
+    def __init__(self, a): self.a = a
+    def area(self): return self.a * self.a
+print(Sq(2).show(), sum(s.area() for s in [Sq(1), Sq(2)]))

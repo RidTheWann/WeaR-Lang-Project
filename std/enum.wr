@@ -1,0 +1,2 @@
+# Python's `class Color(Enum)` needs no import; neither do `auto()`, `IntEnum`, `StrEnum`, `Flag` and `IntFlag`.
+# WeaR's own way is shorter: `enum Color: Red, Green, Blue`.

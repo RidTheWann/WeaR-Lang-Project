@@ -1,0 +1,38 @@
+# `__rmul__ = __mul__` in a class body, `__reversed__`, `__index__` and iteration with only `__getitem__`.
+class V:
+    def __init__(self, x): self.x = x
+    def __mul__(self, k): return V(self.x * k)
+    __rmul__ = __mul__
+    def __repr__(self): return f"V({self.x})"
+    __str__ = __repr__
+print(2 * V(3), V(3) * 2, str(V(1)), [V(2)])
+class C:
+    def __init__(self): self.xs = [1, 2, 3]
+    def __reversed__(self):
+        for x in self.xs[::-1]: yield x
+    def __len__(self): return 3
+    def __getitem__(self, i): return self.xs[i]
+print(list(reversed(C())))
+for x in reversed(C()): print(x)
+class S:
+    def __init__(self, xs): self.xs = xs
+    def __getitem__(self, i):
+        return self.xs[i]
+for x in S([4, 5]): print(x)
+print(list(S([7, 8])), 8 in S([7, 8]), sum(S([7, 8])), [y + 1 for y in S([7, 8])])
+class Q:
+    def __getitem__(self, i):
+        if i >= 3: raise IndexError
+        return i * i
+print(list(Q()))
+for i, x in enumerate(Q()): print(i, x)
+class I:
+    def __init__(self, n): self.n = n
+    def __index__(self): return self.n
+print([1, 2, 3][I(1)], list(range(I(2))), "abc"[I(1):I(3)], int(I(4)))
+class Animal:
+    def speak(self): return "..."
+    talk = speak
+class Dog(Animal):
+    def speak(self): return "woof"
+print(Dog().talk(), Dog().speak(), Animal().talk())

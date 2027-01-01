@@ -1,0 +1,19 @@
+# Conversions between sized integers wrap; literals adapt to the expected type.
+a: u8 = 200
+b: i8 = -100
+print(a, b, i8(a), u8(b), u8(300), i8(200), u16(-1), i16(40000), u32(-1), i32(3000000000))
+c: i32 = 7
+d: int = c
+print(c div 2, c % 4, d + 1, c * 2 + 1)
+print(type(a), type(b), type(c), type(d), type(a + a div 2))
+xs: list[u8] = [1, 2, 255]
+xs.append(7)
+print(xs, xs[2], sum(xs))
+f: f32 = 0.1
+g: float = f
+print(f, g, f32(0.5) + 1)
+print(int(3.99), int(-3.99), int(true), float(7), bool(0), bool(2), bool(""), bool("x"))
+print(u8(255) & 15, u8(1) << 7, u8(255) >> 4, ~u8(1), u32(1) << 31)
+mixed = c + d
+print(mixed, type(mixed))
+print(a.clamp(0, 100), b.abs(), a.to_str() + "!", a.bit_count())

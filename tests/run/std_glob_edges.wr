@@ -1,0 +1,47 @@
+import os, glob
+from glob import glob as g
+from pathlib import Path
+os.makedirs("r/a/b/c")
+os.makedirs("r/.h/x")
+os.makedirs("r/ab")
+os.makedirs("r/[z]")
+for n in ["r/f.txt", "r/g.py", "r/a/f.txt", "r/a/b/f.txt", "r/a/b/c/deep.txt", "r/.hid.txt", "r/.h/x/q.txt", "r/ab/.dot", "r/ab/n.py", "r/[z]/s.txt", "r/\u00fc.txt", "r/a b.txt"]:
+    with open(n, "w") as f:
+        f.write(n)
+os.symlink("a", "r/la")
+os.symlink("nowhere", "r/dead")
+os.symlink("f.txt", "r/lf")
+pats = ["r/*", "r/*/", "r/**", "r/**/", "r/**/*.txt", "r/**/f.txt", "r/", "r/f.txt/", "r/nope", "r/.*", "r/.h/**", "r/[[]z]/*", "r/[z]/*", "r/a/../g.py", "r//a", "r/dead", "r/dead/", "r/la/*", "**", "**/", "*/", "..", "", "r/a/**/**/f.txt", "r/**/b", "r/**x", "r/***", "nope/**", "r/f.txt/**", "r/l*/", "r/**/.*"]
+for p in pats:
+    print(repr(p), sorted(g(p)), sorted(g(p, recursive=True)), sorted(g(p, recursive=True, include_hidden=True)))
+    print("  root", sorted(g(p, root_dir="r")), sorted(g(p, root_dir="r", recursive=True)))
+print(sorted(glob.iglob("r/*.py")), glob.escape("a*b?c[d]e"), glob.has_magic("a[b"), glob.has_magic("ab"))
+print(sorted(g(os.path.abspath("r") + "/*.py")) == [os.path.abspath("r/g.py")])
+root = Path("r")
+for p in ["*", "*.txt", "*/", "*/*", "**", "**/", "**/*.txt", "**/f.txt", "f.txt", "nope", ".*", ".h/*", "[[]z]/*", "?.txt", "a*", "a/../g.py", "*/../g.py", "dead", "d*", "la/*", "**/*", "a/**/c", "a/**/**/f.txt", "**/b/**", "**/b", "*b*/*", "**/.dot", "a", "a/", "f.txt/", "../r/*.py", "**/..", "**/*/", "**/a/*", "x/**", "f.txt/*", "f.txt/**"]:
+    print(repr(p), sorted([str(x) for x in root.glob(p)]))
+    print("  r", sorted([str(x) for x in root.rglob(p)]))
+for p in ["", "/x", "."]:
+    try:
+        print(repr(p), sorted([str(x) for x in root.glob(p)]))
+    except ValueError as e:
+        print(repr(p), "ValueError", e)
+    except NotImplementedError as e:
+        print(repr(p), "NotImplementedError", e)
+print(sorted([str(x) for x in Path("nope").glob("*")]), sorted([str(x) for x in Path("").glob("*")]), sorted([str(x) for x in Path("r/a/").rglob("*.txt")]), sorted([str(x) for x in Path(".").rglob("*.py")]))
+print(sorted([str(x) for x in root.glob("**/*.TXT", case_sensitive=False)]), sorted([str(x) for x in root.glob("LA/F.txt", case_sensitive=False)]))
+print(sorted([str(x) for x in root.glob("**/f.txt", recurse_symlinks=True)]))
+print(sorted(str(x) for x in root.iterdir()))
+for top, dirs, files in sorted((str(t), sorted(d), sorted(f)) for t, d, f in root.walk()):
+    print(top, dirs, files)
+for top, dirs, files in sorted((t, sorted(d), sorted(f)) for t, d, f in os.walk("r", followlinks=True)):
+    print(top, dirs, files)
+for top, dirs, files in os.walk("r"):
+    dirs[:] = [d for d in sorted(dirs) if d == "a"]
+    print(top, dirs, sorted(files))
+for top, dirs, files in os.walk("r"):
+    if "a" in dirs:
+        dirs.remove("a")
+    dirs.sort()
+    print(top, dirs)
+print(list(os.walk("nope")), list(os.walk("r/f.txt")))

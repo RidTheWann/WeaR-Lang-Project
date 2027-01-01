@@ -1,0 +1,153 @@
+# itertools as in Python
+from itertools import *
+import itertools
+
+def check_basics():
+    print(list(zip_longest([1, 2, 3], "ab")), list(zip_longest([1, 2, 3], [4], fillvalue=0)))
+
+def check_basics_2():
+    print(list(zip_longest("abc", "x", fillvalue="-")), list(zip_longest([1], [2, 3], [4, 5, 6], fillvalue=0)))
+    for a, b in zip_longest([1, 2], [3], fillvalue=0):
+        print(a, b)
+
+def check_basics_3():
+    print(list(starmap(pow, [(2, 5), (3, 2)])), list(starmap(lambda a, b: a + b, [(1, 2), (3, 4)])), list(starmap(max, zip([1, 5], [4, 2]))))
+
+def check_basics_4():
+    print(list(pairwise("abcd")), list(pairwise([1])))
+
+def check_basics_5():
+    print([list(b) for b in batched("abcdefg", 3)], [list(b) for b in batched([1, 2, 3, 4], 2)])
+    for b in batched(range(5), 2):
+        print(sum(b))
+
+def check_basics_6():
+    print(list(batched("abcde", 2)), list(batched([1, 2, 3], 2)))
+
+def check_basics_7():
+    a, b = tee([1, 2, 3])
+    print(list(a), list(b))
+    a, b, c = tee((x * x for x in range(4)), 3)
+    print(next(a), next(a), next(b), list(c), list(a), list(b))
+
+def check_basics_8():
+    print(list(dropwhile(lambda x: x < 3, [1, 3, 2])), list(takewhile(lambda x: x < 3, [1, 3, 2])), list(filterfalse(lambda x: x % 2, range(6))))
+
+def check_basics_9():
+    print(list(filterfalse(None, [0, 1, 2, 0])), list(compress("ABCDEF", [1, 0, 1, 0, 1, 1])), list(compress("abc", [True, False, True])))
+
+def check_basics_10():
+    print(list(islice(cycle("abc"), 7)), list(islice(cycle([1, 2]), 3)), list(repeat(5, 3)), list(islice(repeat("x"), 2)))
+
+def check_basics_11():
+    print(list(repeat(10, times=3)), list(map(pow, range(5), repeat(2))), list(repeat("a", 0)), list(repeat("a", -1)))
+
+def check_basics_12():
+    print([list(t) for t in combinations_with_replacement("ABC", 2)])
+    print([list(t) for t in combinations("ABCD", 2)][:3], len(list(permutations(range(4)))))
+
+def check_basics_13():
+    print(list(chain.from_iterable([[1, 2], [3]])), list(itertools.chain.from_iterable(["ab", "c"])), list(chain("ab", "cd")), list(chain()))
+
+def check_basics_14():
+    for t in product([1, 2], "ab"):
+        print(t)
+    print(list(product([1, 2], [3], [4, 5])), len(list(product(range(2), repeat=3))), list(product("ab", repeat=2))[0][0])
+
+def check_basics_15():
+    for a, b, c, d in product([0, 1], [0, 1], [0, 1], [0, 1]):
+        print(a, b, c, d, end="; ")
+
+def check_basics_16():
+    print(["".join(p) for p in product("ab", repeat=2)], ["".join(p) for p in permutations("abc", 2)], ["".join(p) for p in combinations("abc", 2)])
+
+def check_basics_17():
+    for a, b in combinations([1, 2, 3], 2):
+        print(a, b)
+    for x, y in permutations([1, 2, 3], 2):
+        print(x + y, end=" ")
+
+def check_basics_18():
+    print([(k, len(list(g))) for k, g in groupby("aaabbc")])
+    for k, g in groupby([1, 3, 2, 4, 5], key=lambda x: x % 2):
+        print(k, list(g))
+
+def check_basics_19():
+    print(list(accumulate([1, 2, 3, 4])), list(accumulate([1, 2, 3], initial=100)), list(accumulate([3, 1, 4], max)), list(accumulate([1, 2, 3], lambda a, b: a * b)))
+
+def check_basics_20():
+    print(list(islice(count(10), 3)), list(islice(count(1, 2), 3)), list(islice(count(0.5, 0.5), 3)), list(islice(count(step=3), 3)))
+
+def check_basics_21():
+    print(list(islice([1, 2, 3, 4], 2)), list(islice([1, 2, 3, 4], 1, 3)), list(islice([1, 2, 3, 4], 1, None)), list(islice(range(10), 0, None, 4)), list(islice([1, 2], None)))
+
+def check_basics_22():
+    it = iter(range(10))
+    print(list(islice(it, 3)), next(it), list(islice(it, 2)))
+
+def check_basics_23():
+    s = set(combinations([1, 2, 3], 2))
+    print(len(s), (1, 2) in s)
+
+def check_basics_24():
+    d = {}
+    for a, b in combinations("abc", 2):
+        d[(a, b)] = 1
+    print(d)
+
+def check_basics_25():
+    print(list(combinations([1, 2, 3], 2)), list(permutations([1, 2], 2)))
+
+def check_basics_26():
+    print(sum(1 for _ in permutations(range(5), 3)), max(sum(c) for c in combinations([1, 5, 3], 2)))
+
+def check_basics_27():
+    for i, (a, b) in enumerate(product("ab", [1, 2])):
+        print(i, a, b)
+
+def check_basics_28():
+    print([x for x in chain([1], (2, 3), {4: 5}, range(2))], sorted(chain([3], [1])))
+
+def check_basics_29():
+    print(list(zip(count(), "ab")), list(zip(cycle([0, 1]), "abc")))
+
+def check_basics_30():
+    try:
+        print(list(batched("abcde", 2, strict=True)))
+    except ValueError as e:
+        print("ValueError", e)
+    try:
+        print(list(batched("ab", 0)))
+    except ValueError as e:
+        print("ValueError", e)
+
+check_basics()
+check_basics_2()
+check_basics_3()
+check_basics_4()
+check_basics_5()
+check_basics_6()
+check_basics_7()
+check_basics_8()
+check_basics_9()
+check_basics_10()
+check_basics_11()
+check_basics_12()
+check_basics_13()
+check_basics_14()
+check_basics_15()
+check_basics_16()
+check_basics_17()
+check_basics_18()
+check_basics_19()
+check_basics_20()
+check_basics_21()
+check_basics_22()
+check_basics_23()
+check_basics_24()
+check_basics_25()
+check_basics_26()
+check_basics_27()
+check_basics_28()
+check_basics_29()
+check_basics_30()

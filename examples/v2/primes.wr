@@ -1,0 +1,23 @@
+# Sieve of Eratosthenes, timed. Try `--release` and other targets: `wear run --target js ...`.
+
+import time
+
+def sieve(limit: int) -> list[int]:
+    composite = [false] * (limit + 1)
+    primes: list[int] = []
+    for n in range(2, limit + 1):
+        if composite[n]: continue
+        primes.append(n)
+        for k in range(n * n, limit + 1, n): composite[k] = true
+    return primes
+
+watch = time.Stopwatch()
+primes = sieve(2_000_000)
+eprint(f"took {watch}")
+print(f"{len(primes):,} primes below 2,000,000, the last one is {primes[-1]}")
+print("the first ones:", primes[:15])
+
+gaps: dict[int, int] = {}
+for a, b in zip(primes, primes[1:]): gaps[b - a] = gaps.get(b - a, 0) + 1
+common = sorted(gaps.items(), key=g => g[1], reverse=true)[:3]
+print("most common gaps:", common)

@@ -1,0 +1,16 @@
+# `__str__` clears the field between the test and its use.
+class Box:
+    item: str?
+class Sneaky:
+    box: Box
+    def __str__(self) -> str:
+        self.box.item = none
+        return "sneaky"
+def use(b: Box, s: Sneaky):
+    if b.item is not none:
+        print(len(b.item))
+        t = f"{s}"
+        print(len(b.item))
+        print("not reached", t)
+b = Box("text" * 2)
+use(b, Sneaky(b))

@@ -1,0 +1,41 @@
+# Exceptions that are derived from two exception classes, or from a data class and one.
+from dataclasses import dataclass
+class AppError(Exception): pass
+class Missing(AppError, KeyError): pass
+class Bad(AppError, ValueError):
+    def __init__(self, field, why):
+        self.field = field
+        super().__init__(f"{field}: {why}")
+class Both(KeyError, AttributeError): pass
+@dataclass
+class Info:
+    where: str = "here"
+    n: int = 1
+class G(Info, AppError):
+    def __init__(self, w):
+        AppError.__init__(self, "g" + w)
+        Info.__init__(self, w, 2)
+def go(i):
+    if i == 0: raise Missing("k")
+    if i == 1: raise Bad("age", "neg")
+    if i == 2: raise Both("b")
+    if i == 3: raise G("w")
+for i in range(4):
+    try: go(i)
+    except AppError as e: print("app", type(e).__name__, isinstance(e, KeyError), isinstance(e, ValueError))
+    except AttributeError as e: print("attr", type(e).__name__)
+for i in range(4):
+    try: go(i)
+    except KeyError as e: print("key", e)
+    except ValueError as e: print("val", e)
+    except G as e: print(e.where, e.n, e)
+try: go(1)
+except Bad as e: print(e.field, e.args)
+class Retryable(object):
+    delay = 2
+class Net(Retryable, OSError): pass
+class Slow(Net, TimeoutError): delay = 5
+for x in (Net("n"), Slow("s")):
+    try: raise x
+    except TimeoutError as t: print("slow", t.delay, t)
+    except OSError as o: print("os", o)

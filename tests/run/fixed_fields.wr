@@ -1,0 +1,51 @@
+# A field that only `__init__` sets stays known after a call.
+class Sorter:
+    def __init__(self, key=none, limit=none):
+        self.key = key
+        self.limit = limit
+        self.calls = 0
+    def less(self, a, b):
+        if self.key is none:
+            return a < b
+        self.calls += 1
+        return self.key(a) < self.key(b)
+    def cut(self, xs):
+        if self.limit is not none:
+            self.note()
+            while len(xs) > self.limit:
+                xs.pop()
+                self.note()
+            return len(xs) + self.limit
+        return len(xs)
+    def note(self): self.calls += 1
+    def smallest(self, xs):
+        best = xs[0]
+        for x in xs:
+            if self.less(x, best): best = x
+        return best
+s = Sorter(lambda w: len(w), 2)
+print(s.smallest(["ccc", "a", "bb"]), s.cut(["x", "y", "z"]), s.calls)
+print(s.less("a", "bb"))
+class Node:
+    def __init__(self, v, parent=none):
+        self.v = v
+        self.parent = parent
+        self.next = none
+def log(x): print("log", x)
+def up(n):
+    if n.parent is not none:
+        log(n.parent.v)
+        log(n.parent.v + 1)
+        if n.parent.parent is not none:
+            log("two")
+            return n.parent.parent.v
+    return 0
+root = Node(1)
+print(up(Node(3, Node(2, root))), up(root))
+def last(n):
+    while n.next is not none:
+        n = n.next
+    return n.v
+root.next = Node(5)
+root.next.next = Node(6)
+print(last(root))

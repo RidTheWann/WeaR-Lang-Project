@@ -1,0 +1,77 @@
+# A variable that gets another type inside an `if isinstance(...)` and is used after it
+class V:
+    def __init__(self, x): self.x = x
+    def __add__(self, o):
+        if not isinstance(o, V):
+            o = V(o)
+        return V(self.x + o.x)
+    def __radd__(self, o): return self + o
+    def __eq__(self, o):
+        o = o if isinstance(o, V) else V(o)
+        return self.x == o.x
+print((V(1) + V(2)).x, (V(1) + 5).x, (3 + V(4)).x, V(1) == 1, V(1) == V(2), sum([V(1), V(2)]).x)
+def norm(v):
+    if isinstance(v, str): v = [v]
+    return [x.upper() for x in v]
+print(norm("ab"), norm(["c", "d"]))
+def many(v=None):
+    if v is None:
+        v = []
+    elif isinstance(v, str):
+        v = v.split(",")
+    elif isinstance(v, int):
+        v = [str(v)]
+    return ",".join(v)
+print(many(), many("a,b"), many(5), many(["x"]))
+def nested(v):
+    if not isinstance(v, list):
+        if isinstance(v, str):
+            v = v.split()
+        else:
+            v = list(v)
+    v.append("end")
+    return v
+print(nested("a b"), nested(("c",)), nested(["d"]))
+def early(v):
+    if isinstance(v, str):
+        if not v:
+            return 0
+        v = int(v)
+    return v + 1
+print(early("5"), early(7), early(""))
+from datetime import date
+def day(d):
+    if isinstance(d, str): d = date.fromisoformat(d)
+    return d.year
+print(day("2024-01-02"), day(date(2020, 1, 1)))
+for v in ["a b", "c"]:
+    if isinstance(v, str): v = v.split()
+    print(len(v), v)
+mixed = ["a b", ["c"], 3]
+for v in mixed:
+    if isinstance(v, str): v = v.split()
+    elif not isinstance(v, list): v = [v]
+    print(len(v), v)
+def get(d, path):
+    for k in path.split("."):
+        d = d[k]
+    return d
+print(get({"a": {"b": 1}, "x": 2}, "a.b"))
+def call(f, *a):
+    if not callable(f):
+        f = len
+    return f(*a)
+print(call(None, "abc"), call(str.upper, "x"))
+def cond(v, flag):
+    if isinstance(v, int):
+        if flag: v = str(v)
+        else: v = str(-v)
+    return v + "!"
+print(cond(3, True), cond(3, False), cond("s", True))
+def loop(xs):
+    out = []
+    for x in xs:
+        if isinstance(x, int): x = f"{x:03}"
+        out.append(x)
+    return out
+print(loop([1, 2]), loop(["a"]), loop([1, "b"]))

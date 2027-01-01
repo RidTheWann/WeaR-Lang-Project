@@ -1,0 +1,17 @@
+class Circle:
+    def __init__(self, r=1): self.r = r
+    def area(self): return 3 * self.r * self.r
+class Rect:
+    def __init__(self, w, h=2): self.w = w; self.h = h
+    def area(self): return self.w * self.h
+SHAPES = {"circle": Circle, "rect": Rect}
+def make(kind, **kwargs):
+    if kind not in SHAPES: raise ValueError(f"unknown shape {kind}")
+    return SHAPES[kind](**kwargs)
+for spec in [{"kind": "circle", "r": 3}, {"kind": "rect", "w": 4}, {"kind": "rect", "w": 4, "h": 5}]:
+    kind = spec.pop("kind")
+    s = make(kind, **spec)
+    print(type(s).__name__, s.area())
+print(SHAPES["rect"](3, h=7).area())
+try: make("rect", q=3)
+except TypeError as e: print("TypeError", e)

@@ -1,0 +1,11 @@
+def f(d, k):
+    if k not in d: return "unknown " + k
+    return d[k]
+d = {"a": 1, "b": "x", "c": [1, 2]}
+for k in "abcd": print(f(d, k))
+v = "none" if "z" not in d else d["z"]
+print(v)
+w = d["a"] if "a" in d else "no"
+print(w + 1)
+u = "no" if "a" not in d else d["a"]
+print(u)

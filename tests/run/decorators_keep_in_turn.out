@@ -1,0 +1,20 @@
+tag a
+tag b
+deco b f
+plain f
+deco a f
+tag c
+tag d
+deco d g
+deco c g
+[3, 3, 3, (1,), (1,)] 6 (1, 2)
+tag m
+tag n
+deco n m
+deco m m
+3 4
+tag e
+tag f
+deco f h
+deco e h
+3

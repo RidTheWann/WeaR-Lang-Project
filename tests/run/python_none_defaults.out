@@ -1,0 +1,6 @@
+A(x=1, note=none) A(x=2, note='q') bbbbbbbbbb zz none []
+none
+{'a': 1, 'b': 2, 'c': 3} {'c': 3} {'a': 1, 'b': 2, 'z': 5} {'c': 3, 'q': 1}
+OrderedDict({'a': 1, 'c': 3}) {'a': 1, 'b': 2, 'c': 3}
+{'a': 1, 'b': 7, 'c': 3}
+C(a=none, b=none, c=none) true true

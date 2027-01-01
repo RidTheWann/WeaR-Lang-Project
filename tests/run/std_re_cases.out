@@ -1,0 +1,318 @@
+0 PatternError nothing to repeat at position 21
+1 PatternError multiple repeat at position 61
+2 re.compile('-{1,}([a-c1](?m:[^\\d\\s]{,})\n)*+(?!a)*+', re.DOTALL) 48 1 {}
+<re.Match object; span=(2, 4), match='--'> [(2, 4), (-1, -1)] -1 none none [(2, 4)] <re.Match object; span=(2, 4), match='--'> [(2, 4), (-1, -1)] -1
+'\n٣\n\\Baaaa' ('\n٣Baaaa', 1)
+none none none [] none
+'\n٣ x' ('\n٣ x', 0)
+none none none [] none
+'' ('', 0)
+3 re.compile('b?+\\s|[a-c1]{2}+') 32 0 {}
+<re.Match object; span=(1, 2), match='\n'> [(1, 2)] -1 none none [(1, 2), (2, 3)] <re.Match object; span=(2, 3), match='\n'> [(2, 3)] -1
+'A\n\\\n\\٣' ('A\n٣', 1)
+<re.Match object; span=(2, 4), match='aa'> [(2, 4)] -1 none none [(2, 4), (4, 6), (8, 9), (9, 10)] <re.Match object; span=(2, 4), match='aa'> [(2, 4)] -1
+'٣\x00\n\\\n\\aA\n\\\n\\\x08' ('٣\x00abaA\n\n\x08', 1)
+<re.Match object; span=(1, 3), match='aa'> [(1, 3)] -1 none none [(1, 3), (3, 4)] <re.Match object; span=(3, 4), match='\n'> [(3, 4)] -1
+'é\n\\\n\\\x00a#ÉÉ.Ab' ('é\n\x00a#ÉÉ.Ab', 1)
+[['A', '', '٣'], ['٣\x00', '', 'aA', '', '\x08'], ['é', '', '\x00a#ÉÉ.Ab']] ['\n', '\n']
+4 PatternError invalid group reference 2 at position 5
+5 PatternError unknown group name 'n' at position 11
+6 PatternError cannot refer to an open group at position 59
+7 re.compile('\\s(?x:\\141|[\\w-])((?!b)*+[^\\d\\s]*?ab{,}|){1,2}[^a]', re.VERBOSE) 96 1 {}
+none none none [] none
+7 IndexError unknown group name 'n'
+8 PatternError invalid group reference 2 at position 1
+9 re.compile('[ab](\\b{\\B\\ZA)|', re.MULTILINE) 40 1 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11)] <re.Match object; span=(2, 2), match=''> [(2, 2), (-1, -1)] -1
+'-a-a-B---a-é-a-a-a-\n-\x00-' ('aaB-aéaaa\n\x00', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6)] <re.Match object; span=(2, 2), match=''> [(2, 2), (-1, -1)] -1
+'-\x00-٣-\x08---#-.-' ('\x00٣\x08-#.', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11)] <re.Match object; span=(2, 2), match=''> [(2, 2), (-1, -1)] -1
+'-\x08-b-\x08-A-x-É-.-a-\x00-1-\n-' ('\x08b\x08AxÉ.a\x001\n', 1)
+10 PatternError nothing to repeat at position 1
+11 PatternError unbalanced parenthesis at position 30 (line 2, column 9)
+12 re.compile('(?x)[à-ü]|(?-i:A)\\141\\d??', re.IGNORECASE|re.VERBOSE) 98 0 {}
+none none none [] none
+'' ('', 0)
+none none none [] none
+'x2 ' ('x2 ', 0)
+none none none [] none
+'cA ab\x08٣xB\x08-' ('cA ab\x08٣xB\x08-', 0)
+[[''], ['x2 '], ['cA ab\x08٣xB\x08-']] []
+13 re.compile('(b{,}[\\b]{1,}){}|A|', re.MULTILINE) 40 1 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13)] <re.Match object; span=(2, 2), match=''> [(2, 2), (-1, -1)] -1
+'\x00x.aa.b1axxx-' ('\x00x.aa.b1axxx-', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 [(0, 0)] <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1
+'' ('', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 none [(0, 0), (1, 1), (2, 3), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12)] <re.Match object; span=(2, 3), match='A'> [(2, 3), (-1, -1)] -1
+'Bé\n1xcÉ1-x1' ('BéA\n1xcÉ1-x1', 1)
+14 re.compile('\\d\\x61++b', re.MULTILINE) 40 0 {}
+none none none [] none
+14 PatternError invalid group reference 1 at position 1
+15 re.compile('^{}(?:\\u0062 (?!ac{1,}-+?|)*+)\\d') 32 0 {}
+none none none [] none
+15 PatternError missing >, unterminated name at position 3
+16 PatternError bad inline flags: flag turned on and off at position 5
+17 PatternError redefinition of group name 'n' as group 3; was group 1 at position 45
+18 PatternError nothing to repeat at position 30 (line 2, column 10)
+19 PatternError nothing to repeat at position 4
+20 PatternError nothing to repeat at position 76 (line 1, column 77)
+21 re.compile('[a-c1]', re.IGNORECASE|re.MULTILINE) 42 0 {}
+none none none [] none
+21 PatternError bad escape \q at position 0
+22 re.compile('-|\\Z', re.IGNORECASE) 34 0 {}
+<re.Match object; span=(9, 9), match=''> [(9, 9)] -1 none none [(9, 9)] <re.Match object; span=(5, 5), match=''> [(5, 5)] -1
+22 PatternError missing >, unterminated name at position 3
+23 PatternError conditional backref with more than two branches at position 8
+24 PatternError unknown group name 'n' at position 75
+25 PatternError unbalanced parenthesis at position 76
+26 PatternError nothing to repeat at position 31 (line 2, column 8)
+27 re.compile('\\s', re.IGNORECASE|re.MULTILINE) 42 0 {}
+none none none [] none
+27 PatternError missing < at position 2
+28 PatternError invalid group reference 1 at position 17
+29 PatternError nothing to repeat at position 13
+30 PatternError invalid group reference 2 at position 17
+31 PatternError invalid group reference 2 at position 1
+32 PatternError unbalanced parenthesis at position 36
+33 PatternError cannot refer to an open group at position 9
+34 PatternError invalid group reference 2 at position 15
+35 PatternError unknown group name 'n' at position 4
+36 PatternError cannot refer to an open group at position 60 (line 2, column 6)
+37 PatternError look-behind requires fixed-width pattern
+38 PatternError nothing to repeat at position 14
+39 PatternError invalid group reference 2 at position 8
+40 PatternError invalid group reference 2 at position 39
+41 PatternError invalid group reference 1 at position 23
+42 re.compile('\\w', re.MULTILINE) 40 0 {}
+none none none [] none
+42 PatternError invalid group reference 1 at position 1
+43 re.compile('ab', re.MULTILINE) 40 0 {}
+none none none [] none
+43 PatternError invalid group reference 1 at position 1
+44 PatternError unknown group name 'n' at position 13
+45 PatternError unbalanced parenthesis at position 63 (line 2, column 51)
+46 re.compile('a\\.[^\\d\\s]') 32 0 {}
+none none none [] none
+'\x08AB2.A1AAab-' ('\x08AB2.A1AAab-', 0)
+none none none [] none
+'aa٣1\x08céab#É٣' ('aa٣1\x08céab#É٣', 0)
+none none none [] none
+'' ('', 0)
+[['\x08AB2.A1AAab-'], ['aa٣1\x08céab#É٣'], ['']] []
+47 PatternError incomplete escape \x at position 0
+48 PatternError bad group number at position 3
+49 PatternError invalid group reference 1 at position 3
+50 PatternError nothing to repeat at position 17 (line 1, column 18)
+51 PatternError nothing to repeat at position 20 (line 1, column 21)
+52 PatternError invalid group reference 1 at position 1
+53 PatternError conditional backref with more than two branches at position 47
+54 re.compile('(?x:^|)') 32 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+54 IndexError unknown group name 'x'
+55 PatternError invalid group reference 2 at position 3
+56 PatternError unknown group name 'n' at position 13 (line 1, column 14)
+57 PatternError unbalanced parenthesis at position 27
+58 PatternError look-behind requires fixed-width pattern
+59 PatternError nothing to repeat at position 16
+60 re.compile('(?P<n>\\s)\\x61|', re.ASCII) 256 1 {'n': 1}
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)] <re.Match object; span=(2, 2), match=''> [(2, 2), (-1, -1)] -1
+60 PatternError invalid group reference 5 at position 1
+61 PatternError look-behind requires fixed-width pattern
+62 re.compile('\\Ac*?(?=[]a])*?\\B') 32 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0)] none
+'<>-x\x00aab-' ('-x\x00aab-', 1)
+none none none [] none
+'' ('', 0)
+none none none [] none
+'' ('', 0)
+[['', '-x\x00aab-'], [''], ['']] []
+63 PatternError look-behind requires fixed-width pattern
+64 PatternError invalid group reference 1 at position 44
+65 PatternError missing ), unterminated subpattern at position 5
+66 re.compile('\\u0062?+|', re.IGNORECASE|re.MULTILINE) 42 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 6), (6, 6), (7, 7)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+'\x07A\x07x\x07-\x07#\x07\n\x07\x07a\x07' ('Ax-#\nBa', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+'\x07É\x07é\x07' ('Éé', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+'\x072\x07٣\x071\x07' ('2٣1', 1)
+[['', 'A', 'x', '-', '#', '\n', '', 'a', ''], ['', 'É', 'é', ''], ['', '2', '٣', '1', '']] ['', '', '', '', 'B', '', '']
+67 PatternError cannot refer to an open group at position 5
+68 PatternError missing ), unterminated subpattern at position 38 (line 2, column 13)
+69 PatternError bad character range a-\d at position 1
+70 PatternError bad character range b-a at position 1
+71 PatternError cannot refer to an open group at position 20
+72 re.compile('(?m)\\u0062*+', re.MULTILINE) 40 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8), (9, 9), (10, 10), (11, 11), (12, 12), (13, 13), (14, 14)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+72 PatternError invalid group reference 1 at position 4
+73 PatternError invalid group reference 2 at position 1
+74 re.compile('(?:^-)') 32 0 {}
+none none none [] none
+74 PatternError invalid group reference 5 at position 1
+75 PatternError nothing to repeat at position 9 (line 1, column 10)
+76 PatternError invalid group reference 1 at position 7
+77 PatternError missing ), unterminated subpattern at position 15
+78 PatternError invalid group reference 1 at position 14
+79 PatternError unknown group name 'n' at position 4
+80 PatternError nothing to repeat at position 2
+81 PatternError nothing to repeat at position 8
+82 PatternError unknown group name 'n' at position 9
+83 PatternError nothing to repeat at position 8 (line 1, column 9)
+84 PatternError missing ), unterminated subpattern at position 25 (line 1, column 26)
+85 PatternError cannot refer to group defined in the same lookbehind subpattern at position 59 (line 2, column 3)
+86 PatternError unknown group name 'n' at position 36
+87 re.compile('(?a:(?=^\\bb)|c)\\s') 32 0 {}
+none none none [] none
+87 PatternError invalid group reference 5 at position 1
+88 re.compile('\\u0062[à-ü](?>(?-i:\\Zb*?){2}+)(?<!\\w){1,2}?') 32 0 {}
+none none none [] none
+'B٣B٣#x.abx' ('B٣B٣#x.abx', 0)
+none none none [] none
+'' ('', 0)
+none none none [] none
+'\nc\n\x00É\nx' ('\nc\n\x00É\nx', 0)
+[['B٣B٣#x.abx'], [''], ['\nc\n\x00É\nx']] []
+89 PatternError unknown extension ?z at position 1
+90 PatternError multiple repeat at position 66 (line 1, column 67)
+91 re.compile('[\\w-]') 32 0 {}
+<re.Match object; span=(0, 1), match='B'> [(0, 1)] -1 <re.Match object; span=(0, 1), match='B'> [(0, 1)] -1 none [(0, 1), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8)] <re.Match object; span=(2, 3), match='B'> [(2, 3)] -1
+91 PatternError missing >, unterminated name at position 3
+92 PatternError nothing to repeat at position 7 (line 1, column 8)
+93 PatternError unknown group name 'n' at position 7
+94 PatternError unknown group name 'n' at position 25
+95 re.compile('\\x61(?!c++)', re.MULTILINE) 40 0 {}
+<re.Match object; span=(3, 4), match='a'> [(3, 4)] -1 none none [(3, 4), (10, 11)] <re.Match object; span=(3, 4), match='a'> [(3, 4)] -1
+95 PatternError bad escape \q at position 0
+96 PatternError missing ), unterminated subpattern at position 0
+97 PatternError unbalanced parenthesis at position 24
+98 PatternError nothing to repeat at position 1
+99 re.compile('(?i)(?i:(?m:(?s:\\w\\b\\n*?){2}|)|(?P<n>A[\\b]\\w+?#){1,})[\\w-]|', re.IGNORECASE) 34 1 {'n': 1}
+<re.Match object; span=(0, 1), match='b'> [(0, 1), (-1, -1)] -1 <re.Match object; span=(0, 1), match='b'> [(0, 1), (-1, -1)] -1 none [(0, 1), (1, 1), (2, 2)] <re.Match object; span=(2, 2), match=''> [(2, 2), (-1, -1)] -1
+'\x08' ('\x08', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0), (-1, -1)] -1 none [(0, 0), (1, 1), (2, 3), (3, 3), (4, 5), (5, 5), (6, 6), (7, 7), (8, 8), (9, 10), (10, 11), (11, 11)] <re.Match object; span=(2, 3), match='x'> [(2, 3), (-1, -1)] -1
+'\x08 ###\x08\n' ('\x08 x#É##\x08\naa', 1)
+<re.Match object; span=(0, 1), match='É'> [(0, 1), (-1, -1)] -1 <re.Match object; span=(0, 1), match='É'> [(0, 1), (-1, -1)] -1 none [(0, 1), (1, 2), (2, 3), (3, 3), (4, 5), (5, 6), (6, 7), (7, 7), (8, 9), (9, 10), (10, 11), (11, 11)] <re.Match object; span=(2, 3), match='B'> [(2, 3), (-1, -1)] -1
+'#.' ('cB#2aa.aa1', 1)
+100 re.compile('\\.') 32 0 {}
+none none none [] none
+100 PatternError missing >, unterminated name at position 3
+101 PatternError unbalanced parenthesis at position 20 (line 1, column 21)
+102 PatternError invalid group reference 1 at position 26 (line 1, column 27)
+103 PatternError nothing to repeat at position 44 (line 1, column 45)
+104 PatternError look-behind requires fixed-width pattern
+105 PatternError nothing to repeat at position 9
+106 PatternError unbalanced parenthesis at position 76 (line 4, column 29)
+107 PatternError unknown group name 'n' at position 27
+108 PatternError invalid group reference 2 at position 32
+109 PatternError invalid group reference 2 at position 16
+110 re.compile('[\\w-]+', re.VERBOSE) 96 0 {}
+none none none [] none
+110 IndexError unknown group name 'n'
+111 re.compile('ab??(?x:^(?>\\.?(?<! )*+)++(?:\\0(?a:[a-c1]|\\x61x){)|)\n', re.IGNORECASE|re.MULTILINE) 42 0 {}
+<re.Match object; span=(2, 4), match='A\n'> [(2, 4)] -1 none none [(2, 4)] <re.Match object; span=(2, 4), match='A\n'> [(2, 4)] -1
+'É\x08\n\\B' ('É\x08B', 1)
+none none none [] none
+'#B-a2 \né٣#b' ('#B-a2 \né٣#b', 0)
+none none none [] none
+'' ('', 0)
+[['É\x08', 'B'], ['#B-a2 \né٣#b'], ['']] ['A\n']
+112 PatternError nothing to repeat at position 20
+113 PatternError cannot refer to an open group at position 1 (line 1, column 2)
+114 re.compile('[\\b]') 32 0 {}
+<re.Match object; span=(2, 3), match='\x08'> [(2, 3)] -1 none none [(2, 3)] <re.Match object; span=(2, 3), match='\x08'> [(2, 3)] -1
+114 IndexError unknown group name 'x'
+115 PatternError unknown group name 'n' at position 4
+116 PatternError nothing to repeat at position 55
+117 re.compile('.+', re.IGNORECASE|re.MULTILINE) 42 0 {}
+<re.Match object; span=(0, 2), match='é-'> [(0, 2)] -1 <re.Match object; span=(0, 2), match='é-'> [(0, 2)] -1 none [(0, 2), (3, 4)] <re.Match object; span=(3, 4), match='c'> [(3, 4)] -1
+117 PatternError missing >, unterminated name at position 3
+118 PatternError missing ), unterminated subpattern at position 0
+119 PatternError invalid group reference 2 at position 36
+120 PatternError redefinition of group name 'n' as group 2; was group 1 at position 10 (line 1, column 11)
+121 PatternError nothing to repeat at position 2
+122 re.compile('(?x:(?a:(é{,}b++){}(?a:c|\\x61)){1,}[^a]{2}+|)\\n+?', re.IGNORECASE) 34 1 {}
+none none none [] none
+'cc#٣x' ('cc#٣x', 0)
+<re.Match object; span=(4, 5), match='\n'> [(4, 5), (-1, -1)] -1 none none [(4, 5)] <re.Match object; span=(4, 5), match='\n'> [(4, 5), (-1, -1)] -1
+'1É\x08É#٣#Éa.B' ('1É\x08É#٣#Éa.B', 1)
+none none none [] none
+'' ('', 0)
+123 re.compile('(?a)\\.', re.ASCII) 256 0 {}
+none none none [] none
+123 PatternError invalid group reference 5 at position 1
+124 re.compile('a\\u0062[]a]', re.MULTILINE) 40 0 {}
+none none none [] none
+'c' ('c', 0)
+none none none [] none
+'1٣' ('1٣', 0)
+none none none [] none
+'.é1abx#AA-٣' ('.é1abx#AA-٣', 0)
+[['c'], ['1٣'], ['.é1abx#AA-٣']] []
+125 PatternError missing ), unterminated subpattern at position 15 (line 3, column 3)
+126 re.compile('.[^\\d\\s]', re.VERBOSE) 96 0 {}
+<re.Match object; span=(0, 2), match='c\x08'> [(0, 2)] -1 <re.Match object; span=(0, 2), match='c\x08'> [(0, 2)] -1 none [(0, 2), (2, 4)] <re.Match object; span=(2, 4), match='xB'> [(2, 4)] -1
+'--' ('xB', 1)
+<re.Match object; span=(0, 2), match=' #'> [(0, 2)] -1 <re.Match object; span=(0, 2), match=' #'> [(0, 2)] -1 none [(0, 2), (2, 4), (4, 6), (6, 8), (8, 10), (10, 12)] <re.Match object; span=(2, 4), match='٣#'> [(2, 4)] -1
+'-------' ('٣#abaca#\x08\x08-', 1)
+<re.Match object; span=(0, 2), match='aa'> [(0, 2)] -1 <re.Match object; span=(0, 2), match='aa'> [(0, 2)] -1 none [(0, 2), (3, 5), (6, 8), (8, 10)] <re.Match object; span=(3, 5), match='٣\x08'> [(3, 5)] -1
+'-x-B--c1' ('x٣\x08B2A#ac1', 1)
+[['', '', ''], ['', '', '', '', '', '', '-'], ['', 'x', 'B', '', 'c1']] ['\x08x']
+127 re.compile('\\d*+', re.IGNORECASE) 34 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 [(0, 0)] <re.Match object; span=(0, 0), match=''> [(0, 0)] -1
+127 PatternError missing < at position 2
+128 PatternError look-behind requires fixed-width pattern
+129 PatternError invalid group reference 1 at position 58
+130 PatternError look-behind requires fixed-width pattern
+131 re.compile('\\.?[]a]|') 32 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1)] <re.Match object; span=(1, 1), match=''> [(1, 1)] -1
+131 IndexError unknown group name 'x'
+132 re.compile('\\W', re.VERBOSE) 96 0 {}
+<re.Match object; span=(2, 3), match=' '> [(2, 3)] -1 none none [(2, 3), (4, 5), (9, 10)] <re.Match object; span=(2, 3), match=' '> [(2, 3)] -1
+'éB\n\\b\n\\xxaa\n\\Aab' ('éBb\nxxaa#Aab', 1)
+none none none [] none
+'' ('', 0)
+none none none [] none
+'éÉA' ('éÉA', 0)
+[['éB', 'b', 'xxaa', 'Aab'], [''], ['éÉA']] [' ', '\n', '#']
+133 re.compile('(?m:(?i:\\s*?|)\\B)', re.IGNORECASE) 34 0 {}
+<re.Match object; span=(1, 2), match=' '> [(1, 2)] -1 none none [(1, 2), (2, 2), (3, 3), (5, 5), (6, 6), (7, 7), (8, 8)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+133 PatternError missing < at position 2
+134 re.compile('\\d', re.IGNORECASE|re.MULTILINE) 42 0 {}
+none none none [] none
+134 PatternError bad escape \q at position 0
+135 PatternError unbalanced parenthesis at position 43
+136 PatternError nothing to repeat at position 19 (line 1, column 20)
+137 PatternError nothing to repeat at position 21
+138 re.compile('\\.', re.MULTILINE) 40 0 {}
+none none none [] none
+'É\n\x08-A\n٣é' ('É\n\x08-A\n٣é', 0)
+<re.Match object; span=(7, 8), match='.'> [(7, 8)] -1 none none [(7, 8)] none
+'\x00éAaba#\n\\\x08abbéab' ('\x00éAaba#\x08abbéab', 1)
+<re.Match object; span=(5, 6), match='.'> [(5, 6)] -1 none none [(5, 6)] none
+'abB-b\n\\aaé٣é\x00' ('abB-baaé٣é\x00', 1)
+[['É\n\x08-A\n٣é'], ['\x00éAaba#', '\x08abbéab'], ['abB-b', 'aaé٣é\x00']] []
+139 PatternError invalid group reference 1 at position 8
+140 re.compile('é', re.VERBOSE) 96 0 {}
+<re.Match object; span=(1, 2), match='é'> [(1, 2)] -1 none none [(1, 2)] none
+140 PatternError invalid group reference 1 at position 4
+141 PatternError redefinition of group name 'n' as group 2; was group 1 at position 38 (line 2, column 16)
+142 re.compile('\\u0062{1,}(?i:(?![]a]|A)(?#\\s\\2x)(?P<n>(?m:\\141?\n??\\x61)?\\n)){}ab') 32 1 {'n': 1}
+none none none [] none
+142 PatternError missing < at position 2
+143 PatternError nothing to repeat at position 22
+144 PatternError nothing to repeat at position 16
+145 PatternError unbalanced parenthesis at position 23
+146 re.compile('\\A') 32 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0)] none
+146 IndexError unknown group name 'x'
+147 PatternError invalid group reference 1 at position 5
+148 PatternError nothing to repeat at position 7
+149 re.compile('\\.{}(?>\\0{^)|') 32 0 {}
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+'<>a<>a<>٣<>٣<>.<>b<>a<>b<>' ('aa٣٣.bab', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7), (8, 8)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+'<>x<>\x08<>a<>b<>é<>\n<>#<>1<>' ('x\x08abé\n#1', 1)
+<re.Match object; span=(0, 0), match=''> [(0, 0)] -1 <re.Match object; span=(0, 0), match=''> [(0, 0)] -1 none [(0, 0), (1, 1), (2, 2), (3, 3)] <re.Match object; span=(2, 2), match=''> [(2, 2)] -1
+'<>A<>A<>a<>' ('AAa', 1)
+[['', 'a', 'a', '٣', '٣', '.', 'b', 'a', 'b', ''], ['', 'x', '\x08', 'a', 'b', 'é', '\n', '#', '1', ''], ['', 'A', 'A', 'a', '']] ['', '', '', '', '', '', '', '']

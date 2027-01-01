@@ -1,0 +1,38 @@
+# Indonesian keywords with indentation blocks, struct, enum, extend and type names.
+struktur Titik:
+    x: desimal = 0
+    y: desimal = 0
+    fungsi geser(diri, dx: desimal, dy: desimal):
+        diri.x += dx
+        diri.y += dy
+
+pilihan Bentuk:
+    Lingkaran(r: desimal)
+    Kotak(a: desimal, b: desimal)
+
+    fungsi luas(diri) -> desimal:
+        cocokkan diri:
+            kasus Lingkaran(r): kembalikan 3.0 * r * r
+            kasus Kotak(a, b): kembalikan a * b
+
+perluas teks:
+    fungsi teriak(diri) -> teks: kembali diri.upper() + "!"
+
+tipe Nama = teks
+
+t = Titik(1, 2)
+t.geser(0.5, 1)
+cetak(t)
+untuk b dalam [Bentuk.Lingkaran(2), Bentuk.Kotak(2, 3)]:
+    cetak(b, b.luas())
+n: Nama = "halo"
+cetak(n.teriak())
+data: kamus[teks, daftar[bulat]] = {}
+data["a"] = [3, 1, 2]
+cetak(urutkan(data["a"]), jumlah(data["a"]), terkecil(data["a"]), terbesar(data["a"]))
+unik: himpunan[bulat] = himpunan()
+unik.add(1)
+unik.add(1)
+cetak(panjang(unik), mutlak(-5), bulatkan(2.6), bulat("42") + 1, desimal("1.5"), teks(3) + "x")
+hapus data["a"]
+cetak(data)

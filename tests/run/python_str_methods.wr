@@ -1,0 +1,58 @@
+# The methods of str that python_strs.wr does not reach.
+s = "hello world, hello"
+
+print(s.index("hello", 1), s.index("o", -5), s.rindex("hello"), s.rindex("hello", 0, 10), s.rfind("hello", 0, 15), s.rfind("x", 3))
+print(s.find("o", None, 5), s.find("o", 5, None), s.find("", 18), s.find("", 19), s.rfind("", 0, 4), s.rfind("", 19), s.rfind("", 5, 2))
+print(s.count("l", 3), s.count("l", 3, 5), s.count("", 15), s.count("", 19), s.count("hello", -5))
+for f in [lambda: s.index("hello", 14), lambda: s.rindex("hello", 14), lambda: s.rindex("z")]:
+    try:
+        print(f())
+    except ValueError as e:
+        print("ValueError:", e)
+
+print(s.startswith(("hi", "hel")), s.startswith("world", 6), s.startswith("world", 6, 10), s.startswith("", 19), s.startswith(("x", "y")))
+print(s.endswith((".txt", "lo")), s.endswith("world", 0, 11), s.endswith("hello", -5), s.endswith("hello", -4), s.endswith(("a", "b"), 1))
+
+print("a b  c d".split(None, 1), "  a b  c d ".split(maxsplit=2), " a b ".split(None), "a b c".split(maxsplit=0), "  ".split(maxsplit=1))
+print("a,b,c".split(",", maxsplit=1), "a,b,c".split(sep=","), "a,b,c".rsplit(",", 1), " a b  c ".rsplit(None, 1), "a b".rsplit(), "a,b".rsplit(","), " a b c ".rsplit(maxsplit=1))
+print("a\u00a0b\u2003c\x1cd".split(), "\u00a0 x\u3000".strip() + "|", "\u2003x ".lstrip(None) + "|", " x\x85".rstrip() + "|")
+
+t = "one\ntwo\r\nthree\rfour\vfive\u2028six\n\n"
+print(t.splitlines(), "a\nb".splitlines(), "".splitlines(), "\n".splitlines(), "\r\n\r".splitlines())
+print(t.splitlines(True), "a\r\nb\r".splitlines(keepends=True), "ab".splitlines(keepends=False), "\n".splitlines(True))
+
+print("ƯƠNG Șț Ⅷ".lower(), "ương șț ⅷ".upper(), "ư".swapcase())
+print("Straße ΣΊΣΥΦΟς ﬁn".casefold(), "ABC".casefold(), "Maße".casefold() == "MASSE".casefold())
+for x in ["abc", "a1", "12", "\u0663\u0664", "\u00b2", "\u00bd", "\u4e09", "a b", "", "_x1", "1x", "\u00e9t\u00e9", "x\u0969", "\u0969x", "if", "a-b", "a\n", "\u00a0", "tab\t", "\\ \"'", "Hello World", "Hello world", "HELLO", "It'S A 3D Test", "\u2460", "Ti\u1ebfng Vi\u1ec7t", "\u01a0N", "\u0218i"]:
+    print(repr(x), x.isalnum(), x.isalpha(), x.isdecimal(), x.isdigit(), x.isnumeric(), x.isidentifier(), x.isprintable(), x.isascii(), x.istitle())
+
+table = str.maketrans("abc", "xyz")
+print(table, "aabbcc d".translate(table), "a,b;c!".translate(str.maketrans("", "", ",;!")), "abc".translate(str.maketrans("ab", "ba", "c")))
+print("a<b>&".translate(str.maketrans({"<": "&lt;", ">": "&gt;", "&": "&amp;"})), "tab\tx".translate({9: "    "}), "abc".translate({97: None, 98: "BB"}), "abc".translate({ord("a"): ord("z")}))
+print("abc".translate(str.maketrans({"a": None, "b": "x"})), str.maketrans({"q": 5}))
+for f in [lambda: len(str.maketrans("ab", "c")), lambda: len(str.maketrans({"ab": 1}))]:
+    try:
+        f()
+    except ValueError as e:
+        print("ValueError:", e)
+
+d = {"name": "Budi", "city": "Solo"}
+print("{name} from {city}, {{x}} {name!r} [{name:>6}] [{city!s:<6}]".format_map(d), "{n:03d}|{n:.2f}|{n}".format_map({"n": 7}))
+for text in ["{nobody}", "{name", "a } b"]:
+    try:
+        print(text.format_map(d))
+    except KeyError as e:
+        print("KeyError")
+    except ValueError as e:
+        print("ValueError:", e)
+print("".join(sorted({c for c in "hello"})), "x".join("abc"), "abc".removesuffix("bc").removeprefix("a"), "Ab".swapcase())
+print("Straße".swapcase(), ", ".join(("a", "b")), "a-b-c".split("-", 1), "a-b-c".rsplit("-", 1))
+for cut in [lambda: "ab".split(""), lambda: "ab".rsplit("", 1)]:
+    try:
+        print(cut())
+    except ValueError as e:
+        print("ValueError:", e)
+try:
+    print("ab".partition(""))
+except ValueError as e:
+    print("ValueError:", e)

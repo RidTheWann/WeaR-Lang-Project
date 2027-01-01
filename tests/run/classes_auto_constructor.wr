@@ -1,0 +1,28 @@
+# Without __init__ the fields are the parameters, base fields first.
+class Item:
+    name: str
+    price: float = 1
+    tags: list[str] = []
+i = Item("pen")
+j = Item("ink", 2.5, ["blue"])
+k = Item("cap", tags=["red"])
+i.tags.append("new")
+print(i.name, i.price, i.tags, j.name, j.price, j.tags, k.price, k.tags)
+class Special(Item):
+    level: int = 7
+s = Special("gold", 9.5, ["x"], 3)
+t = Special("tin")
+print(s.name, s.price, s.level, t.level, t.tags)
+class Defaults:
+    n: int
+    f: float
+    b: bool
+    s: str
+    xs: list[int]
+    d: dict[str, int]
+    o: int?
+    def __init__(self): pass
+z = Defaults()
+z.xs.append(1)
+z.d["k"] = 2
+print(z.n, z.f, z.b, "[" + z.s + "]", z.xs, z.d, z.o, Defaults().xs)

@@ -1,0 +1,29 @@
+# Mistakes that the compiler knows, in a `try` that waits for their errors.
+t = (1, 2)
+try: print(t[5])
+except IndexError as e: print(e)
+try: a, b = (1, 2, 3)
+except ValueError as e: print(e)
+try: a, b, c = t
+except ValueError as e: print(e)
+def f():
+    p = 1, 2, 3
+    try:
+        x, y = p
+        return x
+    except ValueError as e: return str(e)
+print(f())
+try:
+    for a, b in [(1, 2, 3)]: print(a)
+except ValueError as e: print(e)
+try: a, b = "abc"
+except ValueError as e: print(e)
+try: a, b = [1]
+except ValueError as e: print(e)
+try: print(5 // 0)
+except ZeroDivisionError as e: print(e)
+try: print([1, 2][7])
+except IndexError as e: print(e)
+def g(a, b): return a + b
+try: g(*[1, 2, 3])
+except TypeError as e: print("te")

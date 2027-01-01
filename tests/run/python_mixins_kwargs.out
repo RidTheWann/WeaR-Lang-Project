@@ -1,0 +1,6 @@
+size=M, price=0, name=?
+size=M, price=10, name=Tee
+size=L, price=20, name=Polo
+bad size XXL
+[20, 3] [true, false]
+['Shirt', 'Named', 'Priced', 'Sized', 'Base', 'object']

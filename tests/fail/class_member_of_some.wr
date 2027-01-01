@@ -1,0 +1,14 @@
+# A member that only some subclasses have.
+class Shape:
+    kind: str = "shape"
+class Circle(Shape):
+    kind = 1   # error: field `kind` is `str`; cannot store a value of type `int`
+    def round(self): return true
+    def __eq__(self, o: Circle): return true
+class Square(Shape):
+    def corners(self): return 4
+shapes = [Circle(), Square()]
+for s in shapes:
+    print(s.sides)       # error: `Shape` has no field or method `sides`
+    print(s.corners())   # warning: only a `Square` has `corners`, not every `Shape`: other objects raise an AttributeError here
+print(shapes[0] == shapes[1])   # warning: this asks whether both are the same object

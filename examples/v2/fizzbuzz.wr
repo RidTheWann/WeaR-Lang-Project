@@ -1,0 +1,18 @@
+# FizzBuzz three ways: if/elif, match on a tuple, and one line.
+
+for n in range(1, 16):
+    if n % 15 == 0: print("FizzBuzz", end=" ")
+    elif n % 3 == 0: print("Fizz", end=" ")
+    elif n % 5 == 0: print("Buzz", end=" ")
+    else: print(n, end=" ")
+print()
+
+def fizzbuzz(n: int) -> str:
+    match (n % 3, n % 5):
+        case (0, 0): return "FizzBuzz"
+        case (0, _): return "Fizz"
+        case (_, 0): return "Buzz"
+        case _: return str(n)
+
+print(" ".join([fizzbuzz(n) for n in range(1, 16)]))
+print(" ".join(["Fizz" * int(n % 3 == 0) + "Buzz" * int(n % 5 == 0) or str(n) for n in range(1, 16)]))

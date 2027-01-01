@@ -1,0 +1,18 @@
+import lib_shapes
+import lib_shapes.geometry as geo
+from lib_shapes.geometry import Square, make as build, Kind
+print("main starts")
+s = geo.make(3)
+print(s.area(), type(s), geo.count, geo.UNIT)
+t: geo.Square = build(1)
+print(t.area(), geo.count, s is Square)
+print(lib_shapes.double_square(1), geo.count, geo.hidden())
+geo.count = 100
+geo.make(1)
+print(geo.count)
+k: Kind = Kind.Large(2)
+match k:
+    case Small: print("small")
+    case Large(size): print("large", size)
+many: geo.Squares = [Square(1), Square(2)]
+print(sum([q.area() for q in many]))

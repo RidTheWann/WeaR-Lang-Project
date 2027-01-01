@@ -1,0 +1,46 @@
+# A parameter without a type takes the type of a new value: `words = set(words)`, `size /= 1024`.
+def human(size):
+    for unit in ["B", "KB", "MB"]:
+        if size < 1024: return f"{size:.1f}{unit}"
+        size /= 1024
+    return "big"
+print(human(5), human(2048), human(3 * 1024 * 1024))
+def words_of(words, more):
+    words = set(words) | {more}
+    return sorted(words)
+print(words_of(["b", "a", "b"], "c"))
+def parse(line):
+    line = line.strip()
+    line = line.split(",")
+    return [int(x) for x in line]
+print(parse(" 1,2,3 "))
+def mean(total, n=1):
+    total = total / n
+    return total
+print(mean(10, 4), mean(3))
+def bisect(f, lo, hi):
+    while hi - lo > 1e-9:
+        mid = (lo + hi) / 2
+        if f(mid) > 0: hi = mid
+        else: lo = mid
+    return lo
+print(f"{bisect(lambda x: x * x - 2, 0, 2):.6f}")
+class Table:
+    def __init__(self, rows):
+        rows = [r.split() for r in rows]
+        self.rows = rows
+    def scale(self, k, by):
+        k *= by
+        return k
+print(Table(["a b", "c"]).rows, Table(["x"]).scale(3, 0.5))
+def pick(xs, n):
+    n = str(n)
+    best = lambda: n + "!"
+    if len(xs) > 1:
+        xs = xs[1:]
+    return best(), xs
+print(pick([1, 2], 5))
+def total(n, *more):
+    for m in more: n += m
+    return n
+print(total(1, 2, 3), total(1, 0.5))

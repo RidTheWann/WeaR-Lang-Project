@@ -1,0 +1,28 @@
+# A group that took no part is none where the program asks.
+import re
+m = re.match(r"(?P<a>\w)(?P<b>\w)?", "x")
+print(m["b"] is None, m["b"], m.group("b") is None, m[2] is None, m["a"] == "x")
+if m["b"]: print("b")
+else: print("no b")
+f = lambda m: m["a"] + ("" if m["b"] is None else "?" + m["b"])
+print(f(m), re.sub(r"(?P<a>\w)(?P<b>\d)?", f, "a1bc2"))
+def g(m): return m["b"] or "-"
+print(g(m))
+print(int(re.match(r"(\d+)", "12")[1]) + 1)
+k, v = re.match(r"(\w+)=(\w+)", "a=b").groups()
+print(k.upper(), v)
+unit = m.group("b")
+if unit is None: unit = "px"
+print(unit, m.group("b"), f"[{m['b']}]")
+a, b = m.group(1), m.group(2)
+if b is not None: print(b.upper())
+elif a is not None: print(a.upper())
+def sizes(t):
+    out = []
+    for m in re.finditer(r"(\d+)(px|em)?", t):
+        n, u = int(m[1]), m[2]
+        if u is None: u = "?"
+        out.append((n, u))
+    return out
+print(sizes("1px 2 3em"))
+if (w := m.group(2)) is None: print("none", w)

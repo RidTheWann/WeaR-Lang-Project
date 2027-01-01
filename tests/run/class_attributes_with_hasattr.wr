@@ -1,0 +1,23 @@
+# Attributes of classes that hasattr asks for before they exist.
+# Singletons that ask hasattr(cls, ...)
+class Pool:
+    @classmethod
+    def get(cls):
+        if not hasattr(cls, "_one"): cls._one = cls()
+        return cls._one
+print(Pool.get() is Pool.get())
+class Base:
+    kinds = {}
+    @classmethod
+    def register(cls, key):
+        if not hasattr(cls, "keys_"): cls.keys_ = []
+        cls.keys_.append(key)
+        Base.kinds[key] = cls
+        return cls
+    def first(self): return self.keys_[0] if hasattr(self, "keys_") else "-"
+class A(Base): pass
+class B(Base): pass
+class C(Base): pass
+A.register("a"); A.register("aa"); B.register("b")
+print(A.keys_, B.keys_, A().first(), C().first())
+print({k: v.__name__ for k, v in Base.kinds.items()})

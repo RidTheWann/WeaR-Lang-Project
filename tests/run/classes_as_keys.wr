@@ -1,0 +1,9 @@
+# Classes as keys of dicts and in sets, with type(x).
+class A: pass
+class B: pass
+names = {A: "a", B: "b"}
+print(names[A], names[type(B())], A in names, names.get(B))
+for k, v in names.items(): print(k.__name__, v)
+seen = set()
+for x in (A(), B(), A()): seen.add(type(x))
+print(len(seen), A in seen)

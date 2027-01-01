@@ -1,0 +1,40 @@
+# fields, is_dataclass and asdict, also for values of any kind
+import json
+from dataclasses import dataclass, field, fields, is_dataclass, asdict
+import dataclasses
+
+@dataclass
+class Base:
+    id: int
+@dataclass
+class User(Base):
+    name: str = ""
+    tags: list[str] = field(default_factory=list)
+    @classmethod
+    def load(cls, d):
+        names = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in d.items() if k in names})
+    def show(self):
+        return ", ".join(f"{f.name}={getattr(self, f.name)!r}" for f in fields(self))
+class Plain:
+    pass
+print([f.name for f in fields(User)], len(fields(User)), fields(User)[1].name)
+u = User(1, "Ann", ["x"])
+print(u.show())
+for f in dataclasses.fields(u):
+    print(f.name, getattr(u, f.name))
+print(is_dataclass(u), is_dataclass(User), is_dataclass(Plain), is_dataclass(Plain()), is_dataclass(3))
+print({f.name: getattr(u, f.name) for f in fields(u)})
+xs: list[Base] = [Base(3), User(4)]
+for x in xs: print([f.name for f in fields(x)], is_dataclass(x))
+d = {"u": u, "n": 1, "b": Base(7)}
+print([f.name for f in fields(d["u"])], is_dataclass(d["n"]), is_dataclass(d["b"]))
+print(asdict(d["u"]), json.dumps(asdict(d["b"])))
+try: print(asdict(d["n"]))
+except TypeError as e: print(e)
+def dump(x):
+    if is_dataclass(x): return {k: dump(v) for k, v in asdict(x).items()}
+    if isinstance(x, list): return [dump(v) for v in x]
+    return x
+print(dump([u, 2, "s", Base(8)]))
+print(User.load({"id": 9, "name": "Zoe", "extra": 1}))

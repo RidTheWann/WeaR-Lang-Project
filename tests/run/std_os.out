@@ -1,0 +1,8 @@
+a/b a/b /b x a/b/c.txt
+b.txt a .gz b [] [] /
+a/c/d /x .. .
+true fallback
+['a.txt', 'b.txt', 'sub'] AAA true
+['sub']
+[Errno 2] No such file or directory: 'no_such_dir'
+[Errno 2] No such file or directory: 'no/such'

@@ -1,0 +1,17 @@
+# strict
+# Two objects of different types that the same place may see: only plain data mix.
+import random
+class Cat: pass
+def pick(up):
+    n = Cat()
+    if up:
+        n = 1       # error: `n` is `Cat`; cannot assign a value of type `int`
+    return n
+print(pick(random.random() > 0.5))
+def outer():
+    found = False
+    def look(x):
+        found = x > 1   # warning: `found` is a new variable of `look`, and nothing reads it
+    look(3)
+    return found
+print(outer())

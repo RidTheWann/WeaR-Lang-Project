@@ -1,0 +1,20 @@
+import json
+
+data = {"name": "Budi", "age": 20, "langs": ["id", "en"], "address": {"city": "Bandung", "zip": 40111}}
+print(data)
+print(data["name"], data["address"]["city"], data["langs"][0])
+print(json.dumps(data))
+rows = [{"id": i, "nama": f"n{i}"} for i in range(3)]
+rows.append({"id": 9, "nama": "x"})
+print(json.dumps(rows))
+mix = [1, "dua", 3.5, None]
+print(mix, len(mix))
+users = [{"name": "Ana", "score": 3}, {"name": "Bo", "score": 1.5}, {"x": None}]
+for u in users:
+    print(u.get("name", "?"), u.get("score"))
+users2 = [{"name": "Ana", "score": 3}, {"name": "Bo", "score": 1}]
+print(sorted(users2, key=lambda u: u["score"]))
+print(sum(int(u["score"]) for u in users2), max(float(u["score"]) for u in users2))
+data["age"] = 21
+del data["address"]
+print(data, "age" in data)

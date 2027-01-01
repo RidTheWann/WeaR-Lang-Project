@@ -1,0 +1,28 @@
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import Pool, Queue
+
+def read(path: str):
+    return open(path)
+
+def lines(path: str):
+    for line in open(path):
+        yield line
+
+class Log:
+    file: File
+    name: str
+
+def log(name: str) -> Log:
+    return Log(open(name), name)
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor() as ex:
+        ex.submit(read, "x").result()  # error: a value of type `File` cannot be sent to another process
+    with ProcessPoolExecutor() as ex:
+        ex.submit(lines, "x").result()  # error: a value of type `iter[str]` cannot be sent to another process
+    with ThreadPoolExecutor() as ex:
+        ex.submit(read, "x").result()
+    with Pool() as pool:
+        pool.map(log, ["x"])  # error: a value of type `File` cannot be sent to another process
+    q = Queue()
+    q.put(open("x"))  # error: a value of type `File` cannot be sent to another process

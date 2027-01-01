@@ -1,0 +1,75 @@
+# Generator expressions, itertools and lazy built-in functions; Python prints the same
+from itertools import *
+
+def noisy(n):
+    for i in range(n):
+        print("make", i)
+        yield i
+
+def count_up():
+    n = 0
+    while True:
+        yield n
+        n += 1
+
+print("any", int(any(x == 1 for x in noisy(4))))
+print("all", int(all(x < 2 for x in noisy(4))))
+print("max", max(x for x in noisy(3)))
+print("next", next(x for x in noisy(9) if x > 1))
+print("in", int(2 in noisy(9)))
+g = (x * x for x in noisy(3))
+print("created")
+print(next(g), next(g))
+print(list(g))
+for a, b in zip(noisy(3), "ab"):
+    print(a, b)
+for a, b in zip("ab", noisy(3)):
+    print(a, b)
+for i, x in enumerate(noisy(9), 5):
+    print(i, x)
+    if x == 1:
+        break
+m = map(lambda x: x + 100, noisy(3))
+f = filter(lambda x: x % 2 == 1, m)
+print("lazy")
+print(next(f))
+e = enumerate(count_up())
+z = zip(e, count_up())
+print(next(z), next(z))
+print(list(islice(count_up(), 5)), list(islice(count(), 2, 5)), list(islice(count(10, 5), 0, 9, 4)))
+print(list(islice(noisy(9), 2)))
+print(list(takewhile(lambda x: x < 3, count())), list(dropwhile(lambda x: x < 3, range(6))))
+print(list(islice(cycle([1, 2, 3]), 7)), list(islice(repeat("x"), 3)), list(repeat(7, 2)))
+print(list(chain(range(2), [5], (x for x in range(3)))), list(chain([1], [2])))
+print(list(accumulate([1, 2, 3])), list(accumulate([3, 1, 2], lambda a, b: max(a, b))), list(accumulate([1, 2], lambda a, b: a * b)))
+print(list(pairwise([1, 2, 3])), list(pairwise([1])), list(pairwise("abc")))
+print([(k, list(v)) for k, v in groupby([1, 1, 2, 1])], [(k, list(v)) for k, v in groupby("aAbB", lambda c: c.lower())])
+print(list(filterfalse(lambda x: x % 2, range(6))), list(compress("abcd", [1, 0, 1, 1])))
+print(sum(islice((x * x for x in count(1)), 4)), sum(x > 2 for x in range(6)), sum(x / 2 for x in range(4)))
+print(min((abs(x - 3), x) for x in range(6)), max("ab c d".split(), key=len), min((w for w in ["ccc", "a", "bb"]), key=len))
+print(max((w for w in ["ccc", "a", "bb", "ddd"]), key=lambda w: len(w)))
+print(sorted(x % 3 for x in range(5)), len(set(x % 3 for x in range(5))), dict((c, ord(c)) for c in "ab"))
+print(" ".join(str(x) for x in range(3)), "".join(reversed("abc")), "".join(c for c in "a1b2" if c.isalpha()))
+print(list(x for x in range(3)))
+try:
+    max(x for x in range(0))
+except ValueError as e2:
+    print("empty")
+primes = (n for n in count(2) if all(n % d for d in range(2, int(n ** 0.5) + 1)))
+print([next(primes) for i in range(10)])
+total = 0
+for x in chain(count_up(), [1]):
+    if x > 10: break
+    total += x
+print(total)
+def squares(xs):
+    return (x * x for x in xs)
+print(list(squares([1, 2])), list(squares(range(4))), list(squares(squares([2]))))
+matrix = [[1, 2], [3, 4]]
+flat = (x for row in matrix for x in row if x != 2)
+matrix = [[9]]
+print(list(flat))
+k = 10
+h = (x + k for x in [1, 2])
+k = 20
+print(list(h))

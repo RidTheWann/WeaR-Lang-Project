@@ -1,0 +1,2 @@
+a, b = (1, 2, 3)  # error: 2 names on the left, but 3 values on the right
+x, y = 5          # error: cannot unpack a value of type `int`

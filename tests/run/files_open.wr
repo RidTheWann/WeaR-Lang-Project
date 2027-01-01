@@ -1,0 +1,89 @@
+# open, with, sys and the names of errors that Python programs use
+import sys, os
+
+with open("a.txt", "w") as f:
+    f.write("hai\n")
+    print(f.write("dünya\nakhir"))
+with open("a.txt") as f:
+    for line in f: print(repr(line))
+with open("a.txt") as f:
+    print(repr(f.readline()), repr(f.read()), repr(f.read()), repr(f.readline()))
+
+f = open("a.txt", "a")
+f.writelines(["!", "\n", "x"])
+f.close()
+f.close()
+print(open("a.txt").readlines(), f.closed)
+
+try:
+    open("missing.txt")
+except FileNotFoundError as e:
+    print(e)
+try:
+    f.write("late")
+except ValueError as e:
+    print(e)
+try:
+    open("a.txt").write("wrong mode")
+except OSError as e:
+    print(e)
+for mode in ["rb", "x", "r+"]:
+    try:
+        open("a.txt", mode)
+        print("opened")
+    except Exception as e:
+        print(type(e), e)
+
+def early() -> int:
+    with open("b.txt", "w") as g, open("c.txt", "w") as h:
+        g.write("b")
+        h.write("c")
+        return 5
+print(early(), open("b.txt").read(), open("c.txt").read())
+
+def fails():
+    with open("b.txt", "w") as g:
+        g.write("before")
+        raise ValueError("stop")
+try:
+    fails()
+except ValueError as e:
+    print(e, open("b.txt").read())
+
+def forgotten():
+    k = open("d.txt", "w")
+    k.write("kept")
+forgotten()
+print(open("d.txt").read())
+
+# Large output goes to the disk in pieces.
+with open("big.txt", "w") as big:
+    for i in range(20000): big.write(f"{i} ")
+print(sum([int(x) for x in open("big.txt").read().split()]))
+
+class Door:
+    name: str
+    def close(self): print("closing", self.name)
+for n in ["a", "b", "c"]:
+    with Door(n) as d:
+        if n == "a": continue
+        print("in", d.name)
+        if n == "b": break
+with Door("unnamed"): print("no name")
+
+jika benar:
+    dengan open("a.txt") sebagai berkas: cetak berkas.readline().strip()
+
+def counter():
+    n = 0
+    def up():
+        nonlocal n
+        n += 1
+        return n
+    return up
+up = counter()
+up()
+print(up(), len(sys.argv), sys.maxsize > 2 ** 50)
+sys.stdout.write("out\n")
+for name in os.listdir("."):
+    if name.endswith(".txt"): os.remove(name)

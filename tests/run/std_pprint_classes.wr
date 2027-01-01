@@ -1,0 +1,65 @@
+import pprint
+from typing import NamedTuple
+from dataclasses import dataclass, field
+from collections import OrderedDict, defaultdict, Counter, deque
+@dataclass
+class Item:
+    name: str
+    price: float
+    tags: list[str] = field(default_factory=list)
+    secret: int = field(default=0, repr=False)
+@dataclass
+class Order:
+    id: int
+    items: list[Item]
+    note: str | None = None
+o = Order(1, [Item("a", 1.5, ["x", "y"]), Item("b" * 40, 2.0), Item("c", 3.0, ["tag" * 5] * 5)])
+pprint.pprint(o)
+pprint.pprint(o, width=40)
+pprint.pprint([o, o], width=60, indent=2)
+pprint.pprint({"order": o})
+pprint.pprint(OrderedDict([("b", 1), ("a", 2)]))
+pprint.pprint(OrderedDict([("key%d" % i, i) for i in range(12)]))
+pprint.pprint(Counter("abracadabra"))
+pprint.pprint(Counter({"w%02d" % i: i for i in range(15)}))
+pprint.pprint(deque([1, 2, 3]))
+pprint.pprint(deque(range(40)))
+class P(NamedTuple):
+    x: int
+    y: int
+pprint.pprint(P(1, 2))
+pprint.pprint([P(i, i * 2) for i in range(12)])
+class Plain:
+    def __repr__(self): return "Plain()"
+pprint.pprint([Plain(), Plain()])
+pprint.pprint({(1, 2): "t", (0, 5): "u"})
+q = deque(range(20), maxlen=30)
+pprint.pprint(q)
+pprint.pprint(q, width=200)
+pprint.pprint({"q": q}, width=30, compact=True)
+pprint.pprint({"c": Counter("aab")}, width=20)
+pprint.pprint(deque([[[1], [3]], [[4]]]), depth=1)
+pprint.pprint([deque([[[1], [3]], [[4]]])], width=10, depth=2)
+deep = Order(1, [Item("z", 1000000.0, ["b", "a"])])
+pprint.pprint(deep, depth=1)
+pprint.pprint(deep, depth=1, width=20)
+pprint.pprint([[deep]], depth=1)
+pprint.pprint([Counter("aab")], depth=1)
+pprint.pprint([OrderedDict([("b", [[1], [2]])])], depth=1)
+pprint.pprint([Counter({"a": 1000000, "b": 5})], underscore_numbers=True)
+pprint.pprint([Counter({"a": 1000000, "b": 5})], underscore_numbers=True, width=10)
+pprint.pprint(OrderedDict([("bbbbbbbb", [[1], [2, 3]]), ("a", [[5] * 20])]), depth=3, width=30)
+@dataclass
+class D:
+    d: dict[str, int]
+    e: int = 0
+pprint.pprint(D({"b": 1, "a": 2}))
+pprint.pprint(D({"b": 1, "a": 2}, 1234567), underscore_numbers=True)
+pprint.pprint(D({"b": 1, "a": 2}, 1234567), width=15, underscore_numbers=True)
+@dataclass
+class Empty:
+    pass
+pprint.pprint([Empty(), Empty()], width=5)
+pprint.pprint(deque(), width=1)
+pprint.pprint(OrderedDict(), width=1)
+pprint.pprint(Counter(), width=1)

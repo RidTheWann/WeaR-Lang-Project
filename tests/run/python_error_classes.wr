@@ -1,0 +1,97 @@
+# except errors: with the classes in a parameter, a field or a constant
+import functools
+import time
+from typing import Callable, Tuple, Type
+class NetworkError(Exception): pass
+class Timeout(NetworkError):
+    def __init__(self, seconds): super().__init__(f"after {seconds}s"); self.seconds = seconds
+class Refused(NetworkError): pass
+TRANSIENT = (Timeout, ConnectionError)
+def retry(exceptions: Tuple[Type[Exception], ...] = (Exception,), tries: int = 3, delay: float = 0.0) -> Callable:
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            last = None
+            for attempt in range(tries):
+                try:
+                    return func(*args, **kwargs)
+                except exceptions as e:
+                    last = e
+                    print(f"  {func.__name__} attempt {attempt + 1} failed: {type(e).__name__}: {e}")
+                    time.sleep(delay)
+            raise last
+        return wrapper
+    return decorator
+calls = []
+@retry(exceptions=(Timeout, ValueError), tries=4)
+def fetch(url):
+    calls.append(url)
+    if len(calls) < 3: raise Timeout(len(calls))
+    return f"<{url}>"
+print(fetch("a"), calls)
+@retry(tries=2)
+def broken(): raise KeyError("k")
+try: broken()
+except KeyError as e: print("gave up", repr(e))
+@retry((NetworkError,), 2)
+def refused(n):
+    if n: raise Refused("no")
+    raise ValueError("other")
+for n in (1, 0):
+    try: refused(n)
+    except Exception as e: print(type(e).__name__, e)
+def guard(fn):
+    try: fn()
+    except TRANSIENT as e: return f"transient {type(e).__name__}"
+    except (KeyError, IndexError): return "lookup"
+    else: return "fine"
+    finally: print("done")
+def raiser(e):
+    def f(): raise e
+    return f
+print(guard(raiser(Timeout(1))), guard(raiser(ConnectionResetError("x"))), guard(raiser(KeyError(1))), guard(lambda: 1))
+def try1(fn, errors=Exception):
+    try: return fn()
+    except errors as e: return str(e)
+def fails(): raise ValueError("a")
+print(try1(fails), try1(fails, errors=ValueError))
+# event system with decorators and weak ordering
+import functools, time
+class EventBus:
+    def __init__(self): self.handlers = {}
+    def on(self, name, priority=0):
+        def register(fn):
+            self.handlers.setdefault(name, []).append((priority, fn))
+            self.handlers[name].sort(key=lambda t: -t[0])
+            return fn
+        return register
+    def emit(self, name, *args, **kwargs):
+        return [fn(*args, **kwargs) for _, fn in self.handlers.get(name, [])]
+bus = EventBus()
+@bus.on("greet")
+def hello(who): return f"hello {who}"
+@bus.on("greet", priority=5)
+def shout(who): return who.upper() + "!"
+print(bus.emit("greet", "ana"), bus.emit("none", "x"))
+def again(times, errors=(ValueError,)):
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            for attempt in range(1, times + 1):
+                try: return fn(*args, **kwargs)
+                except errors as e:
+                    wrapper.failures.append(f"{attempt}: {e}")
+                    if attempt == times: raise
+        wrapper.failures = []
+        return wrapper
+    return deco
+state = {"n": 0}
+@again(3)
+def flaky(limit):
+    state["n"] += 1
+    if state["n"] < limit: raise ValueError(f"try {state['n']}")
+    return state["n"]
+print(flaky(3), flaky.failures, flaky.__name__)
+state["n"] = 0
+try: flaky(10)
+except ValueError as e: print("gave up:", e, len(flaky.failures))

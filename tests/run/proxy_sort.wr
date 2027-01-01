@@ -1,0 +1,18 @@
+# `*args` that got nothing leaves every parameter its default, also in a method of the library.
+def pass_on(xs, *args, **kwargs):
+    return xs.sort(*args, **kwargs)
+xs = [3, 1, 2]
+pass_on(xs)
+print(xs)
+pass_on(xs, reverse=True)
+print(xs)
+class LW:
+    def __init__(self, obj): self._obj = obj
+    def __getattr__(self, name):
+        print("get", name)
+        return getattr(self._obj, name)
+    def __len__(self): return len(self._obj)
+l = LW([3, 1, 2])
+l.sort()
+l.append(9)
+print(l._obj, len(l), l.pop(), l.index(2))

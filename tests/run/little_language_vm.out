@@ -1,0 +1,17 @@
+1 + 2 * 3                                               = 7      5->1 ('push', 7)
+2 ** 3 ** 2                                             = 512    5->1 ('push', 512)
+(1 + 2) * 3 - 4 / 2                                     = 7.0    9->1 ('push', 7.0)
+let x = 5 in x * x + 1                                  = 26     7->7 ('bin', '+')
+if 1 < 2 then 10 else 20                                = 10     7->1 ('push', 10)
+let a = 3 in let b = a + 1 in max(a, b, 2) * sqrt(16)   = 16.0   13->13 ('bin', '*')
+let x = 2 in x * 1 + 0                                  = 2      7->3 ('load', 0)
+-3 + 5                                                  = 2      5->1 ('push', 2)
+abs(-2.5) + 1                                           = 3.5    6->4 ('bin', '+')
+let y = 1 in if y == 1 then y + 0.5 else y              = 1.5    11->11 ('load', 0)
+1 +                                                     ! SyntaxErr: unexpected 'end' at 3
+foo + 1                                                 ! NameError: unknown name foo
+(1                                                      ! SyntaxErr: expected ')', found 'end' at 2
+1 / 0                                                   ! ZeroDivisionError: division by zero
+2 $ 3                                                   ! SyntaxErr: expected 'end', found '$' at 2
+Let(name='x', value=Num(value=2), body=Var(name='x'))
+14 ['id', '<=', 'num', 'end']

@@ -1,0 +1,78 @@
+name: WeaR 2
+
+on:
+  push:
+    branches: [main, development, "claude/**"]
+    tags: ["v2*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wear2-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install clang and lld
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang lld
+      - name: Unit tests
+        # The language tests have a step of their own below.
+        run: cargo test --release --workspace --no-fail-fast -- --skip corpus_passes_on_every_target
+      - name: Build the compiler
+        if: ${{ !cancelled() }}
+        run: cargo build --release -p wear-cli
+      - name: Language tests on every available target
+        if: ${{ !cancelled() }}
+        run: ./target/release/wear selftest tests
+        shell: bash
+      - name: Examples of the documentation
+        if: ${{ !cancelled() }}
+        run: python3 tools/test_docs.py
+        shell: bash
+      - name: Language tests with the compiler and libraries of Visual Studio
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: WEAR_CC=clang ./target/release/wear selftest tests --target native
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wear-${{ matrix.os }}
+          path: |
+            target/release/wear
+            target/release/wear.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v2')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Package
+        run: |
+          cd dist
+          tar czf wear-linux-x64.tar.gz -C wear-ubuntu-latest wear
+          tar czf wear-macos-arm64.tar.gz -C wear-macos-latest wear
+          (cd wear-windows-latest && zip ../wear-windows-x64.zip wear.exe)
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "WeaR $GITHUB_REF_NAME" --generate-notes --prerelease

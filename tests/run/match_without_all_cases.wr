@@ -1,0 +1,39 @@
+# As in Python the program goes on behind a match without a fitting case.
+from enum import Enum
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+    GREEN = 3
+def name(c):
+    match c:
+        case Color.RED: return "r"
+        case Color.BLUE: return "b"
+print(name(Color.RED), name(Color.GREEN))
+def flag(b: bool):
+    match b:
+        case True: print("yes")
+    print("after")
+flag(True); flag(False)
+def opt(x):
+    match x:
+        case 1: return "one"
+        case None: return "nothing"
+    return "other"
+d = {"a": 1, "b": 2}
+print(opt(d.get("a")), opt(d.get("b")), opt(d.get("c")))
+def opt2(x: int | None):
+    match x:
+        case int(): print("int", x)
+    print("end")
+opt2(d.get("a")); opt2(d.get("z"))
+def cmd(words):
+    match words:
+        case ["go", where]: return f"go {where}"
+        case ["quit"]: return "bye"
+print(cmd("go north".split()), cmd(["quit"]), cmd(["x", "y"]))
+code = [("push", 1), None, ("bin", "+")]
+for ins in code:
+    match ins:
+        case ("push", v): print("push", v)
+        case ("bin", op): print("bin", op)
+print("done")

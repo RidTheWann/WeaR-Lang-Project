@@ -1,0 +1,5 @@
+// WeaR 1 wrote its comments like this, so `//` is always a comment in this file.
+x = 7 // 2 is not a divisor
+y = [1, // one
+     2] // two
+print(x, y) // print(x)

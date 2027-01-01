@@ -1,0 +1,215 @@
+# generators with `send`, `throw` or a result: elements of several types, `*args`, decorators, and one variable for several of them
+def lexer(s):
+    for c in s:
+        if c.isdigit():
+            yield "num", int(c)
+        else:
+            yield "op", c
+    return 1
+print(list(lexer("1+2")))
+def u():
+    try: yield 1
+    except ValueError: yield "z"
+g = u()
+print(next(g), g.throw(ValueError("d")))
+def v(n):
+    yield 1
+    yield None
+    if n: yield "s"
+    return "r"
+print(list(v(True)))
+def w():
+    r = yield from v(False)
+    yield r
+print(list(w()))
+def pairs():
+    yield "a", 1
+    yield "b", None
+    return 2
+for a, b in pairs(): print(a, b)
+def rr(*xs):
+    for x in xs:
+        yield x
+    return 5
+print(list(rr(1, 2)), list(rr([1], [2])), list(rr()))
+def chain(*its):
+    for it in its: yield from it
+print(list(chain([1], (2, 3), range(2))))
+def kw(**o):
+    for k in o: yield k, o[k]
+    return 1
+print(list(kw(a=1, b=2)))
+def coroutine(fn):
+    def start(*args):
+        g = fn(*args); next(g)
+        return g
+    return start
+@coroutine
+def grep(pattern):
+    n = 0
+    while True:
+        line = yield n
+        if pattern in line:
+            n += 1
+gp = grep("py")
+print(gp.send("python"), gp.send("ruby"))
+@coroutine
+def averager():
+    total = 0.0
+    count = 0
+    avg = None
+    while True:
+        x = yield avg
+        total += x
+        count += 1
+        avg = total / count
+a = averager()
+print(a.send(10), a.send(20), a.send(3))
+import functools
+def primed(fn):
+    @functools.wraps(fn)
+    def start(*args, **kw):
+        g = fn(*args, **kw)
+        next(g)
+        return g
+    return start
+@primed
+def sink(out, tag="x"):
+    while True:
+        item = yield
+        out.append((tag, item))
+got = []
+s = sink(got, tag="t")
+for i in range(3): s.send(i)
+s.close()
+print(got)
+@primed
+def broadcast(targets):
+    while True:
+        item = yield
+        for t in targets: t.send(item)
+@primed
+def printer(name):
+    try:
+        while True:
+            print(name, (yield))
+    except GeneratorExit:
+        print(name, "closed")
+sinks = [printer("p1"), printer("p2")]
+b = broadcast(sinks)
+b.send("hello"); b.send("bye")
+for s in sinks: s.close()
+def a1():
+    yield 1
+    return 2
+def b1():
+    x = yield "s"
+    return x
+g1 = a1()
+print(next(g1))
+g1 = b1()
+print(next(g1))
+
+def u2():
+    try: yield 1
+    except ValueError: yield "z"
+def rr2(n):
+    yield n
+    return 5
+def grep2(pattern):
+    n = 0
+    while True:
+        line = yield n
+        if pattern in line:
+            n += 1
+g2 = u2()
+print(next(g2), g2.throw(ValueError("d")))
+g2 = rr2(2)
+print(next(g2))
+g2 = grep2("py")
+next(g2)
+print(g2.send("python"), g2.send("ruby"))
+
+def grep3(pattern):
+    n = 0
+    while True:
+        line = yield n
+        if pattern in line:
+            n += 1
+def rr3(n):
+    yield n
+    return 5
+def main3():
+    g3 = rr3(2)
+    print(next(g3))
+    g3 = grep3("py")
+    next(g3)
+    print(g3.send("python"), g3.send("ruby"))
+main3()
+
+def coroutine4(fn):
+    def start4(*args):
+        g4 = fn(*args); next(g4)
+        return g4
+    return start4
+def u4():
+    try: yield 1
+    except ValueError: yield "z"
+@coroutine4
+def grep4(pattern):
+    n = 0
+    while True:
+        line = yield n
+        if pattern in line:
+            n += 1
+g4 = u4()
+print(next(g4), g4.throw(ValueError("d")))
+g4 = grep4("py")
+print(g4.send("python"), g4.send("ruby"))
+
+def start5(p):
+    g5 = grep5(p); next(g5)
+    return g5
+def u5():
+    yield 1
+    return "q"
+def grep5(pattern):
+    n = 0
+    while True:
+        line = yield n
+        if pattern in line:
+            n += 1
+g5 = u5()
+print(next(g5))
+g5 = start5("py")
+print(g5.send("python"), g5.send("ruby"))
+
+def start6(p):
+    g6 = grep6(p); next(g6)
+    return g6
+def grep6(pattern):
+    n = 0
+    while True:
+        line = yield n
+        if pattern in line:
+            n += 1
+g6 = [1, 2]
+print(g6[0])
+g6 = start6("py")
+print(g6.send("python"), g6.send("ruby"))
+
+def start7(p):
+    g7 = grep7(p); next(g7)
+    return g7
+def grep7(pattern):
+    n = 0
+    while True:
+        line = yield n
+        if pattern in line:
+            n += 1
+def main7():
+    g7 = [1, 2]
+    print(g7[0])
+    g7 = start7("py")
+    print(g7.send("python"), g7.send("ruby"))
+main7()

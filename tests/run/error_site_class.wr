@@ -1,0 +1,6 @@
+# An error in `__init__` of a class of the library is reported at the call.
+def start(text: str) -> bytearray:
+    return bytearray(text)
+
+print("ready")
+print(start("abc"))

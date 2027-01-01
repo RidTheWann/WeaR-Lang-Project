@@ -1,0 +1,85 @@
+try:
+    n = 5
+    n[0]
+except TypeError as e:
+    print(e)
+try:
+    for x in 5:
+        print(x)
+except TypeError as e:
+    print(e)
+def add(a, b, c=0): return a + b + c
+def one(x): return x
+def zero(): return 1
+class Dog:
+    def __init__(self, name): self.name = name
+    def speak(self, times=1): return self.name * times
+try:
+    add(1)
+except TypeError as e:
+    print(e)
+try:
+    r = add()
+    print(r)
+except TypeError as e:
+    print(e)
+try:
+    print(add(1, 2, 3, 4))
+except TypeError as e:
+    print(e)
+try:
+    zero(1)
+except TypeError as e:
+    print(e)
+try:
+    one()
+except TypeError as e:
+    print(e)
+try:
+    add(1, 2, d=5)
+except TypeError as e:
+    print(e)
+try:
+    d = Dog()
+except TypeError as e:
+    print(e)
+try:
+    d = Dog("a", 1)
+except TypeError as e:
+    print(e)
+try:
+    Dog("x").speak(1, 2)
+except TypeError as e:
+    print(e)
+print(add(1, 2), one(1), zero(), Dog("a").speak(2))
+def show(d):
+    try:
+        return [d.zzz, 1]
+    except AttributeError as e:
+        return str(e)
+print(show(Dog("q")))
+def tag(d):
+    try:
+        x = d.zzz * 2.5 + 1
+        y = [d.name, d.zzz]
+        return x if d.zzz else y
+    except AttributeError as e:
+        return str(e)
+    finally:
+        print("fin")
+print(tag(Dog("q")))
+def get(d):
+    try:
+        return d.age
+    except AttributeError:
+        return 0
+print(get(Dog("q")) + 1)
+def size(d):
+    try:
+        if d.count > 3: return "big"
+        for x in d.parts: print(x)
+        d.parts.append(4)
+        return d.parts[0].name.upper()
+    except (AttributeError, KeyError):
+        return "none"
+print(size(Dog("a")))

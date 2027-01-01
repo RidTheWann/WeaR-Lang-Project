@@ -1,0 +1,10 @@
+1 9 false
+[P(x=1, tags=[]), P(x=12, tags=[])] [P(x=5, tags=[]), P(x=2, tags=[])]
+{'p': P(x=2, tags=[])} 50
+2 2
+8 [P(x=3, tags=[])] 7 [P(x=1, tags=[])]
+1 true
+P(x=6, tags=[])
+[-1, 12, 2]
+77 P(x=12, tags=['shared'])
+[12, -1, 2]

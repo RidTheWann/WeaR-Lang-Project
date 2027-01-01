@@ -1,0 +1,23 @@
+call
+got aa
+aa
+call
+b 3
+got none
+none
+call
+got 5
+5
+call
+b 1
+got none
+true true [none] {'x': none} none none false
+call
+b 2
+got none
+nothing
+call
+b 2
+got none
+5
+{"x": null}

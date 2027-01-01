@@ -1,0 +1,30 @@
+class Node:
+    value = 0
+    next = Node()  # error: the default of `next` never ends: every new `Node` would make another `Node`
+print(Node().value)
+
+class Sorter:
+    def __init__(self, key):
+        self.key = key
+    s = [Sorter(lambda w: 1)]  # error: the default of `s` never ends
+print(Sorter(3).key)
+
+class Left:
+    right = Right()  # error: the default of `right` never ends: every new `Left` would make another `Left`
+class Right:
+    left = Left()
+print(Left().right)
+
+class Shape:
+    inner = Circle()  # error: the default of `inner` never ends
+class Circle(Shape): pass
+print(Circle().inner)
+
+class Copy:
+    make = Copy  # error: the default of `make` needs `make` itself
+print(Copy())
+
+class Count[T]:
+    n = Count.n + 1  # error: the default of `n` needs `n` itself
+    m = m + 1  # error: unknown name `m`
+print(Count[int]().n)

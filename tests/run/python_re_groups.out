@@ -1,0 +1,10 @@
+none none true
+no group
+[NUM:12, OP:+, NUM:3, OP:*, BAD:x]
+['number', '', 'operator', '', 'number']
+[(1, 0, '1', '1'), (2, 1, '+', '+'), (1, 2, '2', '2')]
+1 none a
+{'NUM': 3, 'SKIP': 4, 'OP': 2}
+['ΣΑΣ', 'σασ'] ['STRAẞE'] ['aſKelİx', 'ı'] ['a', 'Kel', 'x'] ['a']
+x x x <re.Match object; span=(0, 1), match='ǅ'> <re.Match object; span=(0, 2), match='ſS'>
+('',) ('a',) ('',) ('',) ('a',)

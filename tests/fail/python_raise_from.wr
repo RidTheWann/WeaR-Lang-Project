@@ -1,0 +1,5 @@
+try:
+    raise ValueError("a") from 3  # error: the cause of an error is another error or `none`, not `int`
+except (ValueError, int):         # error: `int` is not an error class, so it can never be caught
+    pass
+raise 3                           # error: `int` cannot be raised: it is not derived from `Error`

@@ -1,0 +1,20 @@
+# As in Python: entries can move when a dict grows, so the loop stops before it skips or repeats one.
+d: dict[int, str] = {}
+for i in range(20): d[i] = "v" * i
+for k in d: d[k] += "!"
+for k in d:
+    if k == 3:
+        d[100] = "last round"
+        break
+print(len(d), d[2], d[19])
+def shrink(s: set[int]) -> int:
+    var n = 0
+    for x in s:
+        n += 1
+        if x == 4: s.remove(x)
+    return n
+print(shrink({1, 2, 3}))
+for k, v in d.items():
+    print(k)
+    d[k + 1000] = v
+print("not reached")

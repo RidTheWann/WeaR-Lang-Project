@@ -1,0 +1,5 @@
+a = = 1           # error: expected an expression
+b = 2
+c = )             # error: closes nothing
+def g(: pass      # error: never closed
+d = "x" "y"

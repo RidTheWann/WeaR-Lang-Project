@@ -1,0 +1,5 @@
+def last(xs):
+    for x in xs: pass
+    return x              # warning: `x` may not have a value here
+print(last([1, 2]))
+print([y for y in range(3)], y)  # error: unknown name `y`

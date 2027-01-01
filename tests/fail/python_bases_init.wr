@@ -1,0 +1,36 @@
+from abc import ABC, abstractmethod
+class A:
+    def __init__(self):
+        self.a = 1
+class B:
+    def __init__(self):
+        self.f = lambda: 2
+class C(A, B): pass     # error: a new `C` never runs the `__init__` of `B`: the field `f` gets no value
+class D(A, B):
+    def __init__(self): # error: a new `D` never runs the `__init__` of `B`: the field `f` gets no value
+        super().__init__()
+C()
+D()
+
+class V:
+    def __init__(self, a, **kw):
+        super().__init__(**kw)   # error: `W` is missing the argument `b`
+        self.a = a
+class W:
+    def __init__(self, b, **kw):
+        super().__init__(**kw)
+        self.b = b
+class VW(V, W): pass
+VW(a=1, b=2, c=3)       # error: no `__init__` of `W` and its base classes takes the argument `c`
+VW(a=1)
+
+class R(ABC):
+    @abstractmethod
+    def read(self) -> str: ...
+class T(ABC):
+    @abstractmethod
+    def write(self) -> None: ...
+class RT(R, T):
+    def read(self) -> str:
+        return ""
+RT()                    # error: `RT` is abstract: it has no `write`

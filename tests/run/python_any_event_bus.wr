@@ -1,0 +1,52 @@
+import functools, threading
+class Bus:
+    def __init__(self): self.handlers = {}
+    def on(self, event, fn): self.handlers.setdefault(event, []).append(fn)
+    def emit(self, event, *args, **kwargs):
+        for fn in self.handlers.get(event, []): fn(*args, **kwargs)
+bus = Bus()
+def hello(name, greeting="Hello"): print(greeting, name)
+class Log:
+    def __init__(self): self.lines = []
+    def write(self, name, greeting=""): self.lines.append(name + greeting)
+log = Log()
+bus.on("greet", hello)
+bus.on("greet", log.write)
+bus.on("bye", lambda name, **kw: print("bye", name))
+bus.emit("greet", "Ann")
+bus.emit("greet", "Bob", greeting="Hey")
+bus.emit("bye", "Bob")
+print(log.lines)
+def retry(times):
+    def deco(fn):
+        @functools.wraps(fn)
+        def inner(*args, **kwargs):
+            for i in range(times):
+                try: return fn(*args, **kwargs)
+                except ValueError as e: print("retry", i, e)
+            return None
+        return inner
+    return deco
+count = 0
+@retry(3)
+def flaky(x, y=1):
+    global count
+    count += 1
+    if count < 3: raise ValueError("no")
+    return x + y
+print(flaky(1, y=5))
+class Command:
+    def __init__(self, fn, *args, **kwargs): self.fn, self.args, self.kwargs = fn, args, kwargs
+    def run(self): return self.fn(*self.args, **self.kwargs)
+def area(w, h=1, *, unit="cm"): return f"{w * h} {unit}"
+for c in [Command(area, 3, 4), Command(area, 3, unit="m"), Command(area, 2, h=5, unit="km")]: print(c.run())
+def memo(fn):
+    cache = {}
+    def wrap(*args, **kwargs):
+        key = (args, tuple(sorted(kwargs.items())))
+        if key not in cache: cache[key] = fn(*args, **kwargs)
+        return cache[key]
+    return wrap
+@memo
+def power(b, e=2): print("compute"); return b ** e
+print(power(3), power(3), power(3, e=3), power(3, e=3))

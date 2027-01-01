@@ -1,0 +1,53 @@
+# Workers that have workers, tasks that wait for each other, and what the parent still has to do.
+import time
+from concurrent.futures import ProcessPoolExecutor, as_completed, wait, FIRST_COMPLETED, FIRST_EXCEPTION, CancelledError
+from multiprocessing import Pool
+
+def square(x: int) -> int:
+    return x * x
+
+def total(n: int) -> int:
+    with ProcessPoolExecutor(2) as ex:
+        return sum(ex.map(square, range(n)))
+
+def slow(seconds: float) -> float:
+    time.sleep(seconds)
+    return seconds
+
+def fail(x: int) -> int:
+    raise KeyError(f"k{x}")
+
+if __name__ == "__main__":
+    with ProcessPoolExecutor(2) as ex:
+        print(list(ex.map(total, [3, 5])))
+    with ProcessPoolExecutor(2) as ex:
+        order = [f.result() for f in as_completed([ex.submit(slow, 0.4), ex.submit(slow, 0.01)])]
+        print(order)
+        fs = [ex.submit(slow, 0.5), ex.submit(slow, 0.02)]
+        done, rest = wait(fs, return_when=FIRST_COMPLETED)
+        print(len(done), len(rest), fs[1] in done)
+        bad = ex.submit(fail, 1)
+        done, rest = wait([fs[0], ex.submit(slow, 0.6)], timeout=0.01)
+        print(len(done), len(rest))
+        print(repr(bad.exception()))
+        try:
+            for f in as_completed([ex.submit(slow, 0.7)], timeout=0.05):
+                print(f.result())
+        except TimeoutError as e:
+            print("TimeoutError:", e)
+    ex = ProcessPoolExecutor(1)
+    fs = [ex.submit(slow, 0.2) for _ in range(6)]
+    while not fs[0].running():
+        time.sleep(0.001)
+    print(fs[0].cancel() or fs[5].cancel(), fs[5].cancelled(), fs[5].done())
+    try:
+        fs[5].result()
+    except CancelledError as e:
+        print(type(e).__name__)
+    ex.shutdown(cancel_futures=True)
+    print(fs[0].result(), fs[4].cancelled())
+    with Pool(2) as pool:
+        t = time.time()
+        r = pool.map_async(slow, [0.3, 0.3])
+        print(r.ready())
+        print(r.get(), time.time() - t < 0.55)

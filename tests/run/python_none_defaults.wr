@@ -1,0 +1,31 @@
+# A none as the default makes the type optional, as Python programs write it; `dict(d, **e)`, `d.update(**e)`.
+from dataclasses import dataclass
+@dataclass
+class A:
+    x: int
+    note: str = None
+class B:
+    def __init__(self, name: str = None, tags: list = None):
+        self.name = name
+        self.tags = tags or []
+def f(a: int = None, b: str = None) -> str:
+    if a is None: a = 5
+    if not b: b = "bb"
+    return b * a
+print(A(1), A(2, "q"), f(), f(2, "z"), B().name, B("x").tags)
+x: int = None
+print(x)
+d = dict(a=1, b=2)
+e = {"c": 3}
+print(dict(d, **e), dict(**e), dict(**d, z=5), dict(e, q=1))
+from collections import OrderedDict
+print(OrderedDict(a=1, **e), {**d, **e})
+d.update(b=7, **e); print(d)
+from dataclasses import field
+@dataclass
+class C:
+    a: "C" = None
+    b: list = field(default=None)
+    c: dict[str, int] = None
+c = C(C(), c={"x": 1})
+print(C(), c.a is not None and c.a.a is None, c.c and c.c["x"] == 1)

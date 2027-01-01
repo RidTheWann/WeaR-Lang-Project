@@ -1,0 +1,15 @@
+'Wear'   Wear|Wear  | Wear |005 nested Wear {x} Wr
+3.14 1,234,567 25.6% 0xff 11111111 a 2
+line1
+  line2 "quoted"
+raw \n {x} tab	q"\ sq' éA😀
+ab xxx b bc ace él 2 本
+['a', 'b', '', 'c'] ['x', 'y'] ['a', 'b-c'] ('k', '=', 'v') ['1', '2']
+hello Hello World false true 2 -1 2 bonona
+true true true true true
+pad| hi 00007 -007 **a** x a b
+    Wear|
+0:a;1:b;
+1-a-2.0-true-none-[1]
+97 € a1 v1.5 1.0 none 12 1.5
+ΑΒΓ àé ['a', 'b', 'c'] [195, 169] cba

@@ -1,0 +1,5 @@
+import heapq
+heap = [(1, {"a": 1})]
+heapq.heappush(heap, (0, {"b": 1}))
+print(heap[0])
+heapq.heappush(heap, (0, {"c": 1}))

@@ -1,0 +1,22 @@
+checking 70
+left 30
+checking 50
+not enough
+checking 30
+left 0
+[true, false, true]
+running 1
+running 2
+running 1
+running 2
+running 1
+x waits
+y waits
+set
+x goes
+y goes
+true
+got 42
+BoundedSemaphore released too many times
+Lock is not acquired.
+false

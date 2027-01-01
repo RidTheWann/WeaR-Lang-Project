@@ -1,0 +1,17 @@
+class Down:
+    def __init__(self, n): self.n = n
+    def __iter__(self): return self
+    def __next__(self):
+        self.n -= 1
+        if self.n < 0: raise StopIteration
+        return self.n
+
+print(sum(x * y for x, y in zip([1, 2], Down(2))))
+print(max(x + y for x, y in zip([1, 2], Down(2))), any(x == y for x, y in zip([1, 2], Down(2))))
+
+def multiply(a, b):
+    return [[sum(x * y for x, y in zip(row, column)) for column in zip(*b)] for row in a]
+print(multiply([[1, 2], [3, 4]], [[1, 0], [2, 1]]))
+
+words = zip("ab", (w + w for w in "xy"), Down(2))
+print(", ".join(a + b + str(n) for a, b, n in words))

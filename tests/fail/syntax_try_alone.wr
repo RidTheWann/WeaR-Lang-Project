@@ -1,0 +1,3 @@
+try:              # error: `try` needs `except` or `finally`
+    print("x")
+print("y")

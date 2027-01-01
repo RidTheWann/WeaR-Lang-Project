@@ -1,0 +1,5 @@
+1 2 2
+error: ann may not remove
+true [] 0
+[('add', 'ann', 1), ('add', 'ann', 1), ('size', 'ann', 0), ('remove', 'ann', 1), ('add', 'root', 1), ('remove', 'root', 1), ('size', 'root', 0)]
+30 16 9

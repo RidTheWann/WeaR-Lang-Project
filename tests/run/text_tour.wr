@@ -1,0 +1,20 @@
+# text: escapes, triple quotes, raw, f-string nesting, unicode
+name = "Wear"
+print(f"{repr(name)} {name:>6}|{name:<6}|{name:^6}|{len(name) + 1:03d} {'nested ' + name} {{x}} {name[0]}{name[-1]}")
+print(f"{3.14159:.2f} {1234567:,} {0.256:.1%} {255:#x} {255:08b} {'a' if true else 'b'} {f'{1 + 1}'}")
+print("""line1
+  line2 "quoted"
+""", end="")
+print(r"raw \n {x}", "tab\tq\"\\", 'sq\'', "\u00e9\x41\U0001F600")
+print("a" "b", "x" * 3, "abc"[1], "abc"[-2:], "abcdef"[::2], "héllo"[1:3], len("日本"), "日本"[1])
+print("a,b,,c".split(","), "  x y ".split(), "a-b-c".split("-", 1), "k=v".partition("="), "\n".join(["1", "2"]).splitlines())
+print("Hello".lower(), "hello world".title(), "x".isdigit(), "12".isdigit(), "abc".find("c"), "abc".find("z"), "banana".count("an"), "banana".replace("a", "o", 2))
+print("abc" < "abd", "Z" < "a", "a" in "cat", "" in "x", "ab" * 0 == "")
+print("  pad ".strip() + "|", "xxhixx".strip("x"), "007".zfill(5), "-7".zfill(4), "a".center(5, "*"), "prefix-x".removeprefix("prefix-"), "a\tb".replace("\t", " "))
+width = 8
+print(f"{name.rjust(width)}|")
+for i, line in enumerate("a\nb\n".splitlines()): print(i, line, sep=":", end=";")
+print()
+print(1, "a", 2.0, true, none, [1], sep="-")
+print(ord("a"), chr(8364), "a" + 1, "v" + 1.5, str(1.0), "ab".to_int(), "12".to_int(), "1.5".to_float())
+print("αβγ".upper(), "ÀÉ".lower(), "abc".chars(), "é".bytes(), "abc".reverse())

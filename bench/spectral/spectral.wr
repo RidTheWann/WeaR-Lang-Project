@@ -1,0 +1,35 @@
+# Spectral norm of an infinite matrix: tight float loops over lists.
+import math
+
+def a(i: int, j: int) -> float:
+    return 1.0 / ((i + j) * (i + j + 1) div 2 + i + 1)
+
+def mul_av(v: list[float], out: list[float]):
+    for i in range(len(v)):
+        var s = 0.0
+        for j in range(len(v)):
+            s += a(i, j) * v[j]
+        out[i] = s
+
+def mul_atv(v: list[float], out: list[float]):
+    for i in range(len(v)):
+        var s = 0.0
+        for j in range(len(v)):
+            s += a(j, i) * v[j]
+        out[i] = s
+
+const N = 2000
+u = [1.0] * N
+v = [0.0] * N
+t = [0.0] * N
+for i in range(10):
+    mul_av(u, t)
+    mul_atv(t, v)
+    mul_av(v, t)
+    mul_atv(t, u)
+var vbv = 0.0
+var vv = 0.0
+for i in range(N):
+    vbv += u[i] * v[i]
+    vv += v[i] * v[i]
+print(f"{math.sqrt(vbv / vv):.9f}")

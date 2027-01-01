@@ -1,0 +1,15 @@
+false [<Status.NEW: 'new'>, <Status.PAID: 'paid'>] shipped <paid>
+{<Status.NEW: 'new'>: [1], <Status.PAID: 'paid'>: [3], <Status.SENT: 'shipped'>: [2]}
+[1, 2] [2]
+2 TOP
+001      new|20  | MID |-
+002  shipped|30  | TOP |GIFT,EXPRESS
+003     paid|10  | LOW |-
+{"status": "shipped", "priority": 30, "all": ["new", "paid", "shipped"]}
+99 is not a valid Priority
+'lost' is not a valid Status
+true SHIPPED true 7.5 30
+60 5 true 8 new!
+PAID#4 donedone
+Size.SMALL 1000 true HUGE
+7 is not a valid Size

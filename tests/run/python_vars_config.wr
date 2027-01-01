@@ -1,0 +1,24 @@
+class Config:
+    def __init__(self, **kwargs):
+        self.debug = False
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+    def show(self):
+        for k in sorted(self.__dict__): print(k, "=", getattr(self, k))
+c = Config(host="localhost", port=80, debug=True)
+print(c.host, c.port + 1, c.debug)
+c.show()
+print(hasattr(c, "host"), hasattr(c, "nope"))
+try: print(c.nope)
+except AttributeError as e: print(e)
+c.port = 81
+print(c.port, vars(c))
+class Bunch:
+    def __init__(self, **kw): self.__dict__.update(kw)
+b = Bunch(a=1, b="x")
+b.c = [1, 2]
+print(b.a, b.b, b.c, len(vars(b)))
+class Obj: pass
+o = Obj()
+for i, n in enumerate(["p", "q"]): setattr(o, n, i)
+print(o.p, o.q, vars(o))

@@ -1,0 +1,22 @@
+def f(x): return x
+print(callable(f), callable(3))
+class Doubler:
+    def __init__(self, n):
+        self.n = n
+
+    def __call__(self, x):
+        return self.n * x
+
+    def plain(self):
+        return 1
+
+
+def run(action, value):
+    if callable(action):
+        return action(value)
+    return action
+
+
+d = Doubler(3)
+print(callable(d), callable(d.plain), callable(d.n), callable(Doubler), callable(lambda: 1), callable(None), callable("x"))
+print(run(d, 4), run(7, 4), run(lambda v: v * v, 5))

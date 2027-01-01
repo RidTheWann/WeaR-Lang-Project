@@ -1,0 +1,20 @@
+# a parameter `Iterator[T]` takes a generator, a list or a text from a list with values of any kind
+from typing import Iterator
+def nums():
+    for i in range(3):
+        print("make", i)
+        yield i
+def show(it: Iterator[int]):
+    for x in it:
+        print("show", x)
+        if x == 1: break
+def words(it: Iterator[str]) -> str: return "".join(w.upper() for w in it)
+mixed = [nums(), iter([1, 2]), "ab", 5]
+show(mixed[0]); print(list(mixed[0])); show(mixed[1]); print(words(mixed[2]))
+def half(it: Iterator[float]): return [x / 2 for x in it]
+print(half(iter([1.0, 3.0])))
+try: words(mixed[3])
+except TypeError as e: print("T", e)
+g = nums()
+box = {"g": g, "n": 1}
+show(box["g"]); print(next(g), next(box["g"], "end"))

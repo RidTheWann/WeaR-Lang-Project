@@ -1,0 +1,62 @@
+import errno, os, shutil, subprocess, sys
+from pathlib import Path
+
+# optional arguments
+os.makedirs("d/e")
+print(os.environ.get("NO_SUCH", None), os.getenv("NO_SUCH", None), os.getenv("NO_SUCH"), os.getenv("NO_SUCH", "x"))
+print({**os.environ, "EXTRA": "1"}["EXTRA"], {"EXTRA": "2", **os.environ}["EXTRA"])
+print(subprocess.run(("echo", "a", "b"), capture_output=True, text=True).stdout, end="")
+print(subprocess.run(["sh", "-c", "echo $EXTRA"], env={**os.environ, "EXTRA": "in env"}, capture_output=True, text=True).stdout, end="")
+
+# os.walk tells what it could not read
+seen: list[str] = []
+def problem(e: OSError):
+    seen.append(f"{type(e).__name__} {e.filename}")
+print(list(os.walk("nope", onerror=problem)), seen, list(os.walk("nope")))
+def stop(e: OSError):
+    raise e
+try:
+    for x in os.walk("nope", onerror=stop):
+        print(x)
+except FileNotFoundError as e:
+    print(e)
+
+# realpath
+os.symlink("loop2", "loop1")
+os.symlink("loop1", "loop2")
+os.symlink("d/e", "le")
+os.symlink("nope/x", "dead")
+here = os.path.realpath(".")
+def short(p: str) -> str:
+    return p.replace(here, "<here>")
+for p in ["le", "le/..", "le/../..", "dead", "nope/a/..", "loop1/x", "d//e/", ""]:
+    print(repr(p), short(os.path.realpath(p)))
+    try:
+        print("  strict", short(os.path.realpath(p, strict=True)))
+    except OSError as e:
+        print("  strict", type(e).__name__, e.errno, short(str(e.filename)))
+print(short(str(Path("le").resolve())), short(str(Path("nope/../le").resolve())))
+try:
+    Path("d/none/x").resolve(strict=True)
+except FileNotFoundError as e:
+    print(short(str(e)))
+
+print(errno.errorcode[2], errno.errorcode[errno.EEXIST], len(errno.errorcode) > 50, 0 in errno.errorcode)
+
+# streams
+Path("a.txt").write_text("one\ntwo\u00e9\n" * 3)
+with open("a.txt") as a, open("b.txt", "w") as b:
+    a.readline()
+    shutil.copyfileobj(a, b)
+print(Path("b.txt").read_text().splitlines())
+with open("a.txt", "rb") as a, open("c.txt", "wb") as b:
+    shutil.copyfileobj(a, b, 5)
+print(Path("c.txt").read_text() == Path("a.txt").read_text())
+with open("a.txt") as a:
+    shutil.copyfileobj(a, sys.stdout)
+
+# times before 1970
+for t in [(0.0, 0.0), (5.5, -1.25), (-2.0, -0.5), (1e9 + 0.125, 2e9 + 0.5)]:
+    os.utime("a.txt", t)
+    s = os.stat("a.txt")
+    print(s.st_atime, s.st_mtime)

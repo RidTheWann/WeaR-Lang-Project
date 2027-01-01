@@ -1,0 +1,74 @@
+# Values in the body of a class are computed once, where the class is defined; cached properties belong to each object.
+import itertools, time, math, random
+from dataclasses import dataclass, field
+from functools import cached_property, partial
+lim = 3
+n = 0
+def nid():
+    global n
+    n += 1
+    return n
+class D:
+    size = lim
+    double = size * 2
+    id = nid()
+    name = "x"
+    at = math.pi
+    row = [size, 1]
+    pair = (lim, "a")
+lim = 9
+print(D().size, D.size, D().double, D().id, D().id, D.id, D().row, D.row, D().pair)
+d = D(); d.size = 7; print(d.size, D().size)
+class E(D):
+    size = lim + 1
+    def show(self): return self.size, self.id
+print(E().show(), D().size)
+lim = 1
+print(E().size, E().double)
+@dataclass
+class Order:
+    qty: int
+    id: int = field(default_factory=itertools.count(1).__next__)
+    num: int = nid()
+    tags: list = field(default_factory=list)
+    extra: dict = field(default_factory=lambda: {"a": nid()})
+    lab: str = field(default="n" + str(nid()))
+print(Order(5), Order(6), Order(7).id)
+o = Order(1); o.tags.append(1); print(Order(2).tags, o.tags)
+@dataclass
+class Late(Order):
+    more: float = float(nid())
+print(Late(1), Late(2))
+class Node:
+    _ids = itertools.count()
+    names = iter(["a", "b", "c"])
+    def __init__(self) -> None:
+        self.id = next(self._ids)
+        self.name = next(self.names)
+print(Node().id, Node().id, Node().name)
+class P:
+    def __init__(self, n): self.n = n
+    @cached_property
+    def big(self):
+        print("calc")
+        return [self.n * 1000]
+p, q = P(2), P(3)
+print(p.big, q.big, p.big)
+p.big.append(1); print(p.big, q.big)
+class Q(P):
+    @cached_property
+    def big(self): return super().big + [1]
+print(Q(3).big, Q(4).big)
+class Shared:
+    pos = P(5)
+    def move(self): self.pos.n += 1
+a, b = Shared(), Shared(); a.move(); print(b.pos.n, Shared.pos.n)
+class Cfg:
+    LIMIT = 10
+    SIZE = LIMIT * 2
+    NAMES = ["a"] * LIMIT
+    COUNT = len(NAMES)
+    TABLE = {k: nid() for k in "ab"}
+    first = TABLE["a"]
+    def f(self, n=SIZE): return n + self.COUNT
+print(Cfg.SIZE, Cfg().COUNT, Cfg().f(), Cfg.first, Cfg().TABLE, Cfg.NAMES[0])

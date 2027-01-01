@@ -1,0 +1,114 @@
+ValueError: n must be at least one
+ValueError: r must be non-negative
+ValueError: r must be non-negative
+ValueError: r must be non-negative
+ValueError: Stop argument for islice() must be none or an integer: 0 <= x <= sys.maxsize.
+ValueError: Stop argument for islice() must be none or an integer: 0 <= x <= sys.maxsize.
+ValueError: Indices for islice() must be none or an integer: 0 <= x <= sys.maxsize.
+ValueError: Step for islice() must be a positive integer or none.
+3 6 9 6
+[1, 2, 3, 4] ['b', 'd', 'f'] ['a', 'b', 'c']
+[1, 3, 6] [10, 11, 13, 16] [2, 2, 2, 3]
+[] 2 1 2
+combinations
+get 0
+get 1
+made
+[(0, 1)]
+combinations r
+get 0
+get 1
+made
+[(0, 1)]
+product
+get 0
+get 1
+get 0
+get 1
+made
+[(0, 0), (0, 1), (1, 0), (1, 1)]
+chain
+made
+get 0
+get 0
+get 1
+[0, 0, 1]
+islice
+made
+get 0
+get 1
+[0, 1]
+islice step
+made
+get 0
+get 1
+get 2
+get 3
+get 4
+get 5
+[1, 4]
+batched
+made
+get 0
+get 1
+(0, 1)
+get 2
+[(2,)]
+pairwise
+made
+get 0
+get 1
+(0, 1)
+get 2
+[(1, 2)]
+zip_longest
+made
+get 0
+get 0
+get 1
+[(0, 0), (none, 1)]
+takewhile
+made
+get 0
+get 1
+[0]
+cycle
+made
+get 0
+get 1
+[0, 1, 0, 1, 0]
+groupby
+made
+get 0
+get 1
+get 2
+[(0, [0, 1]), (1, [2])]
+accumulate
+made
+get 0
+0
+get 1
+get 2
+[1, 3]
+compress
+made
+get 0
+get 1
+get 2
+[0, 1]
+zip
+get 0
+get 0
+0 0
+get 1
+tee
+made
+get 0
+0
+0
+get 1
+[1] [1]
+[(1, 2), (1, 3), (2, 3)]
+[(1, 2), (1, 3), (2, 3)]
+[(1, 1), (1, 2), (2, 1), (2, 2)]
+[(1, 2), (2, 1)]

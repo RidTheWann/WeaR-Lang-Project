@@ -1,0 +1,1247 @@
+# Python's `argparse`. The compiler gives every parser a class for its results: it reads the calls of
+# `add_argument` in the program and makes one field with a type for each argument
+# (`crates/wear-sema/src/argparse.rs`). The methods whose names start with `__` are what it calls.
+
+const SUPPRESS = "==SUPPRESS=="
+const OPTIONAL = "?"
+const ZERO_OR_MORE = "*"
+const ONE_OR_MORE = "+"
+const REMAINDER = "..."
+const PARSER = "A..."
+const BooleanOptionalAction = "boolean"
+
+# The base of the classes that hold the results.
+class Namespace:
+    # Names of the values, in the order of `print(args)`.
+    __order: list[str] = []
+
+    def __has(self, name: str) -> bool: return name in self.__order
+    def __contains__(self, name: str) -> bool: return name in self.__order
+    def __add_name(self, name: str):
+        if name not in self.__order:
+            self.__order.append(name)
+    # Defined by the compiler: the value of a field as `repr` shows it, or `str` if `plain`.
+    def __show(self, name: str, plain: bool) -> str: return ""
+    # vars(args)
+    def __dict(self) -> dict[str, _Shown]: return {name: _Shown(self.__show(name, false), self.__show(name, true)) for name in self.__order}
+    def __repr__(self) -> str:
+        return "Namespace(" + ", ".join([f"{name}={self.__show(name, false)}" for name in self.__order]) + ")"
+    def __eq__(self, o: Namespace) -> bool:
+        return sorted(self.__order) == sorted(o.__order) and all([self.__show(n, false) == o.__show(n, false) for n in self.__order])
+
+# A value of `vars(args)`: only its text is known.
+struct _Shown:
+    text: str
+    plain: str
+    def __repr__(self) -> str: return self.text
+    def __str__(self) -> str: return self.plain
+
+def _text(value, plain: bool) -> str: return str(value) if plain else repr(value)
+
+class ArgumentTypeError(Error):
+    pass
+
+class ArgumentError(Error):
+    argument_name: str?
+    def __init__(self, argument_name: str?, message: str):
+        self.argument_name = argument_name
+        self.__say(message if argument_name is none else f"argument {argument_name}: {message}")
+
+# `--help` and `--version` end the program, but only the parser can show them.
+class _Stop(Error):
+    version: str? = none
+
+class _Action:
+    option_strings: list[str]
+    dest: str
+    kind: str = "store"
+    # "" for one argument, a number, or one of the constants above.
+    nargs: str = ""
+    count: int = 0
+    metavar: list[str]? = none
+    help: str? = none
+    required: bool = false
+    deprecated: bool = false
+    version: str? = none
+    type_name: str = "str"
+    choices: list[str]? = none
+    default: str = "none"
+    const_text: str = "none"
+    # Without a value in the result unless the argument is given.
+    suppressed: bool = false
+    # Puts the default into the result, at the beginning or, when it has to be converted, at the end.
+    start: fn()? = none
+    late: fn(_Action)? = none
+    given: fn(_Action, list[str])? = none
+    # `nargs="?"` without an argument.
+    alone: fn()? = none
+    # The option as it was written.
+    used: str = ""
+    # Of subcommands: what they left over, and their lines in the help.
+    extras: list[str] = []
+    lines: list[_Action] = []
+
+    def is_hidden(self) -> bool:
+        h = self.help
+        return h is not none and h == SUPPRESS
+
+    def name(self) -> str?:
+        if len(self.option_strings) > 0:
+            return "/".join(self.option_strings)
+        m = self.metavar
+        if m is not none:
+            if len(m) == 1:
+                return m[0]
+            if self.nargs == "+" or self.nargs == "*" and len(m) == 2:
+                return f"{m[0]}[, {m[1]}]"
+            return ", ".join(m)
+        if self.dest != SUPPRESS:
+            return self.dest
+        c = self.choices
+        return none if c is none else "{" + ",".join(c) + "}"
+
+    def fail(self, message: str) -> ArgumentError: return ArgumentError(self.name(), message)
+
+# One heading of the help with its arguments.
+class _Section:
+    title: str?
+    description: str?
+    actions: list[_Action] = []
+
+class _Exclusive:
+    required: bool
+    actions: list[_Action] = []
+
+class _Preset:
+    start: fn()
+    text: str
+
+class _Box[N]:
+    result: N? = none
+
+# What a parser and its groups share.
+class _Registry:
+    prefix_chars: str
+    resolve: bool
+    suppress: bool
+    allow_abbrev: bool = true
+    actions: list[_Action] = []
+    options: dict[str, _Action] = {}
+    sections: list[_Section] = []
+    exclusive: list[_Exclusive] = []
+    presets: dict[str, _Preset] = {}
+    negative_options: bool = false
+
+    def add(self, a: _Action, section: _Section?, exclusive: _Exclusive?):
+        for s in list(a.option_strings):
+            if s in self.options:
+                old = self.options[s]
+                if not self.resolve:
+                    clash = [x for x in a.option_strings if x in self.options]
+                    raise a.fail("conflicting option string" + ("" if len(clash) == 1 else "s") + ": " + ", ".join(clash))
+                old.option_strings.remove(s)
+                del self.options[s]
+                if len(old.option_strings) == 0:
+                    self.actions.remove(old)
+                    for other in self.sections:
+                        if old in other.actions:
+                            other.actions.remove(old)
+        self.actions.append(a)
+        for s in a.option_strings:
+            self.options[s] = a
+            if _is_negative(s):
+                self.negative_options = true
+        if exclusive is not none:
+            if a.required:
+                raise ValueError("mutually exclusive arguments must be optional")
+            exclusive.actions.append(a)
+        if section is not none:
+            section.actions.append(a)
+        else:
+            self.sections[1 if len(a.option_strings) > 0 else 0].actions.append(a)
+
+    def positionals(self) -> list[_Action]: return [a for a in self.actions if len(a.option_strings) == 0]
+
+    # The options that `text` may mean; none if it is no option. An unknown option has no action.
+    def find_option(self, text: str) -> list[_Option]?:
+        if text == "" or text[0] not in self.prefix_chars:
+            return none
+        if text in self.options:
+            return [_Option(self.options[text], text, "", none)]
+        if len(text) == 1:
+            return none
+        head, sep, tail = text.partition("=")
+        value: str? = tail if sep != "" else none
+        if sep != "" and head in self.options:
+            return [_Option(self.options[head], head, sep, value)]
+        found: list[_Option] = []
+        if text[1] in self.prefix_chars:
+            if self.allow_abbrev:
+                for s, a in self.options.items():
+                    if s.startswith(head):
+                        found.append(_Option(a, s, sep, value))
+        else:
+            for s, a in self.options.items():
+                if s == text[:2]:
+                    found.append(_Option(a, s, "", text[2:]))
+                elif self.allow_abbrev and s.startswith(head):
+                    found.append(_Option(a, s, sep, value))
+        if len(found) > 0:
+            return found
+        if _is_negative(text) and not self.negative_options:
+            return none
+        if " " in text:
+            return none
+        return [_Option(none, text, "", none)]
+
+    # Fills `ns` and gives back the arguments that nothing takes.
+    def parse(self, ns: Namespace, args: list[str], prog: str) -> list[str]:
+        for a in self.actions:
+            if a.dest != SUPPRESS and not a.suppressed and not ns.__has(a.dest):
+                ns.__add_name(a.dest)
+                start = a.start
+                if start is not none:
+                    start()
+        for name, preset in self.presets.items():
+            if not ns.__has(name):
+                ns.__add_name(name)
+                preset.start()
+        run = _Run(self, ns, args, prog)
+        return run.all()
+
+struct _Option:
+    action: _Action?
+    text: str
+    sep: str
+    value: str?
+
+def _is_negative(s: str) -> bool:
+    if len(s) < 2 or s[0] != "-":
+        return false
+    whole, point, part = s[1:].partition(".")
+    if point == "":
+        return whole.isdigit()
+    return part.isdigit() and (whole == "" or whole.isdigit())
+
+# One pass over a command line.
+class _Run:
+    reg: _Registry
+    ns: Namespace
+    args: list[str]
+    prog: str
+    # One letter for each argument: O option, A argument, - for `--`.
+    pattern: str = ""
+    found: dict[int, list[_Option]] = {}
+    seen: list[_Action] = []
+    given: list[_Action] = []
+    left: list[_Action] = []
+    extras: list[str] = []
+    warned: list[str] = []
+
+    def all(self) -> list[str]:
+        var closed = false
+        for i, text in enumerate(self.args):
+            if closed:
+                self.pattern += "A"
+            elif text == "--":
+                self.pattern += "-"
+                closed = true
+            else:
+                options = self.reg.find_option(text)
+                if options is none:
+                    self.pattern += "A"
+                else:
+                    self.found[i] = options
+                    self.pattern += "O"
+        self.left = self.reg.positionals()
+        last = max(self.found.keys()) if len(self.found) > 0 else -1
+        var at = 0
+        while at <= last:
+            var option = at
+            while option not in self.found:
+                option += 1
+            if at != option:
+                after = self.positionals(at)
+                if after > at:
+                    at = after
+                    continue
+            if at not in self.found:
+                self.extras.extend(self.args[at:option])
+                at = option
+            at = self.optional(at)
+        self.extras.extend(self.args[self.positionals(at):])
+        self.finish()
+        return self.extras
+
+    def finish(self):
+        missing: list[str] = []
+        for a in self.reg.actions:
+            if a not in self.seen:
+                if a.required:
+                    missing.append(a.name() ?? "")
+                else:
+                    late = a.late
+                    if late is not none:
+                        late(a)
+        if len(missing) > 0:
+            raise ArgumentError(none, "the following arguments are required: " + ", ".join(missing))
+        for g in self.reg.exclusive:
+            if g.required and not any([a in self.given for a in g.actions]):
+                names = " ".join([a.name() ?? "" for a in g.actions if not a.is_hidden()])
+                raise ArgumentError(none, f"one of the arguments {names} is required")
+        for a in self.reg.actions:
+            self.extras.extend(a.extras)
+            a.extras = []
+
+    def warn(self, a: _Action, name: str, what: str):
+        if a.deprecated and name not in self.warned:
+            self.warned.append(name)
+            eprint(f"{self.prog}: warning: {what} '{name}' is deprecated")
+
+    def take(self, a: _Action, args: list[str]):
+        self.seen.append(a)
+        values = self.checked(a, args)
+        if a.kind == "help" or a.kind == "version":
+            self.alone(a, args)
+            raise _Stop("", a.version if a.kind == "version" else none)
+        if a.dest != SUPPRESS:
+            self.ns.__add_name(a.dest)
+        if a.nargs == "?" and len(args) == 0:
+            alone = a.alone
+            if alone is not none and len(a.option_strings) > 0:
+                alone()
+            elif len(a.option_strings) == 0:
+                late = a.late
+                if late is not none:
+                    late(a)
+        elif not (a.nargs == "*" and len(args) == 0 and len(a.option_strings) == 0):
+            given = a.given
+            if given is not none:
+                given(a, values)
+        # As in Python a value of the wrong kind is reported first.
+        self.alone(a, args)
+
+    def alone(self, a: _Action, args: list[str]):
+        if len(a.option_strings) == 0 and len(args) == 0: return
+        self.given.append(a)
+        for g in self.reg.exclusive:
+            if a in g.actions:
+                for other in g.actions:
+                    if other is not a and other in self.given:
+                        raise a.fail("not allowed with argument " + (other.name() ?? ""))
+
+    def checked(self, a: _Action, args: list[str]) -> list[str]:
+        choices = a.choices
+        if a.nargs == PARSER and choices is not none and args[0] not in choices:
+            raise a.fail(_bad_choice(args[0], choices))
+        return args
+
+    def optional(self, at: int) -> int:
+        options = self.found[at]
+        if len(options) > 1:
+            names = ", ".join([o.text for o in options])
+            raise ArgumentError(none, f"ambiguous option: {self.args[at]} could match {names}")
+        var a = options[0].action
+        var name = options[0].text
+        var sep = options[0].sep
+        var value = options[0].value
+        todo: list[(_Action, list[str], str)] = []
+        var stop = at + 1
+        while true:
+            if a is none:
+                self.extras.append(self.args[at])
+                return at + 1
+            if value is none:
+                n = self.count_for(a, self.pattern[at + 1:])
+                stop = at + 1 + n
+                todo.append((a, self.args[at + 1:stop], name))
+                break
+            n = self.count_for(a, "A")
+            if n == 0 and name[1] not in self.reg.prefix_chars and value != "":
+                if sep != "" or value[0] in self.reg.prefix_chars:
+                    raise a.fail(f"ignored explicit argument {repr(value)}")
+                todo.append((a, [], name))
+                name = name[0] + value[0]
+                if name not in self.reg.options:
+                    self.extras.append(name[0] + value)
+                    break
+                a = self.reg.options[name]
+                rest = value[1:]
+                sep = ""
+                if rest == "":
+                    value = none
+                elif rest[0] == "=":
+                    sep = "="
+                    value = rest[1:]
+                else:
+                    value = rest
+            elif n == 1:
+                todo.append((a, [value], name))
+                break
+            else:
+                raise a.fail(f"ignored explicit argument {repr(value)}")
+        for action, args, text in todo:
+            self.warn(action, text, "option")
+            action.used = text
+            self.take(action, args)
+        return stop
+
+    # How many arguments an option takes.
+    def count_for(self, a: _Action, pattern: str) -> int:
+        allowed = "AO" if a.nargs == REMAINDER or a.count > 0 else "A"
+        limit = a.count if a.count > 0 else (1 if a.nargs == "" or a.nargs == "?" else (0 if a.nargs == "0" else len(pattern)))
+        var n = 0
+        while n < limit and n < len(pattern) and pattern[n] in allowed:
+            n += 1
+        if a.nargs == "" and n == 0:
+            raise a.fail("expected one argument")
+        if a.nargs == "+" and n == 0:
+            raise a.fail("expected at least one argument")
+        if n < a.count:
+            raise a.fail(f"expected {a.count} argument" + ("" if a.count == 1 else "s"))
+        return n
+
+    # Gives the arguments from `start` on to as many positional arguments as possible.
+    def positionals(self, start: int) -> int:
+        pattern = self.pattern[start:]
+        counts = _share(self.left, pattern)
+        var at = start
+        for i, n in enumerate(counts):
+            a = self.left[i]
+            args = self.args[at:at + n]
+            if a.nargs == PARSER:
+                if self.pattern[at] == "-":
+                    args.remove("--")
+            elif a.nargs != REMAINDER and "-" in self.pattern[at:at + n]:
+                args.remove("--")
+            at += n
+            if len(args) > 0:
+                self.warn(a, a.dest, "argument")
+            self.take(a, args)
+        self.left = self.left[len(counts):]
+        return at
+
+# A part of a pattern: `least` to `most` letters of `allowed`.
+struct _Part:
+    allowed: str
+    least: int
+    most: int
+
+# Shares the letters among the first actions, like a regular expression with a group for each.
+def _share(actions: list[_Action], pattern: str) -> list[int]:
+    const many = 1000000000
+    for n in range(len(actions), 0, -1):
+        parts: list[_Part] = []
+        ends: list[int] = []
+        for a in actions[:n]:
+            if a.nargs == REMAINDER:
+                parts.append(_Part("AO-", 0, many))
+            elif a.nargs == "*" or a.nargs == PARSER or a.nargs == "+":
+                parts.append(_Part("-", 0, many))
+                if a.nargs != "*":
+                    parts.append(_Part("A", 1, 1))
+                parts.append(_Part("AO-" if a.nargs == PARSER else "A-", 0, many))
+            else:
+                for i in range(a.count if a.count > 0 else 1):
+                    parts.append(_Part("-", 0, many))
+                    parts.append(_Part("A", 0 if a.nargs == "?" else 1, 1))
+                parts.append(_Part("-", 0, many))
+            ends.append(len(parts))
+        stops = [0] * len(parts)
+        if not _fits(parts, 0, pattern, 0, stops):
+            continue
+        var counts: list[int] = []
+        var before = 0
+        for e in ends:
+            counts.append(stops[e - 1] - before)
+            before = stops[e - 1]
+        if before < len(pattern) and pattern[before] == "O":
+            while len(counts) > 0 and counts[-1] == 0:
+                counts.pop()
+        return counts
+    return []
+
+def _fits(parts: list[_Part], i: int, pattern: str, at: int, stops: list[int]) -> bool:
+    if i == len(parts):
+        return true
+    p = parts[i]
+    var n = 0
+    while n < p.most and at + n < len(pattern) and pattern[at + n] in p.allowed:
+        n += 1
+    while n >= p.least:
+        stops[i] = at + n
+        if _fits(parts, i + 1, pattern, at + n, stops):
+            return true
+        n -= 1
+    return false
+
+def _bad_choice(value: str, choices: list[str]) -> str:
+    return f"invalid choice: {repr(value)} (choose from {', '.join([repr(c) for c in choices])})"
+
+def _converted(a: _Action, text: str, convert):
+    try:
+        return convert(text)
+    except ArgumentTypeError as e:
+        raise a.fail(str(e))
+    except TypeError, ValueError:
+        raise a.fail(f"invalid {a.type_name} value: {repr(text)}")
+
+def _allowed(a: _Action, value, choices):
+    if choices is not none:
+        if value not in choices:
+            raise a.fail(_bad_choice(str(value), [str(c) for c in choices]))
+    return value
+
+# What `add_argument` becomes: `.preset(...)`, `.const(...)` and at last one of the other methods.
+class _Adder[N]:
+    action: _Action
+    box: _Box[N]
+
+    # default=
+    def preset(self, value, convert, set) -> _Adder[N]:
+        box = self.box
+        a = self.action
+        a.default = str(value)
+        a.suppressed = false
+        if value is str:
+            a.late = (a) => { set(box.result!, _converted(a, value, convert)) }
+        else:
+            a.start = () => { set(box.result!, value) }
+        return self
+
+    # The default was not in the program, so the help does not show it.
+    def implied(self) -> _Adder[N]:
+        self.action.default = "none"
+        return self
+
+    def suppressed(self) -> _Adder[N]:
+        self.action.suppressed = true
+        return self
+
+    # const= of `nargs="?"`
+    def const(self, value, set) -> _Adder[N]:
+        box = self.box
+        self.action.const_text = str(value)
+        self.action.alone = () => { set(box.result!, value) }
+        return self
+
+    def one(self, convert, choices, set) -> _Action:
+        box = self.box
+        self.__offer(choices)
+        self.action.given = (a, texts) => { set(box.result!, _allowed(a, _converted(a, texts[0], convert), choices)) }
+        return self.action
+
+    def many(self, convert, choices, set) -> _Action:
+        box = self.box
+        self.__offer(choices)
+        self.action.given = (a, texts) => {
+            values = [_converted(a, t, convert) for t in texts]
+            if a.nargs != REMAINDER:
+                for v in values:
+                    _allowed(a, v, choices)
+            set(box.result!, values)
+        }
+        return self.action
+
+    # An option without an argument.
+    def flag(self, set) -> _Action:
+        box = self.box
+        a = self.action
+        a.nargs = "0"
+        a.count = 0
+        a.given = (a, texts) => { set(box.result!) }
+        return a
+
+    # `--x` and `--no-x`
+    def boolean(self, set) -> _Action:
+        box = self.box
+        self.action.given = (a, texts) => { set(box.result!, not a.used.startswith("--no-")) }
+        return self.action
+
+    def __offer(self, choices):
+        if choices is not none:
+            self.action.choices = [str(c) for c in choices]
+
+# A parser or a group of arguments.
+class _Container[N]:
+    __reg: _Registry
+    __box: _Box[N]
+    __section: _Section? = none
+    __exclusive: _Exclusive? = none
+
+    # add_argument(...)
+    def __argument(self, names: list[str], dest: str, kind: str = "store", type_name: str = "str", nargs = none,
+            metavar = none, help: str? = none, required: bool = false, deprecated: bool = false, version: str? = none) -> _Adder[N]:
+        a = _Action([], dest)
+        a.kind = kind
+        a.type_name = type_name
+        a.help = "show program's version number and exit" if help is none and kind == "version" else help
+        a.version = version
+        a.deprecated = deprecated
+        a.suppressed = self.__reg.suppress
+        if nargs is none: pass
+        elif nargs is int:
+            a.count = nargs
+            a.nargs = str(nargs)
+        else: a.nargs = nargs
+        if metavar is none: pass
+        elif metavar is str: a.metavar = [metavar]
+        else: a.metavar = list(metavar)
+        if names[0] != "" and names[0][0] in self.__reg.prefix_chars:
+            for n in names:
+                if n[0] not in self.__reg.prefix_chars:
+                    raise ValueError(f"invalid option string {repr(n)}: must start with a character {repr(self.__reg.prefix_chars)}")
+            for n in names:
+                a.option_strings.append(n)
+                if kind == "boolean" and n.startswith("--"):
+                    a.option_strings.append("--no-" + n[2:])
+            a.required = required
+        else:
+            a.required = a.nargs not in ["?", "*", REMAINDER]
+        if dest in self.__reg.presets:
+            preset = self.__reg.presets[dest]
+            a.start = preset.start
+            a.default = preset.text
+        if kind != "store":
+            a.nargs = "0"
+        self.__reg.add(a, self.__section, self.__exclusive)
+        return _Adder(a, self.__box)
+
+    # One value of `set_defaults(...)`.
+    def __preset(self, name: str, value, set):
+        box = self.__box
+        start = () => { set(box.result!, value) }
+        self.__reg.presets[name] = _Preset(start, str(value))
+        for a in self.__reg.actions:
+            if a.dest == name:
+                a.start = start
+                a.late = none
+                a.default = str(value)
+        return self
+
+    def add_argument_group(self, title: str? = none, description: str? = none) -> _Group[N]:
+        g = _Group(self.__reg, self.__box)
+        s = _Section(title, description)
+        self.__reg.sections.append(s)
+        g.__section = s
+        return g
+
+    def add_mutually_exclusive_group(self, required: bool = false) -> _Group[N]:
+        g = _Group(self.__reg, self.__box)
+        e = _Exclusive(required)
+        self.__reg.exclusive.append(e)
+        g.__section = self.__section
+        g.__exclusive = e
+        return g
+
+class _Group[N](_Container[N]):
+    pass
+
+class ArgumentParser[N](_Container[N]):
+    prog: str
+    usage: str?
+    description: str?
+    epilog: str?
+    formatter_class: fn(str) -> HelpFormatter
+    fromfile_prefix_chars: str
+    exit_on_error: bool
+    __make: (fn() -> N)? = none
+    # The parsers in `parents` have results of their own; these closures lend them ours.
+    __links: list[fn()] = []
+
+    def __init__(self, prog: str? = none, usage: str? = none, description: str? = none, epilog: str? = none, parents: list[ArgumentParser[N]] = [],
+            formatter_class: fn(str) -> HelpFormatter = HelpFormatter, prefix_chars: str = "-", fromfile_prefix_chars: str = "",
+            argument_default: str? = none, conflict_handler: str = "error", add_help: bool = true, allow_abbrev: bool = true, exit_on_error: bool = true):
+        self.prog = prog ?? ""
+        self.usage = usage
+        self.description = description
+        self.epilog = epilog
+        self.formatter_class = formatter_class
+        self.fromfile_prefix_chars = fromfile_prefix_chars
+        self.exit_on_error = exit_on_error
+        self.__box = _Box()
+        self.__reg = _Registry(prefix_chars, conflict_handler == "resolve", argument_default is not none)
+        self.__reg.allow_abbrev = allow_abbrev
+        self.__reg.sections = [_Section("positional arguments", none), _Section("options", none)]
+        if add_help:
+            c = "-" if "-" in prefix_chars else prefix_chars[0]
+            self.__argument([c + "h", c + c + "help"], SUPPRESS, "help", help="show this help message and exit")
+        for p in parents:
+            self.__adopt(p)
+
+    def __adopt(self, p: ArgumentParser[N]):
+        mine = self.__box
+        theirs = p.__box
+        self.__links.append(() => { theirs.result = mine.result })
+        self.__links.extend(p.__links)
+        reg = p.__reg
+        homes: list[_Section?] = []
+        for i, s in enumerate(reg.sections):
+            var home: _Section? = none
+            if i > 1:
+                for own in self.__reg.sections:
+                    if own.title == s.title:
+                        home = own
+                if home is none:
+                    home = _Section(s.title, s.description)
+                    self.__reg.sections.append(home!)
+            homes.append(home)
+        copies: list[_Exclusive] = []
+        for e in reg.exclusive:
+            copies.append(_Exclusive(e.required))
+            self.__reg.exclusive.append(copies[-1])
+        for a in reg.actions:
+            var home: _Section? = none
+            for i, s in enumerate(reg.sections):
+                if a in s.actions:
+                    home = homes[i]
+            var exclusive: _Exclusive? = none
+            for i, e in enumerate(reg.exclusive):
+                if a in e.actions:
+                    exclusive = copies[i]
+            self.__reg.add(a, home, exclusive)
+        for name, preset in reg.presets.items():
+            self.__reg.presets[name] = preset
+
+    # add_subparsers(...); `set` stores the name of the chosen command.
+    def __subparsers(self, set, dest: str = SUPPRESS, title: str? = none, description: str? = none, prog: str? = none,
+            required: bool = false, help: str? = none, metavar: str? = none) -> _SubParsers[N]:
+        if any([a.kind == "parsers" for a in self.__reg.actions]):
+            raise ArgumentError(none, "cannot have multiple subparser arguments")
+        a = _Action([], dest)
+        a.kind = "parsers"
+        a.nargs = PARSER
+        a.required = required
+        a.help = help
+        a.choices = []
+        a.metavar = none if metavar is none else [metavar!]
+        var section: _Section? = none
+        if title is not none or description is not none:
+            section = _Section(title ?? "subcommands", description)
+            self.__reg.sections.append(section!)
+        var shown = prog ?? ""
+        if prog is none:
+            f = self.__formatter()
+            f.add_usage(self.usage, self.__reg.positionals(), self.__reg.exclusive, "")
+            shown = f.format_help().strip()
+        self.__reg.add(a, section, none)
+        parsers: dict[str, ArgumentParser[N]] = {}
+        box = self.__box
+        a.given = (a, texts) => {
+            set(box.result!, texts[0])
+            a.extras = parsers[texts[0]].__continue(texts[1:])
+        }
+        return _SubParsers(a, box, parsers, shown, self.exit_on_error)
+
+    # Lets this parser work for the parser of the subcommands before it.
+    def __share(self, box: _Box[N]):
+        mine = self.__box
+        self.__links.insert(0, () => { mine.result = box.result })
+
+    def __continue(self, args: list[str]) -> list[str]:
+        for link in self.__links:
+            link()
+        ns = self.__box.result!
+        before = ns.__order
+        # The defaults of a subcommand count more than what is there already.
+        ns.__order = []
+        extras = self.__parse(ns, args)
+        for name in ns.__order:
+            if name not in before:
+                before.append(name)
+        ns.__order = before
+        self.__box.result = none
+        return extras
+
+    def __parse(self, ns: N, args: list[str]) -> list[str]:
+        try:
+            return self.__reg.parse(ns, self.__from_files(args), self.prog)
+        except _Stop as e:
+            v = e.version
+            if v is none:
+                self.print_help()
+            else:
+                f = self.__formatter()
+                f.add_text(v)
+                print(f.format_help(), end="")
+            self.exit(0)
+        except ArgumentError as e:
+            if not self.exit_on_error:
+                raise
+            self.error(str(e))
+        return []
+
+    def __from_files(self, args: list[str]) -> list[str]:
+        if self.fromfile_prefix_chars == "":
+            return args
+        out: list[str] = []
+        for a in args:
+            if a == "" or a[0] not in self.fromfile_prefix_chars:
+                out.append(a)
+                continue
+            text = __read_file(a[1:])
+            if text is none:
+                raise ArgumentError(none, f"[Errno 2] No such file or directory: {repr(a[1:])}")
+            out.extend(self.__from_files(text.splitlines()))
+        return out
+
+    # The result, and the arguments that no `add_argument` describes.
+    def parse_known_args(self, args: list[str]? = none) -> (N, list[str]):
+        make = self.__make!
+        ns = make()
+        self.__box.result = ns
+        for link in self.__links:
+            link()
+        extras = self.__parse(ns, args ?? __args())
+        self.__box.result = none
+        return (ns, extras)
+
+    def parse_args(self, args: list[str]? = none) -> N:
+        ns, extras = self.parse_known_args(args)
+        if len(extras) > 0:
+            message = "unrecognized arguments: " + " ".join(extras)
+            if not self.exit_on_error:
+                raise ArgumentError(none, message)
+            self.error(message)
+        return ns
+
+    def __formatter(self) -> HelpFormatter:
+        make = self.formatter_class
+        return make(self.prog)
+
+    def format_usage(self) -> str:
+        f = self.__formatter()
+        f.add_usage(self.usage, self.__reg.actions, self.__reg.exclusive, "usage: ")
+        return f.format_help()
+
+    def format_help(self) -> str:
+        f = self.__formatter()
+        f.add_usage(self.usage, self.__reg.actions, self.__reg.exclusive, "usage: ")
+        f.add_text(self.description)
+        f.measure(self.__reg.sections)
+        for s in self.__reg.sections:
+            f.add_section(s)
+        f.add_text(self.epilog)
+        return f.format_help()
+
+    def print_usage(self): print(self.format_usage(), end="")
+    def print_help(self): print(self.format_help(), end="")
+
+    def exit(self, status: int = 0, message: str? = none):
+        if message is not none:
+            eprint(message, end="")
+        raise SystemExit(status)
+
+    # Shows the usage and the message and ends the program with status 2.
+    def error(self, message: str):
+        eprint(self.format_usage(), end="")
+        self.exit(2, f"{self.prog}: error: {message}\n")
+
+class _SubParsers[N]:
+    __action: _Action
+    __box: _Box[N]
+    __parsers: dict[str, ArgumentParser[N]]
+    __prog: str
+    __exits: bool
+
+    def add_parser(self, name: str, help: str? = none, aliases: list[str] = [], prog: str? = none, usage: str? = none, description: str? = none,
+            epilog: str? = none, parents: list[ArgumentParser[N]] = [], formatter_class: fn(str) -> HelpFormatter = HelpFormatter,
+            prefix_chars: str = "-", argument_default: str? = none, conflict_handler: str = "error", add_help: bool = true,
+            allow_abbrev: bool = true, exit_on_error: bool = true, deprecated: bool = false) -> ArgumentParser[N]:
+        for n in [name, *aliases]:
+            if n in self.__parsers:
+                raise ArgumentError(self.__action.name(), f"conflicting subparser{' alias' if n != name else ''}: {n}")
+        p = ArgumentParser(prog ?? self.__prog + " " + name, usage, description, epilog, parents, formatter_class, prefix_chars, "",
+            argument_default, conflict_handler, add_help, allow_abbrev, exit_on_error)
+        p.__share(self.__box)
+        for n in [name, *aliases]:
+            self.__parsers[n] = p
+            self.__action.choices!.append(n)
+        if help is not none:
+            line = _Action([], name + (" (" + ", ".join(aliases) + ")" if len(aliases) > 0 else ""))
+            line.help = help
+            self.__action.lines.append(line)
+        return p
+
+    @property
+    def required(self) -> bool: return self.__action.required
+    @required.setter
+    def required(self, value: bool): self.__action.required = value
+
+# Makes a new parser ready: `make` creates an empty result.
+def _ready(p, make, program: str):
+    p.__make = make
+    if p.prog == "":
+        p.prog = program
+    return p
+
+# The first values of fields whose type is known only from a function or a value: with `kept` the
+# field holds a tuple, so that a missing value differs from none.
+def _of[T](convert: fn(str) -> T) -> T?: return none
+def _of_list[T](convert: fn(str) -> T) -> list[T]?: return none
+def _of_lists[T](convert: fn(str) -> T) -> list[list[T]]?: return none
+def _of_kept[T](convert: fn(str) -> T) -> (T,)?: return none
+def _of_kept_list[T](convert: fn(str) -> T) -> (list[T],)?: return none
+def _of_kept_lists[T](convert: fn(str) -> T) -> (list[list[T]],)?: return none
+def _like[T](value: fn() -> T) -> T?: return none
+def _like_list[T](value: fn() -> T) -> list[T]?: return none
+def _like_kept[T](value: fn() -> T) -> (T,)?: return none
+def _like_kept_list[T](value: fn() -> T) -> (list[T],)?: return none
+
+# The field of `func=` when some of the functions give a value and some do not.
+def _like_mixed[A, R](value: fn() -> fn(A) -> R) -> (fn(A) -> R?)?: return none
+def _like_kept_mixed[A, R](value: fn() -> fn(A) -> R) -> ((fn(A) -> R?),)?: return none
+
+# argparse.Namespace(a=1, b="x")
+def _filled(ns, names: list[str], fill):
+    for n in names: ns.__add_name(n)
+    fill(ns)
+    return ns
+
+class FileType:
+    __mode: str
+    def __init__(self, mode: str = "r", bufsize: int = -1, encoding: str? = none, errors: str? = none):
+        self.__mode = mode
+    def __call__(self, path: str) -> File:
+        try:
+            return open(path, self.__mode)
+        except IOError as e:
+            raise ArgumentTypeError(f"can't open '{path}': {e}")
+
+# -------------------------------------------------------------------- help
+
+# The text of `--help`. `formatter_class=argparse.RawTextHelpFormatter` takes one of the functions below.
+class HelpFormatter:
+    __prog: str
+    __width: int
+    __position: int
+    # Description and epilog, and also the help of the arguments, keep their line ends.
+    __raw: bool = false
+    __raw_help: bool = false
+    __defaults: bool = false
+    __types: bool = false
+    __indent: int = 0
+    __longest: int = 0
+    __text: str = ""
+
+    def __init__(self, prog: str, indent_increment: int = 2, max_help_position: int = 24, width: int? = none):
+        self.__prog = prog
+        self.__width = width ?? (__env("COLUMNS") ?? "80").to_int() ?? 80
+        if width is none:
+            self.__width -= 2
+        self.__position = min(max_help_position, max(self.__width - 20, indent_increment * 2))
+
+    def __mode(self, raw: bool, raw_help: bool, defaults: bool, types: bool) -> HelpFormatter:
+        self.__raw = raw
+        self.__raw_help = raw_help
+        self.__defaults = defaults
+        self.__types = types
+        return self
+
+    def format_help(self) -> str:
+        var text = self.__text
+        while "\n\n\n" in text:
+            text = text.replace("\n\n\n", "\n\n")
+        text = text.strip("\n")
+        return "" if text == "" else text + "\n"
+
+    def add_text(self, text: str?):
+        if text is none or text == SUPPRESS:
+            return
+        shown = text.replace("%(prog)s", self.__prog).replace("%%", "%") if "%(prog)" in text else text
+        width = max(self.__width - self.__indent, 11)
+        pad = " " * self.__indent
+        if self.__raw:
+            self.__text += "".join([pad + line for line in _lines(shown)])
+        else:
+            self.__text += "\n".join([pad + line for line in _wrap(shown, max(width - self.__indent, 1))])
+        self.__text += "\n\n"
+
+    def add_section(self, s: _Section):
+        actions = [a for a in s.actions if not a.is_hidden()]
+        d = s.description
+        if len(actions) == 0 and (d is none or d == ""):
+            return
+        before = self.__text
+        self.__text = ""
+        self.__indent = 2
+        self.add_text(d)
+        for a in actions:
+            self.__text += self.__line(a)
+        self.__indent = 0
+        title = s.title
+        head = "\n" + title + ":\n" if title is not none and title != SUPPRESS else "\n"
+        self.__text = before + head + self.__text + "\n"
+
+    def __measure(self, a: _Action, indent: int):
+        self.__longest = max(self.__longest, len(self.__invocation(a)) + indent)
+        for line in a.lines:
+            self.__measure(line, indent + 2)
+
+    def measure(self, sections: list[_Section]):
+        for s in sections:
+            for a in s.actions:
+                if not a.is_hidden():
+                    self.__measure(a, 2)
+
+    def __line(self, a: _Action) -> str:
+        position = min(self.__longest + 2, self.__position)
+        width = max(self.__width - position, 11)
+        room = position - self.__indent - 2
+        head = self.__invocation(a)
+        help = self.__help(a)
+        var out = " " * self.__indent + head
+        if help.strip() == "":
+            out += "\n" if a.help is none or a.help == "" or len(head) > room else " " * (room - len(head)) + "  \n"
+        else:
+            var first = position
+            if len(head) <= room:
+                out += " " * (room - len(head)) + "  "
+                first = 0
+            else:
+                out += "\n"
+            lines = help.splitlines() if self.__raw_help else _wrap(help, width)
+            for i, line in enumerate(lines):
+                out += " " * (first if i == 0 else position) + line + "\n"
+        self.__indent += 2
+        for line in a.lines:
+            out += self.__line(line)
+        self.__indent -= 2
+        return out
+
+    def __help(self, a: _Action) -> str:
+        var text = a.help ?? ""
+        if self.__defaults and "%(default)" not in text and not a.required and not a.suppressed and a.dest != SUPPRESS and a.kind != "parsers":
+            if len(a.option_strings) > 0 or a.nargs == "?" or a.nargs == "*":
+                if text.strip() != "":
+                    text += " (default: %(default)s)"
+        if "%" not in text:
+            return text
+        values = {"default": a.default, "prog": self.__prog, "dest": a.dest, "type": a.type_name, "const": a.const_text,
+            "choices": ", ".join(a.choices ?? []), "metavar": ", ".join(a.metavar ?? ["none"]), "nargs": a.nargs if a.nargs != "" else "none",
+            "required": str(a.required), "option_strings": repr(a.option_strings), "help": a.help ?? "none"}
+        return _fill_in(text, values)
+
+    def __default_name(self, a: _Action) -> str:
+        if self.__types and a.kind == "store":
+            return a.type_name
+        return a.dest.upper() if len(a.option_strings) > 0 else a.dest
+
+    # The placeholder for the arguments, `n` times.
+    def __metavar(self, a: _Action, n: int) -> list[str]:
+        m = a.metavar
+        c = a.choices
+        if m is not none and len(m) > 1:
+            return m
+        one = m[0] if m is not none and len(m) == 1 else ("{" + ",".join(c) + "}" if c is not none else self.__default_name(a))
+        return [one] * n
+
+    def __arguments(self, a: _Action) -> str:
+        if a.nargs == "?": return "[" + self.__metavar(a, 1)[0] + "]"
+        if a.nargs == "*":
+            m = self.__metavar(a, 1)
+            return f"[{m[0]} [{m[1]} ...]]" if len(m) == 2 else f"[{m[0]} ...]"
+        if a.nargs == "+":
+            m = self.__metavar(a, 2)
+            return f"{m[0]} [{m[1]} ...]"
+        if a.nargs == REMAINDER: return "..."
+        if a.nargs == PARSER: return self.__metavar(a, 1)[0] + " ..."
+        if a.count > 0: return " ".join(self.__metavar(a, a.count))
+        return self.__metavar(a, 1)[0]
+
+    def __invocation(self, a: _Action) -> str:
+        if len(a.option_strings) == 0:
+            return " ".join(self.__metavar(a, 1))
+        names = ", ".join(a.option_strings)
+        return names if a.nargs == "0" else names + " " + self.__arguments(a)
+
+    def add_usage(self, usage: str?, actions: list[_Action], exclusive: list[_Exclusive], prefix: str):
+        if usage is not none:
+            if usage != SUPPRESS:
+                self.__text += prefix + usage.replace("%(prog)s", self.__prog).replace("%%", "%") + "\n\n"
+            return
+        optionals = [a for a in actions if len(a.option_strings) > 0]
+        ordered = optionals + [a for a in actions if len(a.option_strings) == 0]
+        parts, split = self.__usage_parts(ordered, exclusive, len(optionals))
+        var text = " ".join([self.__prog] + parts)
+        if len(prefix) + len(text) > self.__width:
+            short = float(len(prefix) + len(self.__prog)) <= 0.75 * float(self.__width)
+            pad = " " * (len(prefix) + (len(self.__prog) + 1 if short else 0))
+            var lines: list[str] = []
+            if short:
+                if split > 0:
+                    lines = self.__usage_lines([self.__prog] + parts[:split], pad, prefix)
+                    lines.extend(self.__usage_lines(parts[split:], pad, ""))
+                elif len(parts) > 0:
+                    lines = self.__usage_lines([self.__prog] + parts, pad, prefix)
+                else:
+                    lines = [self.__prog]
+            else:
+                lines = self.__usage_lines(parts, pad, "")
+                if len(lines) > 1:
+                    lines = self.__usage_lines(parts[:split], pad, "") + self.__usage_lines(parts[split:], pad, "")
+                lines.insert(0, self.__prog)
+            text = "\n".join(lines)
+        self.__text += prefix + text + "\n\n"
+
+    # `prefix`: the first line starts behind it, without the blanks of `pad`.
+    def __usage_lines(self, parts: list[str], pad: str, prefix: str) -> list[str]:
+        lines: list[str] = []
+        var line: list[str] = []
+        var length = (len(prefix) if prefix != "" else len(pad)) - 1
+        for part in parts:
+            if length + 1 + len(part) > self.__width and len(line) > 0:
+                lines.append(pad + " ".join(line))
+                line = []
+                length = len(pad) - 1
+            line.append(part)
+            length += len(part) + 1
+        if len(line) > 0:
+            lines.append(pad + " ".join(line))
+        if prefix != "":
+            lines[0] = lines[0][len(pad):]
+        return lines
+
+    # The parts of the usage and how many of them are options.
+    def __usage_parts(self, actions: list[_Action], exclusive: list[_Exclusive], options: int) -> (list[str], int):
+        # Groups whose arguments stand side by side are shown as `[-a | -b]`.
+        spans: list[(int, _Exclusive)] = []
+        grouped: list[_Action] = []
+        for g in exclusive:
+            if len(g.actions) == 0:
+                raise ValueError("a mutually exclusive group has no arguments")
+            if all([a.is_hidden() for a in g.actions]):
+                continue
+            if g.actions[0] in actions:
+                start = actions.index(g.actions[0])
+                if actions[start:start + len(g.actions)] == g.actions:
+                    spans.append((start, g))
+                    grouped.extend(g.actions)
+        parts: list[str] = []
+        for a in actions:
+            var part = ""
+            if a.is_hidden():
+                part = ""
+            elif len(a.option_strings) == 0:
+                part = self.__arguments(a)
+                if a in grouped and part[0] == "[" and part[-1] == "]":
+                    part = part[1:-1]
+            else:
+                if a.kind == "boolean":
+                    part = " | ".join(a.option_strings)
+                elif a.nargs == "0":
+                    part = a.option_strings[0]
+                else:
+                    part = a.option_strings[0] + " " + self.__arguments(a)
+                if not a.required and a not in grouped:
+                    part = "[" + part + "]"
+            parts.append(part)
+        for start, g in spans:
+            shown = [p for p in parts[start:start + len(g.actions)] if p != ""]
+            n = len(shown)
+            left, right = ("(", ")") if n > 1 else ("", "")
+            shown[0] = (left if g.required else "[") + shown[0]
+            shown[-1] += right if g.required else "]"
+            for i in range(len(g.actions)):
+                parts[start + i] = (shown[i] + (" |" if i < n - 1 else "")) if i < n else ""
+        return ([p for p in parts if p != ""], len([p for p in parts[:options] if p != ""]))
+
+def RawDescriptionHelpFormatter(prog: str, indent_increment: int = 2, max_help_position: int = 24, width: int? = none) -> HelpFormatter:
+    return HelpFormatter(prog, indent_increment, max_help_position, width).__mode(true, false, false, false)
+def RawTextHelpFormatter(prog: str, indent_increment: int = 2, max_help_position: int = 24, width: int? = none) -> HelpFormatter:
+    return HelpFormatter(prog, indent_increment, max_help_position, width).__mode(true, true, false, false)
+def ArgumentDefaultsHelpFormatter(prog: str, indent_increment: int = 2, max_help_position: int = 24, width: int? = none) -> HelpFormatter:
+    return HelpFormatter(prog, indent_increment, max_help_position, width).__mode(false, false, true, false)
+def MetavarTypeHelpFormatter(prog: str, indent_increment: int = 2, max_help_position: int = 24, width: int? = none) -> HelpFormatter:
+    return HelpFormatter(prog, indent_increment, max_help_position, width).__mode(false, false, false, true)
+
+# The lines with their line ends.
+def _lines(text: str) -> list[str]:
+    parts = text.split("\n")
+    return [p + "\n" for p in parts[:-1]] + ([parts[-1]] if parts[-1] != "" else [])
+
+# `%(name)s` with the values.
+def _fill_in(text: str, values: dict[str, str]) -> str:
+    var out = ""
+    var i = 0
+    while i < len(text):
+        c = text[i]
+        i += 1
+        if c != "%" or i == len(text):
+            out += c
+        elif text[i] == "%":
+            out += "%"
+            i += 1
+        elif text[i] == "(":
+            end = text.find(")", i)
+            name = text[i + 1:end] if end > 0 else ""
+            if end + 1 >= len(text) or name not in values:
+                raise KeyError(name)
+            var stop = end + 1
+            while stop < len(text) - 1 and not text[stop].isalpha():
+                stop += 1
+            spec = text[end + 1:stop]
+            value = values[name]
+            kind = text[stop]
+            if kind == "r": out += repr(value)
+            elif spec != "" and kind != "s": out += format(float(value), spec.replace("-", "<") + kind)
+            else: out += value
+            i = stop + 1
+        else:
+            out += c
+    return out
+
+def _is_word(c: str) -> bool: return c.isalnum() or c == "_"
+
+# Where a word may be broken: behind the hyphens inside it, and around `--` between words.
+def _pieces(word: str) -> list[str]:
+    n = len(word)
+    out: list[str] = []
+    var start = 0
+    for i in range(1, n):
+        if word[i] == "-" and word[i - 1] != "-" and i + 1 < n and word[i + 1] == "-":
+            var end = i
+            while end < n and word[end] == "-":
+                end += 1
+            if end < n and _is_word(word[end]) and (_is_word(word[i - 1]) or word[i - 1] in "!\"'&.,?"):
+                if start < i:
+                    out.append(word[start:i])
+                out.append(word[i:end])
+                start = end
+        elif word[i - 1] == "-" and word[i] != "-" and i - 1 > start and i >= 3:
+            before = word[i - 2].isalpha() and (word[i - 3].isalpha() or word[i - 3] == "-" and i >= 4 and word[i - 4].isalpha())
+            after = word[i].isalpha() and (i + 1 < n and word[i + 1].isalpha() or i + 2 < n and word[i + 1] == "-" and word[i + 2].isalpha())
+            if before and after:
+                out.append(word[start:i])
+                start = i
+    if start < n:
+        out.append(word[start:])
+    return out
+
+def _wrap(text: str, width: int) -> list[str]:
+    lines: list[str] = []
+    var line = ""
+    for word in text.split():
+        for i, piece in enumerate(_pieces(word)):
+            var rest = piece
+            gap = " " if i == 0 and line != "" else ""
+            if len(line) + len(gap) + len(rest) <= width:
+                line += gap + rest
+                continue
+            if len(rest) > width and len(line) + len(gap) < width:
+                room = width - len(line) - len(gap)
+                hyphen = rest[:room].rfind("-")
+                cut = hyphen + 1 if hyphen > 0 and rest[:hyphen].strip("-") != "" else room
+                line += gap + rest[:cut]
+                rest = rest[cut:]
+            if line != "":
+                lines.append(line)
+            while len(rest) > width:
+                hyphen = rest[:width].rfind("-")
+                cut = hyphen + 1 if hyphen > 0 and rest[:hyphen].strip("-") != "" else width
+                lines.append(rest[:cut])
+                rest = rest[cut:]
+            line = rest
+    if line != "":
+        lines.append(line)
+    return lines

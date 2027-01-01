@@ -1,0 +1,24 @@
+class Base:
+    def __repr__(self):
+        inner = ", ".join(f"{k}={v!r}" for k, v in vars(self).items())
+        return f"{type(self).__name__}({inner})"
+    def __eq__(self, o):
+        return type(self) is type(o) and self.__dict__ == o.__dict__
+class P(Base):
+    def __init__(self, x, y): self.x = x; self.y = y
+class Q(Base):
+    def __init__(self, name): self.name = name; self.tags = ["a"]; self.pos = None
+print(P(1, 2), Q("bo"))
+print(P(1, 2) == P(1, 2), P(1, 2) == P(1, 3))
+p = P(3, 4)
+print(vars(p), p.__dict__, sorted(vars(p)), "x" in p.__dict__, "z" in vars(p))
+for n in ("x", "y"):
+    print(n, getattr(p, n))
+setattr(p, "x" if p.y else "y", 10)
+print(p.x, p)
+for k, v in {"x": 7, "y": 8}.items(): setattr(p, k, v)
+print(p, hasattr(p, "x" + ""), hasattr(p, "q" + ""), getattr(p, "q" + "", "none here"))
+try: getattr(p, "zz" + "")
+except AttributeError as e: print("AttributeError:", e)
+p.__dict__.update({"x": 1})
+print(p)

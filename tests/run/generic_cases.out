@@ -1,0 +1,18 @@
+ok 2
+err 5 is odd Err(error='5 is odd')
+err none
+ok n
+ok nn
+int 4
+int 5
+0.75     3|
+1.5
+must be real number, not NoneType
+%d format: a real number is required, not NoneType
+[1, 2] {'a': 1} true
+true false true false
+true false true false
+none
+int 1
+none
+other a

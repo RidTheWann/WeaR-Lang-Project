@@ -1,0 +1,13 @@
+('a', 2) ('a', 2) E1('a', 2)
+('bad', 5, [1]) ('bad', 5, [1]) 5 ValueError('bad', 5, [1])
+bad 5 [1]
+('x',) x 1
+('no', 7) 7 ('no', 7) 8 Coded('no', 7)
+(2, 1) ('a',)
+('k', 3) KeyError('k', 3) ('k', 3)
+[ValueError('a'), ValueError('a', 1), E1(), E1('x', [1, 2], none)] ['a', "('a', 1)", '', "('x', [1, 2], none)"] [1, 2, 0, 3]
+5
+need 5, have 1 4 NotEnough
+('bad node', Node(3)) Node(3) 3
+too big: 3 6
+z

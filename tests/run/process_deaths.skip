@@ -1,0 +1,2 @@
+js wasm: only processes of their own can die
+windows macos: the processes are counted in /proc

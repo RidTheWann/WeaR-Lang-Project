@@ -1,0 +1,14 @@
+namespace(x=1, name='a', tags=['q']) 1 A ['q']
+namespace(x=6, name='b', tags=['q', 'r']) true true
+namespace(x=1.5, name='float') 3.0
+namespace(width=80, height=24, title='hi') 1920
+namespace()
+15 3.0 namespace(w=5, h=3)
+   Ani 25
+  Budi 30
+[namespace(name='Ani', age=25), namespace(name='Budi', age=30)]
+1 false
+0 true
+11 namespace(pos=namespace(x=9, y=2), n=none)
+{'a': 1, 'b': 2} 1 2 true ['a', 'b'] none 5 {'a': 1, 'b': 2}
+{'a': 1, 'b': 2, 'c': 3} [1, 2, 3]

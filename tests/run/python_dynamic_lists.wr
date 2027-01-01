@@ -1,0 +1,71 @@
+# fields, stacks, nested data
+class Node:
+    def __init__(self, value):
+        self.value = value
+        self.next = None
+
+class Stack:
+    def __init__(self):
+        self.items = []
+    def push(self, x):
+        self.items.append(x)
+    def pop(self):
+        return self.items.pop()
+    def __len__(self):
+        return len(self.items)
+
+s = Stack()
+s.push(1)
+s.push("two")
+s.push(3.5)
+s.push([1, 2])
+while len(s) > 0:
+    x = s.pop()
+    print(x, isinstance(x, str))
+
+def evaluate(tokens):
+    st = []
+    for t in tokens:
+        if t in "+-*/":
+            b, a = st.pop(), st.pop()
+            if t == "+": st.append(a + b)
+            elif t == "-": st.append(a - b)
+            else: st.append(a * b)
+        else:
+            st.append(int(t))
+    return st[0]
+print(evaluate("3 4 + 2 *".split()))
+
+def flatten(xs):
+    out = []
+    for x in xs:
+        if isinstance(x, list):
+            out.extend(flatten(x))
+        else:
+            out.append(x)
+    return out
+print(flatten([1, [2, [3, 4]], [[5]], 6]))
+nested = [1, [2, 3], [4, [5, 6]]]
+def depth(x):
+    if not isinstance(x, list):
+        return 0
+    return 1 + max((depth(y) for y in x), default=0)
+print(depth(nested))
+def total(x):
+    if isinstance(x, list):
+        return sum(total(y) for y in x)
+    return x
+print(total(nested))
+
+import json
+a = {"p": (1, 2), "n": "x"}
+print(a)
+t = (1, 2)
+b = [t, "x", (1,), ()]
+print(b)
+print(json.dumps(b))
+
+row = ("Budi", 20)
+print([(lambda: x) for x in row][1]())
+print(set(row) == {20, "Budi"})
+print({x: 1 for x in row})

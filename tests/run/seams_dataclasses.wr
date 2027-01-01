@@ -1,0 +1,85 @@
+# Data classes with inheritance, order, frozen keys, post init, nested copies and generics.
+from dataclasses import dataclass, field, replace, asdict, astuple
+from typing import Optional, Iterable
+from functools import total_ordering, reduce
+import json
+
+@dataclass(frozen=True, order=True)
+class Money:
+    cents: int
+    currency: str = "EUR"
+    def __post_init__(self):
+        if self.cents < 0:
+            raise ValueError(f"negative: {self.cents}")
+    def __add__(self, other: "Money") -> "Money":
+        return replace(self, cents=self.cents + other.cents)
+    def __str__(self) -> str:
+        return f"{self.cents // 100}.{self.cents % 100:02} {self.currency}"
+
+@dataclass
+class Animal:
+    name: str
+    legs: int = 4
+    def speak(self) -> str: return f"{self.name} on {self.legs}"
+
+@dataclass
+class Bird(Animal):
+    legs: int = 2
+    songs: list[str] = field(default_factory=lambda: ["tweet"])
+    price: Money = Money(100)
+    def speak(self) -> str: return super().speak() + " sings " + "/".join(self.songs)
+
+@dataclass
+class Page[T]:
+    items: list[T]
+    number: int = 1
+    total: Optional[int] = None
+    def __post_init__(self):
+        if self.total is None:
+            self.total = len(self.items)
+    def map(self, f):
+        return Page([f(x) for x in self.items], self.number, self.total)
+
+@total_ordering
+@dataclass(eq=False)
+class Version:
+    parts: tuple[int, ...]
+    @classmethod
+    def parse(cls, text: str) -> "Version":
+        return cls(tuple(int(p) for p in text.split(".")))
+    def __eq__(self, other): return self.parts == other.parts
+    def __lt__(self, other): return self.parts < other.parts
+    def __str__(self): return ".".join(map(str, self.parts))
+
+b = Bird("robin")
+c = replace(b, name="wren", songs=b.songs + ["trill"])
+print(b, c.speak(), b == c, b == Bird("robin"), sep="\n")
+print(asdict(c), astuple(b))
+print(json.dumps(asdict(b)))
+prices = {Money(5): "five", Money(500, "USD"): "many"}
+print(prices[Money(5)], sorted([Money(9), Money(3, "USD"), Money(3)]), reduce(lambda a, x: a + x, [Money(150), Money(75)]))
+print(Money(5) in prices, Money(6) in prices, hash(Money(5)) == hash(Money(5)), max(prices))
+try:
+    Money(-5)
+except ValueError as e:
+    print(e)
+m = Money(1)
+try:
+    replace(m, cents=-1)
+except ValueError as e:
+    print("again", e)
+page = Page(["a", "bb"])
+print(page, page.map(len), page.map(len).items[1] + 1)
+versions = [Version.parse(t) for t in ["1.10", "1.9.3", "1.9"]]
+print([str(v) for v in sorted(versions)], versions[0] >= versions[1], max(versions) == Version((1, 10)))
+def names(xs: Iterable[Animal]) -> list[str]: return [x.name for x in xs]
+print(names([Animal("cat"), b, c]), [type(x).__name__ for x in [Animal("cat"), b]])
+
+class Stack[T]:
+    def __init__(self, *items: T): self.items = list(items)
+    def __repr__(self): return f"{type(self).__name__}{self.items}"
+class Named[T](Stack[T]): pass
+def kinds(*xs: Optional[Stack[int]]) -> str:
+    return " ".join(type(x).__name__ for x in xs)
+print(Stack(1, 2), Named("a"), kinds(Stack(1), None, Named(2)))
+print(type(page).__name__, type((1, 2)).__name__, type(versions).__name__, type(b.price).__name__, type(None).__name__)

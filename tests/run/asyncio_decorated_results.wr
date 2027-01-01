@@ -1,0 +1,60 @@
+# The result type of a decorated coroutine does not depend on where it is awaited first.
+import json, asyncio
+
+def cached(f):
+    store = {}
+    async def w(k):
+        if k not in store:
+            store[k] = asyncio.ensure_future(f(k))
+        return await store[k]
+    return w
+
+def logged(f):
+    async def w(*a):
+        r = await f(*a)
+        print("got", r)
+        return r
+    return w
+
+def twice(f):
+    async def w(k):
+        async for x in f(k):
+            yield x
+            yield x
+    return w
+
+def background(f):
+    def w(k): return asyncio.create_task(f(k))
+    return w
+
+@cached
+async def load(k):
+    return k * k
+
+@logged
+async def name(k):
+    return "n" + str(k)
+
+@twice
+async def numbers(n):
+    yield n
+
+@background
+async def double(n): return n * 2
+
+async def first(xs):
+    return xs[0]
+
+async def main():
+    print(json.dumps({"r": [await load(1), await load(2)], "n": await name(3)}))
+    print(await load(3) + 1, (await name(4)).upper())
+    xs = [5, 6]
+    print(json.dumps([await first(xs), await first(["a"]), await double(4)]))
+    x: float = await first(xs)
+    print(x + 0.5, await double(3) + 1)
+    out = json.loads("[]")
+    async for n in numbers(2): out.append(n)
+    print(out, [n + 1 async for n in numbers(5)])
+    print(json.dumps({"a": [n async for n in numbers(3)]}))
+
+asyncio.run(main())

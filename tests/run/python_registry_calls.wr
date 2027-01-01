@@ -1,0 +1,16 @@
+# The same with plain calls of the registering function.
+R = {}
+def register(name, **meta):
+    def deco(fn): R[name] = (fn, meta); return fn
+    return deco
+def hello(who="you"): return f"hello {who}"
+register("hello", kind="a")(hello)
+def add(a, b): return a + b
+register("add")(add)
+for n in R:
+    f, m = R[n]
+    print(n, m, f(1, 2) if n == "add" else f())
+def call(name, *args, **kw):
+    fn, meta = R[name]
+    return fn(*args, **kw)
+print(call("hello", who="z"), call("add", 1, 2))

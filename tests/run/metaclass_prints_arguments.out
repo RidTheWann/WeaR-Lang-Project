@@ -1,0 +1,5 @@
+make P (1,) {}
+done
+make P (3,) {'y': 4}
+done
+3 12

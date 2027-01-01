@@ -1,0 +1,17 @@
+['note 7', 'note2 7']
+[true, true, true, false, false] 10
+DB
+['open db', 'close db']
+30
+gave up: down
+page1 page2 page3 [0, 1, 2]
+[5]
+[0, 1, 4, 9, 16]
+sleeper cancelled true
+cleaning
+finally
+CancelledError
+done: down
+40
+item
+end

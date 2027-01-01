@@ -1,0 +1,14 @@
+# A function gives a text, none, an int or a float.
+def value(s):
+    if s.startswith("'"): return s.strip("'")
+    if s == "null": return None
+    return int(s)
+def value2(s):
+    if s.startswith("'"): return s.strip("'")
+    return int(s) if s.isdigit() else float(s)
+def value3(s):
+    if s == "null": return None
+    return int(s) if s.isdigit() else float(s)
+print([value(x) for x in ["'a'", "null", "5"]])
+print([value2(x) for x in ["'a'", "5", "1.5"]])
+print([value3(x) for x in ["null", "5", "1.5"]])

@@ -1,0 +1,6 @@
+n = 5
+def f(x: int): print(x)
+f(7 / 2)          # error: must be `int`, not `float`
+var i: int = 2.5  # error: cannot assign a value of type `float`
+xs = [1, 2]
+print(xs[1.0])    # error: the index must be `int`, not `float`

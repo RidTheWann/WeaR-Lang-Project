@@ -1,0 +1,16 @@
+# A decorator whose function adds something to every object.
+import time
+def counted(cls):
+    made = []
+    class Info: pass
+    def make(*a):
+        x = cls(*a)
+        made.append(x)
+        x.number = len(made)
+        return x
+    return make
+@counted
+class P:
+    def __init__(self, a): self.a = a
+ps = [P(i) for i in "abc"]
+print([p.a + str(p.number) for p in ps])

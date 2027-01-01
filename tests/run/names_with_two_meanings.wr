@@ -1,0 +1,47 @@
+# A name that means a function first and something else later
+def size(x): return len(x)
+def twice(x): return size(x) * 2
+print(size("ab"), twice("abc"), size([1]))
+size = size("abcd") + 1
+print(size)
+def step(n):
+    return 0 if n == 0 else 1 + step(n - 1)
+print(step(3), step.__name__)
+def step(n): return n * 10
+print(step(3))
+for step in "ab": pass
+print(step)
+class A:
+    def run(self):
+        def part(x): return x + 1
+        a = part(1)
+        part = a * 2
+        return part
+print(A().run())
+def main():
+    def size(x): return len(x)
+    n = size("abc")
+    size = 10
+    print(n, size)
+main()
+def count(xs): return len(xs)
+print(count([1]))
+for count in range(3): pass
+print(count)
+def name(): return "x"
+def other(): return name() + "!"
+print(other())
+def h(a): return a + 1
+print(h(3))
+h = 5
+print(h)
+def f(): return 1
+g = f
+def f(): return 2
+print(g(), f())
+def deco(fn):
+    def w(*a): return fn(*a) * 2
+    return w
+def k(x): return x
+k = deco(k)
+print(k(4))

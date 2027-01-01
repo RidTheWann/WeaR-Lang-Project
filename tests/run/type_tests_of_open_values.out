@@ -1,0 +1,10 @@
+9 none
+[(false, 'NoneType', false), (true, 'str', false)] [(false, 'NoneType', false), (false, 'int', false)] [(false, 'NoneType', false), (false, 'int', false)]
+no
+int
+a ab
+102
+false
+false
+true
+true false

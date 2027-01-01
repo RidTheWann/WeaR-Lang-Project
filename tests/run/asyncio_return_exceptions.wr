@@ -1,0 +1,26 @@
+import asyncio
+
+async def divide(a, b):
+    await asyncio.sleep(0)
+    return a / b
+
+async def main():
+    results = await asyncio.gather(divide(6, 3), divide(1, 0), divide(9, 2), return_exceptions=True)
+    print(results)
+    total = 0.0
+    for r in results:
+        if isinstance(r, Exception):
+            print("failed:", type(r).__name__, r)
+        else:
+            total += r
+    print(total)
+    good = [r for r in results if not isinstance(r, Exception)]
+    print(good, sum(good))
+    errors = [r for r in results if isinstance(r, ZeroDivisionError)]
+    print(len(errors), str(errors[0]))
+    for i, r in enumerate(results):
+        if isinstance(r, BaseException):
+            continue
+        print(i, r + 1)
+
+asyncio.run(main())

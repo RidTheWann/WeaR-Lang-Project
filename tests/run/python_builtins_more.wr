@@ -1,0 +1,45 @@
+# zip, map, sorted, min, round, pow, ... with edge cases and long inputs
+from functools import cmp_to_key, reduce
+from itertools import chain, zip_longest, repeat, count, islice, cycle, groupby
+print(list(zip()), list(zip([1, 2])), list(zip([1, 2], "ab", [1.5, 2.5])), list(zip([], [1])))
+def attempt(name, f):
+    try:
+        print(name, f())
+    except ValueError as e:
+        print(name, "ValueError:", e)
+attempt("a", lambda: list(zip([1, 2], [1], strict=True)))
+attempt("b", lambda: list(zip([1], [1, 2], strict=True)))
+attempt("c", lambda: list(zip([1, 2], [1, 2], [1], strict=True)))
+attempt("d", lambda: list(zip([1], [1], [1, 2], strict=True)))
+attempt("e", lambda: list(zip([1, 2], [3, 4], strict=True)))
+rows = [[1, 2, 3], [4, 5, 6]]
+print([list(c) for c in zip(*rows)], [sum(c) for c in zip(*rows)])
+print(list(enumerate("ab")), list(enumerate("ab", 5)), list(enumerate(["x"], start=-1)))
+print(list(reversed([1, 2, 3])), "".join(reversed("abc")), list(reversed(range(0, 10, 3))), list(reversed((1, 2))))
+print(any([]), all([]), any([0, 0, 1]), all([1, 1, 0]), any(x > 3 for x in range(5)), all(x < 3 for x in range(5)), any(["", "a"]), all(["a", ""]))
+print(list(map(lambda a, b: a + b, [1, 2, 3], [10, 20])), list(map(lambda a, b, c: a * b + c, [1, 2], [3, 4], [5, 6])), list(map(pow, [2, 3], [3, 2])), list(map(max, [1, 5], [3, 2])))
+print(list(filter(None, [0, 1, 2, 0, 3])), list(filter(None, ["", "a"])), list(filter(None, [[], [1]])), list(filter(None, [0.0, 0.5])), list(filter(lambda x: x % 2, range(6))))
+print(sum([]), sum([1, 2], 10), sum([0.1] * 10), sum([1.5, 2]), sum([[1], [2, 3]], []), sum([True, True]), sum(range(101)), sum(x * x for x in range(4)), sum([1, 2], start=5))
+people = [("bob", 3), ("al", 2), ("cy", 3), ("di", 2)]
+print(sorted(people, key=lambda p: p[1]), sorted(people, key=lambda p: p[1], reverse=True), sorted(people, key=lambda p: (-p[1], p[0])))
+print(sorted("hello"), sorted({3, 1, 2}), sorted({"b": 1, "a": 2}), sorted((3, 1)), sorted(["b", "A", "c"], key=str.lower))
+print(sorted([3, 1, 2], key=cmp_to_key(lambda a, b: b - a)))
+print(min([3, 1, 2]), max([3, 1, 2]), min(3, 1), max(1, 2, 3, 4), min("abc"), max("ab", "b"), min([1, -5, 3], key=abs), max(["aa", "b"], key=len), min([], default=7), max([], default="x"), max((1, 2), (1, 3)), min([[2], [1, 5]]))
+print(min(["bb", "aa", "c"], key=len), max(["bb", "aa", "c"], key=len), max([1.0, 1.0]), min(1.0, 1))
+print(round(2.5), round(3.5), round(-2.5), round(2.675, 2), round(1234, -2), round(1250, -2), round(1350, -2), round(-1.005, 2), round(5), round(1e20, 2), round(0.5), round(1.5), round(-0.5), round(15, -1), round(25, -1), round(123.456, -1), round(1e-10, 5), round(7, 3))
+print(divmod(7, 3), divmod(-7, 3), divmod(7, -3), divmod(-7, -3), divmod(7.5, 2), divmod(-7.5, 2), divmod(-1, 1), divmod(0.0, 1.0))
+print(pow(2, 10), pow(2, -1), pow(2, 10, 1000), pow(3, -1, 7), pow(-3, 3, 5), pow(2.0, 0.5), pow(0, 0), pow(-2, 3), pow(5, 0, 1), pow(7, 5, -3), pow(10, 9, 10**6 + 3))
+attempt("inv", lambda: pow(2, -1, 4))
+attempt("mod0", lambda: pow(2, 3, 0))
+big = list(range(200000, 0, -1))
+s2 = sorted(big)
+print(s2[0], s2[-1], len(s2), sum(big), max(big), min(big), sum(map(lambda x: x % 7, big)), len(list(filter(None, [x % 3 for x in big]))))
+print(sum(a * b for a, b in zip(big, s2)), reduce(lambda a, b: (a * 31 + b) % 1000003, big))
+words = ["w" + str(i % 1000) for i in range(50000)]
+print(len(set(words)), sorted(words)[25000], max(words, key=lambda w: (len(w), w)))
+print([k + str(len(list(g))) for k, g in groupby("aaabbc")], list(zip_longest("abc", "x", fillvalue="-")), list(islice(cycle("ab"), 5)))
+u = "héllo wörld 日本語 🎉"
+print(sorted(u), max(u), min("éa"), list(reversed(u))[0], list(enumerate("🎉é")), len(list(zip(u, u))))
+print(max([float("nan"), 1.0]), min([1.0, float("nan")]), max(-0.0, 0.0), min(0.0, -0.0), sorted([0.0, -0.0]), sorted([-0.0, 0.0]))
+print(abs(-5), abs(-0.0), abs(-2.5), divmod(10**15, 7), 10**15 // -7, -(10**15) % 7)
+print(sum([1e16, 1.0, -1e16]), sum([0.1, 0.2, 0.3]), sum([1e308, 1e308, -1e308]), sum([float("inf"), 1.0]))

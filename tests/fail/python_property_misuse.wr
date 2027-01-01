@@ -1,0 +1,21 @@
+class A:
+    def __init__(self):
+        self._x = 1
+    @property
+    def x(self):
+        return self._x
+    @property
+    def z(self):
+        return self._x
+    @z.setter
+    def z(self, v: int):
+        self._x = v
+a = A()
+a.x = 3                    # error: the property `x` of `A` cannot be assigned: it has no setter
+a.x += 1                   # error: the property `x` of `A` cannot be assigned: it has no setter
+print(a.x())               # error: `x` is a property, not a method
+a.z = "s"                  # error: argument `v` of `z` must be `int`, not `str`
+print(a.nope)              # error: `A` has no field or method `nope`
+print(A.x)                 # error: `x` needs an object of type `A`
+class D(A):
+    def x(self): return 1  # error: `x` is a method here but a property in the base class

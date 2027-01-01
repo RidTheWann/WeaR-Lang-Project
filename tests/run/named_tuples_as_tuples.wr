@@ -1,0 +1,28 @@
+# Named tuples are equal to tuples in lookups, and keep their names among values of any kind
+from typing import NamedTuple
+import json
+class P(NamedTuple):
+    x: int
+    y: int
+    def __add__(self, o): return P(self.x + o[0], self.y + o[1])
+ps = [P(1, 2), P(3, 4)]
+s = {P(1, 2)}
+d = {P(1, 2): 1}
+x, y = 1, 2
+t = (3, 4)
+print((1, 2) in ps, (x, y) in ps, (5, 6) in ps, t not in ps, ps[0].x)
+print(ps.index((3, 4)), ps.count(t), ps.index(t))
+print((1, 2) in s, s, (1, 2) in d, d[1, 2], d.get(t, 0), d.get((1, 2)))
+ps.remove((1, 2))
+s.discard((1, 2))
+print(ps, s)
+print(ps == [(3, 4)], P(1, 2) in [(1, 2)], P(1, 2) in {(1, 2)}, {(1, 2): "a"}[P(1, 2)])
+
+# Among values of any kind a named tuple keeps its name and its fields.
+m = {"p": P(1, 2), "n": 3}
+p = m["p"]
+print(p, p.x + p.y, p[0], p[-1], p[:1], len(p), list(p), m)
+a, b = p
+print(a, b, p == (1, 2), p == P(1, 2), p != (2, 1), (1, 2) == p, p < (1, 3), p > (0, 9), p == [1, 2])
+print(p + (1, 1), isinstance(p, tuple), isinstance(p, P), isinstance(m["n"], tuple), type(p).__name__)
+print(json.dumps(m), "%d-%d" % p, p in [(1, 2)], {p: 1}[(1, 2)])

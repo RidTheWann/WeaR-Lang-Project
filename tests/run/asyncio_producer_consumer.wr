@@ -1,0 +1,61 @@
+import asyncio
+
+async def producer(queue, name, count):
+    for i in range(count):
+        item = f"{name}-{i}"
+        await queue.put(item)
+        print(f"produced {item} (size {queue.qsize()})")
+        await asyncio.sleep(0.04)
+    await queue.put(None)
+
+async def consumer(queue):
+    total = 0
+    while True:
+        item = await queue.get()
+        if item is None:
+            break
+        print(f"consumed {item}")
+        total += 1
+        await asyncio.sleep(0.002)
+    print("total", total)
+    return total
+
+async def worker(name, queue, results):
+    while True:
+        n = await queue.get()
+        try:
+            await asyncio.sleep(0.001 * n)
+            results.append((name, n * n))
+        finally:
+            queue.task_done()
+
+async def main():
+    queue = asyncio.Queue(maxsize=2)
+    _, n = await asyncio.gather(producer(queue, "item", 5), consumer(queue))
+    print("n =", n)
+
+    jobs = asyncio.Queue()
+    for n in range(1, 7):
+        jobs.put_nowait(n)
+    results = []
+    workers = [asyncio.create_task(worker(f"w{i}", jobs, results)) for i in range(2)]
+    await jobs.join()
+    for w in workers:
+        w.cancel()
+    await asyncio.gather(*workers, return_exceptions=True)
+    print(sorted(r[1] for r in results))
+    print([w.cancelled() for w in workers])
+    try:
+        jobs.get_nowait()
+    except asyncio.QueueEmpty:
+        print("empty")
+    small = asyncio.Queue(1)
+    small.put_nowait("a")
+    print(small.full(), small.empty())
+    try:
+        small.put_nowait("b")
+    except asyncio.QueueFull:
+        print("full")
+
+if __name__ == "__main__":
+    asyncio.run(main())

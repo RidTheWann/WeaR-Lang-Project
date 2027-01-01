@@ -1,0 +1,14 @@
+flaky attempt 1 failed: network error 501
+flaky attempt 2 failed: network error 502
+content of http://a
+broken attempt 1 failed: network error 404
+broken attempt 2 failed: network error 404
+gave up 404
+-> add (2, 3)
+<- 5
+5
+-> add (1, 1)
+-> add (2, 2)
+<- 2
+<- 4
+6

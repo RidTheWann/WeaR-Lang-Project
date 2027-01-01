@@ -1,0 +1,86 @@
+# default values of all kinds, evaluated once
+import math
+import random
+from collections import deque, defaultdict
+from typing import Optional, Callable
+LIMIT = 10
+class Vec:
+    def __init__(self, x=0.0, y=0.0):
+        self.x = x
+        self.y = y
+def move(p=Vec(1, 2), by: float = math.sqrt(4)):
+    p.x += by
+    return p.x
+print(move(), move(), move(Vec()))
+def area(r, pi=math.pi, n=LIMIT, inf=float("inf")):
+    return r * pi < inf, n
+print(area(2), area(2, 3, 4))
+def apply(x, fn=abs, key: Callable[[int], int] = lambda v: v + 1):
+    return fn(x), key(x)
+print(apply(-3), apply(-3, str))
+def opt(x: Optional[int] = None, s: str = "a" * 3, t=(1, 2), z: float = 1.5):
+    return x, s, t, z
+print(opt(), opt(4, z=2.5))
+class Queue:
+    shared = []
+    def __init__(self, items=None, log=[]):
+        self.items = items if items is not None else []
+        self.log = log
+    def push(self, x, *, tag="t", at=len(shared)):
+        self.items.append(x)
+        self.log.append((tag, at))
+        return self
+q = Queue()
+r = Queue([5])
+q.push(1).push(2, tag="u")
+r.push(3)
+print(q.items, r.items, q.log, r.log)
+def group(pairs, out=defaultdict(list)):
+    for k, v in pairs:
+        out[k].append(v)
+    return dict(out)
+print(group([("a", 1)]), group([("b", 2)]))
+def window(x, last=deque(maxlen=2)):
+    last.append(x)
+    return list(last)
+print(window(1), window(2), window(3))
+def count(word, seen={}):
+    seen[word] = seen.get(word, 0) + 1
+    return seen
+count("a"); count("b")
+print(count("a"))
+def total(xs=[], start=0):
+    for x in xs:
+        start += x
+    return start
+print(total(), total([1, 2]), total([0.5]))
+def first(xs=[], default="-"):
+    return xs[0] if xs else default
+print(first(), first(["q"]))
+def merge(a={}, b={}):
+    return {**a, **b}
+print(merge({"x": 1}), merge({"x": 1}, {"y": 2}))
+def seeded(rng=random.Random(5)):
+    return rng.random()
+print(seeded() == seeded())
+def rec(n, path=[]):
+    if n == 0:
+        return path
+    return rec(n - 1, path + [n])
+print(rec(3), rec(2))
+def copy_it(items=[]):
+    items = list(items)
+    items.append(1)
+    return items
+print(copy_it(), copy_it())
+step = 1
+def up(n, by=step):
+    return n + by
+step = 5
+print(up(1), up(n=1), up(1, step), list(map(up, [1, 2])))
+def gen(n=step * 2):
+    yield from range(n)
+step = 1
+print(list(gen()))
+async def co(x=step):
+    return x

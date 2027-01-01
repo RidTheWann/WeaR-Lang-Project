@@ -1,0 +1,70 @@
+rows = [("apple", 3, 1.5, True), ("fig", 12, 0.25, False)]
+for row in rows:
+    print(" | ".join(str(c).rjust(6) for c in row))
+    print(" | ".join(f"{c:>6}" if isinstance(c, (int, float)) else f"{c:<6}" for c in row))
+for row in rows:
+    for i, c in enumerate(row):
+        if i == 2: break
+        if isinstance(c, str):
+            print(i, c.upper(), len(c))
+            continue
+        print(i, c + 1)
+    else:
+        print("never")
+widths = [max(len(str(x)) for x in col) for col in zip(*rows)]
+print(widths)
+for row in rows:
+    print("  ".join(str(c).ljust(w) for c, w in zip(row, widths)) + "|")
+def describe(*args):
+    parts = []
+    for a in args:
+        if a is None: parts.append("none")
+        elif isinstance(a, list): parts.append(f"list of {len(a)}")
+        elif isinstance(a, dict): parts.append(f"dict with {sorted(a)}")
+        else: parts.append(repr(a))
+    return parts
+print(describe(1, "x", [1, 2], {"k": 1}, 2.5, None))
+class P:
+    def __init__(self, n): self.n = n
+    def area(self): return self.n
+class Q:
+    def area(self): return 7
+print(sum(s.area() for s in (P(2), Q(), P(3))), [s.area() for s in (P(1), Q())])
+total = 0
+for x in (1, 2.5, True): total += x
+print(total)
+seen = None
+for name, value in zip(("a", "b", "c"), (1, "two", 3.0)):
+    print(name, value, type(value).__name__)
+    seen = name
+print(seen)
+print("fig" in rows[1], 12 in rows[1], 99 in rows[1], any(isinstance(c, float) for c in rows[0]), {str(c) for c in rows[0]} == {"apple", "3", "1.5", "True"})
+print({k: str(v) for k, v in zip(("a", "b"), (1, "x"))}, [type(v).__name__ for v in (1, "a", [1])])
+def gen(row):
+    for c in row: yield str(c)
+print(list(gen(("a", 1))), list(map(repr, ("a", 1, None))))
+try:
+    raise ValueError("bad thing")
+except ValueError as e:
+    print(e.args[0], e.args)
+for a, b in ((1, "x"), (2, "y")): print(a, b)
+for (n, f) in [("sq", lambda x: x * x), ("neg", lambda x: -x)]: print(n, f(3))
+for op, args in (("add", (1, 2)), ("neg", (5,))): print(op, sum(args), len(args))
+
+# In `with break in the middle` the rest of the elements is not looked at, and names from outside keep their type.
+first = none
+for v in ("a", 2, [3]):
+    if isinstance(v, int):
+        first = v
+        break
+print(first)
+grid = (("x", 1), ("y", [2, 3]))
+for label, content in grid:
+    print(label, content if isinstance(content, int) else len(content))
+nested = [str(a) + str(b) for a in (1, "b") for b in ("c", 2.5)]
+print(nested)
+
+# The error of a loop that needs elements of one type stays.
+def longest(xs) -> int:
+    return max(len(str(x)) for x in xs)
+print(longest(("abc", 12345, none)))

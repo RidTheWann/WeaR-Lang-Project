@@ -1,0 +1,6 @@
+# The same checks apply to programs in every dialect.
+ubah umur: bulat = 17
+umur = "tujuh belas"          # error: cannot assign a value of type `str`
+fungsi tambah(a: bulat, b: bulat) -> bulat { kembalikan a + b }
+cetak tambah(1, "2")          # error: must be `int`, not `str`
+jika umurr > 3 { cetak "x" }  # error: unknown name `umurr`

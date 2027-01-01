@@ -1,0 +1,9 @@
+Item(name='pen', price=1.5, tags=[], note=none) 3.0
+price must not be negative: -1.0
+price must not be negative: -2.0
+Item(name='pen', price=3.0, tags=['a'], note=none) Item(name='pen', price=1.5, tags=['a'], note=none) {'name': 'pen', 'price': 3.0, 'tags': ['a'], 'note': none} true
+traced x 2
+traced pos (1, 1)
+traced size 3
+Point(x=1, pos=(0, 0), size=4) Traced(x=2, pos=(1, 1), size=3)
+Typed(a=1, b='x')

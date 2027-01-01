@@ -1,0 +1,737 @@
+# Python's `unittest`. The compiler finds the test classes and their methods (crates/wear-sema/src/unittest.rs):
+# it makes the suites, turns `with self.assertRaises(E)` and `with self.subTest(...)` into `try`, and lets
+# `setUp` run when the object of a test is made.
+
+import logging
+import pprint
+import re
+import sys
+import time
+
+class SkipTest(Exception):
+    pass
+
+class TestCase:
+    # Longer differences are left out; none: never.
+    maxDiff: int? = 640
+    longMessage: bool = true
+
+    def __init__(self): pass
+    def tearDown(self): pass
+
+    def id(self) -> str: return _now.id
+    def addCleanup(self, function): _now.cleanups.append(() => { function() })
+    def addCleanup(self, function, a): _now.cleanups.append(() => { function(a) })
+    def addCleanup(self, function, a, b): _now.cleanups.append(() => { function(a, b) })
+    def addCleanup(self, function, a, b, c): _now.cleanups.append(() => { function(a, b, c) })
+    def doCleanups(self): _now.clean()
+    def skipTest(self, reason: str): raise SkipTest(reason)
+
+    def fail(self, msg: str? = none): raise AssertionError(msg ?? "none")
+    def __wrong(self, standard: str, msg: str?):
+        if msg is none: raise AssertionError(standard)
+        raise AssertionError(f"{standard} : {msg}" if self.longMessage else msg)
+
+    def assertTrue(self, expr, msg: str? = none):
+        if not bool(expr): self.__wrong(f"{repr(expr)} is not true", msg)
+    def assertFalse(self, expr, msg: str? = none):
+        if bool(expr): self.__wrong(f"{repr(expr)} is not false", msg)
+
+    def assertEqual(self, first, second, msg: str? = none):
+        if not (first == second): self.__unequal(first, second, msg)
+    def assertNotEqual(self, first, second, msg: str? = none):
+        if first == second: self.__wrong(f"{repr(first)} == {repr(second)}", msg)
+    def assertListEqual(self, list1, list2, msg: str? = none): self.assertEqual(list1, list2, msg)
+    def assertTupleEqual(self, tuple1, tuple2, msg: str? = none): self.assertEqual(tuple1, tuple2, msg)
+    def assertDictEqual(self, d1, d2, msg: str? = none): self.assertEqual(d1, d2, msg)
+    def assertSetEqual(self, set1, set2, msg: str? = none): self.assertEqual(set1, set2, msg)
+    def assertSequenceEqual(self, seq1, seq2, msg: str? = none):
+        if not (seq1 == seq2): self.__differ("sequence", seq1, seq2, msg)
+    def assertMultiLineEqual(self, first: str, second: str, msg: str? = none): self.assertEqual(first, second, msg)
+
+    def __differ(self, kind: str, a: pprint._Node, b: pprint._Node, msg: str?):
+        pprint._finish(a, false, none, false, 0)
+        pprint._finish(b, false, none, false, 0)
+        self.__wrong(self.__sequence(kind, a, b), msg)
+    def __unequal(self, a: pprint._Node, b: pprint._Node, msg: str?):
+        pprint._finish(a, false, none, false, 0)
+        pprint._finish(b, false, none, false, 0)
+        match (a.kind, b.kind):
+            case (pprint._Kind.Str, pprint._Kind.Str):
+                plus = a.text != "" and b.text != "" and (a.text[-1] != "\n" or b.text[-1] != "\n")
+                diff = _ndiff(_ended(a.text, plus), _ended(b.text, plus))
+                self.__wrong(self.__with(_short_pair(a.line, b.line), "\n" + "".join(diff)), msg)
+            case (pprint._Kind.List, pprint._Kind.List): self.__wrong(self.__sequence("list", a, b), msg)
+            case (pprint._Kind.Tuple, pprint._Kind.Tuple): self.__wrong(self.__sequence("tuple", a, b), msg)
+            case (pprint._Kind.Dict, pprint._Kind.Dict) if a.name == "" and b.name == "":
+                first = _short_pair(a.line, b.line)
+                self.__wrong(self.__with(first, "\n" + "\n".join(_ndiff(pprint._shown(a), pprint._shown(b)))), msg)
+            case (pprint._Kind.Set, pprint._Kind.Set):
+                var lines: list[str] = []
+                for (x, y, text) in [(a, b, "Items in the first set but not the second:"), (b, a, "Items in the second set but not the first:")]:
+                    known = {n.line for n in y.items}
+                    more = [n.line for n in x.items if n.line not in known]
+                    if len(more) > 0: lines += [text, *more]
+                self.__wrong("\n".join(lines), msg)
+            case _: self.__wrong(_short_pair(a.line, b.line), msg)
+
+    def __with(self, message: str, diff: str) -> str:
+        most = self.maxDiff
+        if most is none or len(diff) <= most:
+            return message + diff
+        return message + f"\nDiff is {len(diff)} characters long. Set self.maxDiff to None to see it."
+
+    def __sequence(self, kind: str, a: pprint._Node, b: pprint._Node) -> str:
+        var text = f"{kind.capitalize()}s differ: {_short_pair(a.line, b.line)}\n"
+        n = len(a.items)
+        m = len(b.items)
+        for i in range(min(n, m)):
+            x = a.items[i].line
+            y = b.items[i].line
+            if x != y:
+                p, q = _shorten(x, y)
+                text += f"\nFirst differing element {i}:\n{p}\n{q}\n"
+                break
+        if n > m: text += f"\nFirst {kind} contains {n - m} additional elements.\nFirst extra element {m}:\n{a.items[m].line}\n"
+        elif n < m: text += f"\nSecond {kind} contains {m - n} additional elements.\nFirst extra element {n}:\n{b.items[n].line}\n"
+        return self.__with(text, "\n" + "\n".join(_ndiff(pprint._shown(a), pprint._shown(b))))
+
+    def assertIs(self, expr1, expr2, msg: str? = none):
+        if not _same(expr1, expr2): self.__wrong(f"{repr(expr1)} is not {repr(expr2)}", msg)
+    def assertIsNot(self, expr1, expr2, msg: str? = none):
+        if _same(expr1, expr2): self.__wrong(f"unexpectedly identical: {repr(expr1)}", msg)
+    def assertIsNone(self, obj, msg: str? = none):
+        if obj is not none: self.__wrong(f"{repr(obj)} is not none", msg)
+    def assertIsNotNone(self, obj, msg: str? = none):
+        if obj is none: self.__wrong("unexpectedly none", msg)
+    def assertIn(self, member, container, msg: str? = none):
+        if not (member in container): self.__wrong(f"{repr(member)} not found in {repr(container)}", msg)
+    def assertNotIn(self, member, container, msg: str? = none):
+        if member in container: self.__wrong(f"{repr(member)} unexpectedly found in {repr(container)}", msg)
+    def __instance(self, obj, test, wanted: bool, name: str, msg: str? = none):
+        if test(obj) != wanted: self.__wrong(f"{repr(obj)} is {'not ' if wanted else ''}an instance of {name}", msg)
+
+    def assertLess(self, a, b, msg: str? = none):
+        if not (a < b): self.__wrong(f"{repr(a)} not less than {repr(b)}", msg)
+    def assertLessEqual(self, a, b, msg: str? = none):
+        if not (a <= b): self.__wrong(f"{repr(a)} not less than or equal to {repr(b)}", msg)
+    def assertGreater(self, a, b, msg: str? = none):
+        if not (a > b): self.__wrong(f"{repr(a)} not greater than {repr(b)}", msg)
+    def assertGreaterEqual(self, a, b, msg: str? = none):
+        if not (a >= b): self.__wrong(f"{repr(a)} not greater than or equal to {repr(b)}", msg)
+
+    def assertAlmostEqual(self, first, second, places: int? = none, msg: str? = none, delta = none):
+        if first == second: return
+        diff = abs(first - second)
+        if delta is none:
+            n = places ?? 7
+            if round(diff, n) != 0.0: self.__wrong(f"{repr(first)} != {repr(second)} within {n} places ({repr(diff)} difference)", msg)
+        else:
+            if diff > delta: self.__wrong(f"{repr(first)} != {repr(second)} within {repr(delta)} delta ({repr(diff)} difference)", msg)
+    def assertNotAlmostEqual(self, first, second, places: int? = none, msg: str? = none, delta = none):
+        diff = abs(first - second)
+        if delta is none:
+            n = places ?? 7
+            if first == second or round(diff, n) == 0.0: self.__wrong(f"{repr(first)} == {repr(second)} within {n} places", msg)
+        else:
+            if first == second or diff <= delta: self.__wrong(f"{repr(first)} == {repr(second)} within {repr(delta)} delta ({repr(diff)} difference)", msg)
+
+    def assertCountEqual(self, first, second, msg: str? = none):
+        # A text for each value, because not every value can be a key.
+        counts: dict[str, (int, int)] = {}
+        for x in first:
+            n, m = counts.get(repr(x), (0, 0))
+            counts[repr(x)] = (n + 1, m)
+        for x in second:
+            n, m = counts.get(repr(x), (0, 0))
+            counts[repr(x)] = (n, m + 1)
+        lines = [f"First has {c[0]}, Second has {c[1]}:  {x}" for x, c in counts.items() if c[0] != c[1]]
+        if len(lines) > 0: self.__wrong(self.__with("Element counts were not equal:\n", "\n".join(lines)), msg)
+
+    def assertRegex(self, text: str, expected_regex, msg: str? = none):
+        pattern = _pattern(expected_regex)
+        if re.search(pattern, text) is none: self.__wrong(f"Regex didn't match: {repr(pattern)} not found in {repr(text)}", msg)
+    def assertNotRegex(self, text: str, unexpected_regex, msg: str? = none):
+        pattern = _pattern(unexpected_regex)
+        m = re.search(pattern, text)
+        if m is not none: self.__wrong(f"Regex matched: {repr(m.group())} matches {repr(pattern)} in {repr(text)}", msg)
+
+    # `cm.output` has the messages as text, `cm.records` the records.
+    def assertLogs(self, logger = none, level: logging._Level? = none) -> _Logs: return _Logs(_logger(logger), level, false)
+    def assertNoLogs(self, logger = none, level: logging._Level? = none) -> _Logs: return _Logs(_logger(logger), level, true)
+
+    def __sub_failed(self, params: list[(str, str)], e: Error):
+        place = __site_of(e)
+        if e is SkipTest: raise e
+        _now.subs.append((_sub_text(params), e, place))
+
+# `is`; of numbers and texts there is only one with the same value.
+def _same(a, b) -> bool:
+    if a is none: return b is none
+    if b is none: return false
+    if a is bool: return a == b
+    elif a is int: return a == b
+    elif a is float: return a == b
+    elif a is str: return a == b
+    else: return a is b
+
+def _pattern(p) -> str:
+    if p is str: return p
+    else: return p.pattern
+
+# What `with self.assertRaises(E) as cm` gives.
+class _Raises[E]:
+    __error: E? = none
+    # "ValueError not raised"
+    __missing: str
+    __regex: str?
+    __msg: str?
+    def __init__(self, missing: str, regex: str? = none, msg: str? = none):
+        self.__missing = missing
+        self.__regex = regex
+        self.__msg = msg
+    @property
+    def exception(self) -> E:
+        e = self.__error
+        if e is none: raise AttributeError("'_AssertRaisesContext' object has no attribute 'exception'")
+        return e
+    def __got(self, e: E): self.__error = e
+    # At the end of the block.
+    def __check(self):
+        e = self.__error
+        if e is none:
+            text = self.__missing
+            raise AssertionError(text if self.__msg is none else f"{text} : {self.__msg!}")
+        pattern = self.__regex
+        if pattern is not none and re.search(pattern, str(e)) is none:
+            raise AssertionError(f"\"{pattern}\" does not match \"{e}\"")
+
+def _logger(which) -> logging.Logger:
+    if which is logging.Logger: return which
+    else: return logging.getLogger(which)
+
+class _Logs(logging.Handler):
+    records: list[logging.LogRecord] = []
+    output: list[str] = []
+    __logger: logging.Logger
+    __none: bool
+    __handlers: list[logging.Handler] = []
+    __level: int = 0
+    __propagate: bool = true
+    def __init__(self, logger: logging.Logger, level: logging._Level?, none_wanted: bool):
+        super().__init__(logging.INFO if level is none else level.value)
+        self.__logger = logger
+        self.__none = none_wanted
+    @override
+    def emit(self, record: logging.LogRecord):
+        self.records.append(record)
+        self.output.append(f"{record.levelname}:{record.name}:{record.getMessage()}")
+    def __enter__(self) -> _Logs:
+        l = self.__logger
+        self.__handlers = l.handlers
+        self.__level = l.level
+        self.__propagate = l.propagate
+        l.handlers = [self]
+        l.level = self.level
+        l.propagate = false
+        return self
+    def __exit__(self, kind, error, trace):
+        l = self.__logger
+        l.handlers = self.__handlers
+        l.level = self.__level
+        l.propagate = self.__propagate
+        self.__handlers = []
+        if error is not none: return
+        if self.__none:
+            if len(self.records) > 0: raise AssertionError(f"Unexpected logs found: {self.output}")
+        elif len(self.records) == 0:
+            raise AssertionError(f"no logs of level {logging.getLevelName(self.level)} or higher triggered on {l.name}")
+
+# Name and value of each argument of `subTest`; the message has no name.
+def _params(own: list[(str, str)], outer: list[(str, str)] = []) -> list[(str, str)]: return own + [p for p in outer if p[0] != ""]
+# "[text] (i=1)"
+def _sub_text(params: list[(str, str)]) -> str:
+    parts = [f"[{v}]" for k, v in params if k == ""]
+    named = [f"{k}={v}" for k, v in params if k != ""]
+    if len(named) > 0: parts.append(f"({', '.join(named)})")
+    return " ".join(parts) if len(parts) > 0 else "(<subtest>)"
+
+def _skip_if(cond: bool, reason: str) -> str?: return reason if cond else none
+def _first(reasons: list[str?]) -> str?:
+    for r in reasons:
+        if r is not none: return r
+    return none
+
+# -------------------------------------------------------- differences of texts
+
+def _shorten(a: str, b: str) -> (str, str):
+    longest = max(len(a), len(b))
+    if longest <= 80:
+        return (a, b)
+    var same = 0
+    while same < len(a) and same < len(b) and a[same] == b[same]: same += 1
+    room = 80 - (longest - same + 17)
+    if room > 5:
+        prefix = _cut(a[:same], 5, room)
+        return (prefix + a[same:], prefix + b[same:])
+    prefix = _cut(a[:same], 5, 5)
+    return (prefix + _cut(a[same:], 41, 5), prefix + _cut(b[same:], 41, 5))
+def _cut(s: str, begin: int, end: int) -> str:
+    skip = len(s) - begin - end
+    return f"{s[:begin]}[{skip} chars]{s[len(s) - end:]}" if skip > 12 else s
+def _short_pair(a: str, b: str) -> str:
+    x, y = _shorten(a, b)
+    return f"{x} != {y}"
+
+def _ended(text: str, plus: bool) -> list[str]:
+    return pprint._lines(text + "\n" if plus or text != "" and text[-1] != "\n" else text)
+
+# `difflib.SequenceMatcher`; blanks and tabs in `b` are not a reason for a match by themselves.
+class _Matcher:
+    a: list[str]
+    b: list[str]
+    places: dict[str, list[int]] = {}
+    junk: bool
+    def __init__(self, a: list[str], b: list[str], junk: bool):
+        self.a = a
+        self.b = b
+        self.junk = junk
+        for j, x in enumerate(b):
+            if not self.is_junk(x):
+                if x in self.places: self.places[x].append(j)
+                else: self.places[x] = [j]
+        # Very common elements would make it slow.
+        if len(b) >= 200:
+            most = len(b) div 100 + 1
+            for x in [k for k, v in self.places.items() if len(v) > most]: del self.places[x]
+    def is_junk(self, x: str) -> bool: return self.junk and (x == " " or x == "\t")
+
+    def longest(self, alo: int, ahi: int, blo: int, bhi: int) -> (int, int, int):
+        a = self.a
+        b = self.b
+        var i = alo
+        var j = blo
+        var size = 0
+        var lengths: dict[int, int] = {}
+        for x in range(alo, ahi):
+            next: dict[int, int] = {}
+            for y in self.places.get(a[x], []):
+                if y >= blo and y < bhi:
+                    k = lengths.get(y - 1, 0) + 1
+                    next[y] = k
+                    if k > size:
+                        i = x - k + 1
+                        j = y - k + 1
+                        size = k
+            lengths = next
+        for junk in [false, true]:
+            while i > alo and j > blo and self.is_junk(b[j - 1]) == junk and a[i - 1] == b[j - 1]:
+                i -= 1
+                j -= 1
+                size += 1
+            while i + size < ahi and j + size < bhi and self.is_junk(b[j + size]) == junk and a[i + size] == b[j + size]: size += 1
+        return (i, j, size)
+
+    def blocks(self) -> list[(int, int, int)]:
+        queue = [(0, len(self.a), 0, len(self.b))]
+        found: list[(int, int, int)] = []
+        while len(queue) > 0:
+            alo, ahi, blo, bhi = queue.pop()
+            i, j, k = self.longest(alo, ahi, blo, bhi)
+            if k > 0:
+                found.append((i, j, k))
+                if alo < i and blo < j: queue.append((alo, i, blo, j))
+                if i + k < ahi and j + k < bhi: queue.append((i + k, ahi, j + k, bhi))
+        found.sort()
+        return found + [(len(self.a), len(self.b), 0)]
+    def ratio(self) -> float:
+        n = len(self.a) + len(self.b)
+        return 1.0 if n == 0 else 2.0 * float(sum([x[2] for x in self.blocks()])) / float(n)
+    # (what, i1, i2, j1, j2)
+    def changes(self) -> list[(str, int, int, int, int)]:
+        var i = 0
+        var j = 0
+        out: list[(str, int, int, int, int)] = []
+        for ai, bj, size in self.blocks():
+            if i < ai or j < bj: out.append((("replace" if j < bj else "delete") if i < ai else "insert", i, ai, j, bj))
+            i = ai + size
+            j = bj + size
+            if size > 0: out.append(("equal", ai, i, bj, j))
+        return out
+
+# `difflib.ndiff`
+def _ndiff(a: list[str], b: list[str]) -> list[str]:
+    out: list[str] = []
+    for what, i1, i2, j1, j2 in _Matcher(a, b, false).changes():
+        match what:
+            case "equal": out += ["  " + x for x in a[i1:i2]]
+            case _: _replaced(a[i1:i2], b[j1:j2], out)
+    return out
+
+def _replaced(a: list[str], b: list[str], out: list[str]):
+    if len(a) == 0 or len(b) == 0:
+        out += ["- " + x for x in a] + ["+ " + x for x in b]
+        return
+    # The two lines that are most alike.
+    var best = 0.74
+    var i = -1
+    var j = -1
+    for y, t in enumerate(b):
+        for x, s in enumerate(a):
+            if s != t:
+                r = _Matcher(list(s), list(t), true).ratio()
+                if r > best:
+                    best = r
+                    i = x
+                    j = y
+    if best < 0.75:
+        minus = ["- " + x for x in a]
+        plus = ["+ " + x for x in b]
+        out += plus + minus if len(b) < len(a) else minus + plus
+        return
+    _replaced(a[:i], b[:j], out)
+    var low = ""
+    var high = ""
+    for what, i1, i2, j1, j2 in _Matcher(list(a[i]), list(b[j]), true).changes():
+        match what:
+            case "replace":
+                low += "^" * (i2 - i1)
+                high += "^" * (j2 - j1)
+            case "delete": low += "-" * (i2 - i1)
+            case "insert": high += "+" * (j2 - j1)
+            case _:
+                low += " " * (i2 - i1)
+                high += " " * (j2 - j1)
+    for line, marks, sign in [(a[i], low, "- "), (b[j], high, "+ ")]:
+        out.append(sign + line)
+        under = "".join([c if m == " " and c.isspace() else m for c, m in zip(line, marks)]).rstrip()
+        if under != "": out.append(f"? {under}\n")
+    _replaced(a[i + 1:], b[j + 1:], out)
+
+# ------------------------------------------------------------ suites and results
+
+# The test that is running.
+class _Attempt:
+    id: str
+    case: TestCase? = none
+    cleanups: list[fn()] = []
+    # Text of a `subTest` block, its error and the place of that.
+    subs: list[(str, Error, str)] = []
+    def __init__(self, id: str): self.id = id
+    def begin(self, t: TestCase): self.case = t
+    def end(self):
+        c = self.case
+        if c is not none: c.tearDown()
+    def clean(self):
+        while len(self.cleanups) > 0:
+            f = self.cleanups.pop()
+            f()
+var _now = _Attempt("")
+
+# One test method.
+class _Test:
+    name: str
+    owner: str
+    doc: str
+    run: fn(_Attempt)
+    # Why it is not run.
+    skip: (fn() -> str?)?
+    fails: bool
+    # Set for a `subTest` block.
+    sub: str = ""
+    # Not a test, but `setUpClass` and the like.
+    around: bool = false
+    def __init__(self, name: str, owner: str, doc: str, run: fn(_Attempt), skip: (fn() -> str?)? = none, fails: bool = false):
+        self.name = name
+        self.owner = owner
+        self.doc = doc
+        self.run = run
+        self.skip = skip
+        self.fails = fails
+    def id(self) -> str: return f"{self.owner}.{self.name}"
+    def shortDescription(self) -> str?: return none if self.doc == "" else self.doc.strip().split("\n")[0].strip()
+    def __str__(self) -> str:
+        if self.around: return f"{self.name} ({self.owner})"
+        return f"{self.name} ({self.id()})" + ("" if self.sub == "" else " " + self.sub)
+
+# The tests of one class.
+class _Suite:
+    name: str
+    tests: list[_Test]
+    up: (fn())?
+    down: (fn())?
+    def __init__(self, name: str, tests: list[_Test], up: (fn())? = none, down: (fn())? = none):
+        self.name = name
+        self.tests = tests
+        self.up = up
+        self.down = down
+    def __only(self, name: str) -> _Suite: return _Suite(self.name, [t for t in self.tests if t.name == name], self.up, self.down)
+
+class TestSuite:
+    __parts: list[_Suite] = []
+    # `setUpModule` and `tearDownModule`
+    __up: (fn())? = none
+    __down: (fn())? = none
+    def __init__(self, tests: list[_Suite] = []):
+        self.__parts = list(tests)
+    def addTest(self, test):
+        if test is TestSuite: self.__parts += test.__parts
+        else: self.__parts.append(test)
+    def addTests(self, tests):
+        if tests is TestSuite: self.__parts += tests.__parts
+        else:
+            for t in tests: self.addTest(t)
+    def countTestCases(self) -> int: return sum([len(s.tests) for s in self.__parts])
+    def run(self, result: TestResult) -> TestResult:
+        if result.__around(self.__up, "setUpModule", "__main__"):
+            for s in self.__parts: result.__suite(s)
+            result.__around(self.__down, "tearDownModule", "__main__")
+        return result
+
+class TestLoader:
+    def __init__(self): pass
+    def loadTestsFromTestCase(self, testCaseClass: _Suite) -> TestSuite: return TestSuite([testCaseClass])
+defaultTestLoader = TestLoader()
+
+class TestResult:
+    testsRun: int = 0
+    # Test and report
+    failures: list[(_Test, str)] = []
+    errors: list[(_Test, str)] = []
+    skipped: list[(_Test, str)] = []
+    expectedFailures: list[(_Test, str)] = []
+    unexpectedSuccesses: list[_Test] = []
+    shouldStop: bool = false
+    failfast: bool = false
+
+    def __init__(self): pass
+    def stop(self): self.shouldStop = true
+    def wasSuccessful(self) -> bool: return len(self.failures) == 0 and len(self.errors) == 0 and len(self.unexpectedSuccesses) == 0
+
+    # What a runner shows.
+    def __begin(self, test: _Test): pass
+    def __report(self, test: _Test, short: str, long: str): pass
+
+    def __error(self, test: _Test, e: Error, sub: str, place: str):
+        shown = _Test(test.name, test.owner, test.doc, test.run)
+        shown.sub = sub
+        shown.around = test.around
+        if e is AssertionError:
+            self.failures.append((shown, _report(e, place)))
+            self.__report(shown, "F", "FAIL")
+        else:
+            self.errors.append((shown, _report(e, place)))
+            self.__report(shown, "E", "ERROR")
+        if self.failfast: self.stop()
+
+    # False if it went wrong, or `f` wants to skip.
+    def __around(self, f: (fn())?, name: str, owner: str) -> bool:
+        if f is none: return true
+        t = _Test(name, owner, "", (a) => { pass })
+        t.around = true
+        try:
+            f()
+            return true
+        except SkipTest as e: self.__skip(t, str(e))
+        except Error as e: self.__error(t, e, "", __site_of(e))
+        return false
+
+    def __suite(self, s: _Suite):
+        if self.shouldStop or len(s.tests) == 0: return
+        # A class whose tests are all skipped is not set up.
+        runs = any([_reason(t) is none for t in s.tests])
+        if runs and not self.__around(s.up, "setUpClass", s.name): return
+        for t in s.tests:
+            if not self.shouldStop: self.__test(t)
+        if runs: self.__around(s.down, "tearDownClass", s.name)
+
+    def __test(self, t: _Test):
+        global _now
+        self.testsRun += 1
+        self.__begin(t)
+        why = _reason(t)
+        if why is not none:
+            self.__skip(t, why)
+            return
+        a = _Attempt(t.id())
+        outer = _now
+        _now = a
+        var skipped: str? = none
+        var bad: list[(Error, str)] = []
+        steps: list[fn()] = [() => t.run(a), () => a.end(), () => a.clean()]
+        for step in steps:
+            try: step()
+            except SkipTest as e: skipped = str(e)
+            except Error as e: bad.append((e, __site_of(e)))
+        _now = outer
+        a.case = none
+        if t.fails:
+            if len(bad) + len(a.subs) > 0:
+                self.expectedFailures.append((t, _report(bad[0][0], bad[0][1]) if len(bad) > 0 else ""))
+                self.__report(t, "x", "expected failure")
+            else:
+                self.unexpectedSuccesses.append(t)
+                self.__report(t, "u", "unexpected success")
+                if self.failfast: self.stop()
+            return
+        for text, e, place in a.subs: self.__error(t, e, text, place)
+        for e, place in bad: self.__error(t, e, "", place)
+        if skipped is not none: self.__skip(t, skipped)
+        elif len(bad) + len(a.subs) == 0: self.__report(t, ".", "ok")
+
+    def __skip(self, t: _Test, reason: str):
+        self.skipped.append((t, reason))
+        self.__report(t, "s", f"skipped {repr(reason)}")
+
+def _reason(t: _Test) -> str?:
+    f = t.skip
+    return none if f is none else f()
+
+def _report(e: Error, place: str) -> str:
+    colon = place.rfind(":")
+    at = "" if place == "" else f"  File \"{place[:colon]}\", line {place[colon + 1:]}\n"
+    text = str(e)
+    return f"Traceback (most recent call last):\n{at}{type(e)}{': ' if text != '' else ''}{text}\n"
+
+class _TextResult(TestResult):
+    __out: sys.TextIO
+    __level: int
+    __docs: bool
+    __new_line: bool = true
+    def __init__(self, out: sys.TextIO, level: int, docs: bool):
+        super().__init__()
+        self.__out = out
+        self.__level = level
+        self.__docs = docs
+
+    def __title(self, t: _Test) -> str:
+        doc = t.shortDescription()
+        return str(t) if doc is none or not self.__docs else f"{t}\n{doc}"
+    @override
+    def __begin(self, test: _Test):
+        if self.__level > 1:
+            self.__out.write(self.__title(test) + " ... ")
+            self.__new_line = false
+    @override
+    def __report(self, test: _Test, short: str, long: str):
+        if self.__level == 1: self.__out.write(short)
+        elif self.__level > 1:
+            if test.sub != "" or self.__new_line:
+                if not self.__new_line: self.__out.write("\n")
+                self.__out.write(("  " if test.sub != "" else "") + self.__title(test) + " ... ")
+            self.__out.write(long + "\n")
+            self.__new_line = true
+
+    def __print(self, seconds: float):
+        w = self.__out.write
+        if self.__level > 0: w("\n")
+        for kind, list in [("ERROR", self.errors), ("FAIL", self.failures)]:
+            for t, text in list: w(f"{'=' * 70}\n{kind}: {self.__title(t)}\n{'-' * 70}\n{text}\n")
+        if len(self.unexpectedSuccesses) > 0:
+            w("=" * 70 + "\n")
+            for t in self.unexpectedSuccesses: w(f"UNEXPECTED SUCCESS: {self.__title(t)}\n")
+        n = self.testsRun
+        w(f"{'-' * 70}\nRan {n} test{'' if n == 1 else 's'} in {seconds:.3f}s\n\n")
+        var infos: list[str] = []
+        if not self.wasSuccessful():
+            w("FAILED")
+            if len(self.failures) > 0: infos.append(f"failures={len(self.failures)}")
+            if len(self.errors) > 0: infos.append(f"errors={len(self.errors)}")
+        elif n == 0 and len(self.skipped) == 0: w("NO TESTS RAN")
+        else: w("OK")
+        if len(self.skipped) > 0: infos.append(f"skipped={len(self.skipped)}")
+        if len(self.expectedFailures) > 0: infos.append(f"expected failures={len(self.expectedFailures)}")
+        if len(self.unexpectedSuccesses) > 0: infos.append(f"unexpected successes={len(self.unexpectedSuccesses)}")
+        w((f" ({', '.join(infos)})" if len(infos) > 0 else "") + "\n")
+
+class TextTestRunner:
+    __out: sys.TextIO
+    __docs: bool
+    __level: int
+    __failfast: bool
+    def __init__(self, stream: sys.TextIO? = none, descriptions: bool = true, verbosity: int = 1, failfast: bool = false, buffer: bool = false):
+        self.__out = stream ?? sys.TextIO.__from__(sys.stderr)
+        self.__docs = descriptions
+        self.__level = verbosity
+        self.__failfast = failfast
+    def run(self, test: TestSuite) -> TestResult:
+        r = _TextResult(self.__out, self.__level, self.__docs)
+        r.failfast = self.__failfast
+        start = time.perf_counter()
+        test.run(r)
+        r.__print(time.perf_counter() - start)
+        return r
+
+class TestProgram:
+    result: TestResult
+
+# The names in the arguments are "Class", "Class.method" or the same behind a module.
+def _chosen(all: list[_Suite], names: list[str], patterns: list[str]) -> list[_Suite]:
+    fits = (t: _Test) => len(patterns) == 0 or any([_matches(t.id(), p) for p in patterns])
+    var out: list[_Suite] = []
+    if len(names) == 0:
+        for s in all: out.append(_Suite(s.name, [t for t in s.tests if fits(t)], s.up, s.down))
+    for name in names:
+        var found = false
+        for s in all:
+            if s.name == name or s.name.endswith("." + name):
+                out.append(_Suite(s.name, [t for t in s.tests if fits(t)], s.up, s.down))
+                found = true
+            else:
+                some = [t for t in s.tests if t.id() == name or t.id().endswith("." + name)]
+                if len(some) > 0:
+                    out.append(_Suite(s.name, some, s.up, s.down))
+                    found = true
+        if not found:
+            eprint(f"error: there is no test {repr(name)}")
+            exit(1)
+    return out
+
+# `-k`: part of the name, or a pattern with `*`.
+def _matches(id: str, pattern: str) -> bool:
+    if "*" not in pattern:
+        return pattern in id
+    parts = [re.escape(p) for p in pattern.split("*")]
+    return re.fullmatch(".*".join(parts), id) is not none
+
+def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? = none, testRunner: TextTestRunner? = none, testLoader: TestLoader? = none, exit: bool = true,
+        verbosity: int = 1, failfast: bool = false, catchbreak: bool = false, buffer: bool = false, __suites: list[_Suite] = [], __up: (fn())? = none, __down: (fn())? = none) -> TestProgram:
+    var level = verbosity
+    var fast = failfast
+    names: list[str] = []
+    patterns: list[str] = []
+    usage = "usage: [-h] [-v] [-q] [-f] [-k PATTERN] [tests ...]"
+    words: list[str] = []
+    for w in (argv ?? sys.argv)[1:]:
+        # `-vf` and `-kname`
+        if len(w) > 2 and w.startswith("-k"): words.extend(["-k", w[2:].removeprefix("=")])
+        elif re.fullmatch("-[vqfbc]{2,}", w) is not none: words.extend(["-" + c for c in w[1:]])
+        else: words.append(w)
+    var i = 0
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w == "-v" or w == "--verbose": level = 2
+        elif w == "-q" or w == "--quiet": level = 0
+        elif w == "-f" or w == "--failfast": fast = true
+        elif w == "-b" or w == "--buffer" or w == "-c" or w == "--catch" or w == "--locals": pass
+        elif w == "-k" and i < len(words):
+            patterns.append(words[i])
+            i += 1
+        elif w == "-h" or w == "--help":
+            print(usage + "\n\ntests: names of test classes or `Class.method`; without names all tests run")
+            raise SystemExit(0)
+        elif w.startswith("-"):
+            eprint(usage)
+            eprint("error: argument -k: expected one argument" if w == "-k" else f"error: unrecognized arguments: {w}")
+            raise SystemExit(2)
+        else: names.append(w)
+    if len(names) == 0 and defaultTest is not none: names.append(defaultTest)
+    suite = TestSuite(_chosen(__suites, names, patterns))
+    suite.__up = __up
+    suite.__down = __down
+    runner = testRunner ?? TextTestRunner(none, true, level, fast)
+    result = runner.run(suite)
+    if exit:
+        raise SystemExit(5 if result.testsRun == 0 and len(result.skipped) == 0 else (0 if result.wasSuccessful() else 1))
+    return TestProgram(result)

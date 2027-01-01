@@ -1,0 +1,41 @@
+# `isinstance(x, type(y))`: the class that `y` really has.
+class Shape:
+    def __eq__(self, other):
+        if not isinstance(other, self.__class__):
+            return NotImplemented
+        return self.key() == other.key()
+    def same(self, o): return isinstance(o, type(self))
+    def __hash__(self): return hash(self.key())
+    def key(self): return 0
+class Sq(Shape):
+    def __init__(self, a): self.a = a
+    def key(self): return self.a
+    def bigger(self, other):
+        if isinstance(other, type(self)): return self.a > other.a
+        return None
+class Ci(Shape):
+    def __init__(self, r): self.r = r
+    def key(self): return self.r
+class SubSq(Sq): pass
+class Named:
+    def __init__(self, n=""): self.n = n
+class NSq(Named, Sq):
+    def __init__(self, a, n):
+        Named.__init__(self, n); Sq.__init__(self, a)
+all = [Shape(), Sq(1), Ci(1), SubSq(1), NSq(1, "x")]
+for a in all:
+    print([isinstance(b, type(a)) for b in all], [a.same(b) for b in all], [a == b for b in all])
+s = Sq(3)
+print(isinstance(s, type(all[2])), isinstance(s, type(all[1])), isinstance(all[3], type(s)), isinstance(all[0], type(s)))
+print(s.bigger(Sq(2)), s.bigger(SubSq(5)), SubSq(1).bigger(s), s.bigger(NSq(1, "")))
+print(isinstance(3, type(4)), isinstance("a", type(4)), isinstance([1], type([])))
+def eq(a, b): return isinstance(b, type(a)) and a == b
+print(eq(1, 1), eq("a", "a"))
+n: list[Named] = [Named("q"), NSq(2, "z")]
+print([isinstance(s, type(x)) for x in n], [isinstance(x, type(NSq(0, ""))) for x in n], [isinstance(x, type(y)) for x in n for y in n])
+class Money:
+    def __init__(self, v): self.v = v
+    def __add__(self, o):
+        if isinstance(o, self.__class__): return Money(self.v + o.v)
+        return Money(self.v + o)
+print((Money(1) + Money(2)).v, (Money(1) + 5).v)

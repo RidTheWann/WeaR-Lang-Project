@@ -1,0 +1,6 @@
+# A handler with other parameters than the host gives.
+import game
+def frame(): pass
+def two(a: float, b: float): pass
+game.run(frame)  # error: `frame` takes no arguments, found 1
+game.run(two)  # error: `two` is missing the argument `b`

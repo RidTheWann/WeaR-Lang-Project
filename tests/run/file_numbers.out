@@ -1,0 +1,11 @@
+int true true true
+['first', 'second']
+6
+b'first\nse' b'cond\nthird\n'
+9 Bad file descriptor
+exists
+[1, 2, 255]
+1
+false false
+out
+[Errno 2] No such file or directory: '/no/such/file'

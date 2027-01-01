@@ -1,0 +1,815 @@
+# Work in other processes. A worker is a copy of the program at the moment when it starts (`fork`), so it has all functions,
+# variables and arguments; only results, errors and what goes through a queue or a pipe travel, as bytes.
+# Without fork (JavaScript, WebAssembly, Windows) the tasks run here, one after the other, with copies of their arguments.
+
+import _host
+import copy
+import random
+
+# ---- values as bytes
+
+extern c def _write() = "wr_proc_write"
+extern c def _put_byte(x: int) = "wr_proc_put_byte"
+extern c def _put_int(x: int) = "wr_proc_put_int"
+extern c def _put_float(x: float) = "wr_proc_put_float"
+extern c def _put_str(x: str) = "wr_proc_put_str"
+extern c def _number(id: int) -> int = "wr_proc_number"
+extern c def _get_byte() -> int = "wr_proc_get_byte"
+extern c def _get_int() -> int = "wr_proc_get_int"
+extern c def _get_float() -> float = "wr_proc_get_float"
+extern c def _get_str() -> str = "wr_proc_get_str"
+extern c def _met() -> int = "wr_proc_met"
+extern c def _done() = "wr_proc_done"
+extern c def _raised() -> int = "wr_proc_raised"
+extern c def _raise_at(at: int) = "wr_proc_raise_at"
+
+# `__send(x, w)` in the compiler goes through the parts of a value with the methods of this class.
+class _Out:
+    # For a process that may have other values in the variables of the program.
+    far: bool = false
+
+    def put[T](self, x: T): __send(x, self)
+    def tag(self, n: int): _put_int(n)
+    def byte(self, n: int): _put_byte(n)
+    def number(self, x: float): _put_float(x)
+    def text(self, x: str): _put_str(x)
+
+    def items[T](self, xs: list[T]):
+        if self.is_new(xs):
+            _put_int(len(xs))
+            for x in xs:
+                self.put(x)
+
+    def pairs[K, V](self, d: dict[K, V]):
+        if self.is_new(d):
+            _put_int(len(d))
+            for k, v in d.items():
+                self.put(k)
+                self.put(v)
+
+    def members[T](self, s: set[T]):
+        if self.is_new(s):
+            _put_int(len(s))
+            for x in s:
+                self.put(x)
+
+    def function(self, id: int):
+        if id == 0:
+            raise TypeError("a function that uses variables of another function cannot be sent to another process")
+        if id < 0 and self.far:
+            raise TypeError("a function without a name that uses variables")
+        _put_int(abs(id))
+
+    def refuse(self, x): raise TypeError("a value of type " + __class_name(x) + " cannot be sent to another process")
+
+    # False for something that has been written before: then its number is enough.
+    def is_new[T](self, x: T) -> bool:
+        if not __ref_shared(x):
+            _put_int(0)
+            return true
+        n = _number(id(x))
+        _put_int(1 if n < 0 else n + 2)
+        return n < 0
+
+# The way back, for `__receive(r)`.
+class _In:
+    _ends: list[fn()] = []
+
+    def get[T](self) -> T: return __receive(self)
+    def tag(self) -> int: return _get_int()
+    def byte(self) -> int: return _get_byte()
+    def number(self) -> float: return _get_float()
+    def text(self) -> str: return _get_str()
+
+    def items[T](self) -> list[T]:
+        how = _get_int()
+        if how > 1:
+            return self.again(how)
+        xs: list[T] = []
+        self.keep(xs, how)
+        for _ in range(_get_int()):
+            xs.append(self.get())
+        return xs
+
+    def pairs[K, V](self) -> dict[K, V]:
+        how = _get_int()
+        if how > 1:
+            return self.again(how)
+        d: dict[K, V] = {}
+        self.keep(d, how)
+        for _ in range(_get_int()):
+            k: K = self.get()
+            d[k] = self.get()
+        return d
+
+    def members[T](self) -> set[T]:
+        how = _get_int()
+        if how > 1:
+            return self.again(how)
+        s: set[T] = set()
+        self.keep(s, how)
+        for _ in range(_get_int()):
+            s.add(self.get())
+        return s
+
+    def keep[T](self, x: T, how: int):
+        if how == 1:
+            all: dict[int, T] = _known()
+            if len(all) == 0:
+                self._ends.append(lambda: all.clear())
+            all[_met()] = x
+    def again[T](self, how: int) -> T:
+        all: dict[int, T] = _known()
+        return all[how - 2]
+
+    # After the last part.
+    def end(self):
+        _done()
+        for f in self._ends:
+            f()
+        self._ends.clear()
+
+# What was met several times in the value that is being read: one dict per type.
+@cache
+def _known[T]() -> dict[int, T]: return __cache
+
+_out = _Out()
+_in = _In()
+
+def _read[T]() -> T:
+    x: T = _in.get()
+    __sendable(x)
+    _in.end()
+    return x
+
+# An error arrives as an object of the same class with the same fields. One that cannot be sent keeps its text.
+def _put_error(e: Error, start: fn()):
+    try:
+        start()
+        _out.put(e)
+    except TypeError:
+        start()
+        text = __class_name(e) + ": " + str(e)
+        other: Error = RuntimeError(text)
+        _out.put(other)
+
+# ---- processes
+
+extern c def _can_fork() -> bool = "wr_proc_can_fork"
+extern c def _fork(group: int, daemon: bool) -> int = "wr_proc_fork"
+extern c def _send() = "wr_proc_send"
+extern c def _exit(code: int) = "wr_proc_exit"
+extern c def _wait(timeout: float) -> int = "wr_proc_wait"
+extern c def _ready() -> bool = "wr_proc_ready"
+extern c def _group(child: int) -> int = "wr_proc_group"
+extern c def _status(child: int) -> int = "wr_proc_status"
+extern c def _pid(child: int) -> int = "wr_proc_pid"
+extern c def _mine(child: int) -> bool = "wr_proc_mine"
+extern c def _kill(child: int, hard: bool) = "wr_proc_kill"
+extern c def _join(child: int, timeout: float) -> bool = "wr_proc_join"
+extern c def _forget(child: int) = "wr_proc_forget"
+extern c def _end_group(group: int) = "wr_proc_end_group"
+extern c def _board() -> int = "wr_proc_board"
+extern c def _board_end(board: int) = "wr_proc_board_end"
+extern c def _claim(board: int, known: int) -> int = "wr_proc_claim"
+extern c def _begin(board: int, task: int) -> bool = "wr_proc_begin"
+extern c def _unclaimed(board: int, known: int) -> int = "wr_proc_unclaimed"
+extern c def _owner(board: int, task: int) -> int = "wr_proc_owner"
+extern c def _cancel(board: int, task: int) -> bool = "wr_proc_cancel"
+const _TASKS = 1 << 24
+
+# How many processes there are between the program and this one.
+_depth = 0
+_groups = 0
+# Workers that this process has started, and which one this process is.
+_hired = 0
+_worker = 0
+# Those that have workers.
+_teams: dict[int, Team] = {}
+
+def _flush_files():
+    for f in __open_files.values():
+        if f.text is not none:
+            f.text.flush()
+        if f.data is not none:
+            f.data.flush()
+
+# 0 in the new process, as in C.
+def start(group: int, daemon: bool) -> int:
+    global _depth, _hearing
+    _flush_files()
+    child = _fork(group, daemon)
+    if child == 0:
+        _depth += 1
+        _hearing = false
+        _teams.clear()
+        _at_end.clear()
+        random.seed()
+    return child
+
+# What has to be done before the program, or a process of it, ends.
+_at_end: list[fn()] = []
+
+def at_end(f: fn()): _at_end.append(f)
+
+# The compiler calls it at the end of the program, also after an error. The tasks of an executor are done to the last;
+# a pool ends with its program.
+def __at_end():
+    while len(_at_end) > 0:
+        try:
+            _at_end.pop(0)()
+        except BaseException as e:
+            report(e)
+    if not __is_js_host():
+        try:
+            teams = list(_teams.values())
+        except BaseException:
+            teams = []
+        for team in teams:
+            if team.fragile and team.broken is none:
+                try:
+                    team.close()
+                    until(() => team.is_over(), none)
+                except BaseException as e:
+                    report(e)
+
+def leave(code: int):
+    __at_end()
+    _flush_files()
+    _exit(code)
+
+def depth() -> int: return _depth
+def worker() -> int: return _worker
+def can_fork() -> bool: return _can_fork()
+
+# A process of its own with the status `body()`: its handle and its number.
+def launch(daemon: bool, body: fn() -> int) -> (int, int):
+    if __is_js_host():
+        return (0, 0)
+    else:
+        global _worker
+        child = start(0, daemon)
+        if child == 0:
+            _worker = 0
+            leave(body())
+        if child < 0:
+            _host.fail()
+        return (child, _pid(child))
+
+# The status of a process, none if it has not ended in time. After that the handle is of no use. Endless if timeout < 0.
+def ending(child: int, timeout: float) -> int?:
+    if __is_js_host() or not _join(child, timeout):
+        return none
+    status = _status(child)
+    _forget(child)
+    return status
+
+def signal(child: int, hard: bool):
+    if not __is_js_host():
+        _kill(child, hard)
+
+def release(child: int):
+    if not __is_js_host():
+        _forget(child)
+
+class _Task:
+    run: fn(int)
+    done: fn()
+    fail: fn(Error, int)
+
+# Tasks and the workers that do them. A worker that starts knows all tasks that there are, for it has a copy of everything.
+# Then it waits for more, which come as bytes through a channel that all workers have. A function that uses variables of
+# another function cannot travel: its task needs a worker that starts after it.
+class Team:
+    limit: int
+    # Runs first in every worker.
+    _setup: fn()
+    # Whether the end of a worker in the middle of a task is the end of everything.
+    fragile: bool
+    broken: Error? = none
+    _number: int = 0
+    _home: int
+    # Who has taken which task, see runtime/c/_process_native.c
+    _board: int = 0
+    _channel: int = 0
+    _count: int = 0
+    _tasks: dict[int, _Task] = {}
+    _workers: int = 0
+    # Those of them that do no more tasks.
+    _leaving: set[int] = set()
+    # How many ended before their first task since the last result.
+    _lazy: int = 0
+    # Tasks that no worker knows, and how many workers were asked to make room for one that does.
+    _strange: int = 0
+    _asked: int = 0
+    # Nothing more will be added.
+    _closed: bool = false
+    _began: bool = false
+
+    def __init__(self, limit: int, setup: fn(), fragile: bool):
+        self.limit = limit
+        self._setup = setup
+        self.fragile = fragile
+        self._home = _depth
+
+    # `f(data)` runs in a worker with a copy of `data`; `done` gets its result here, or `fail` an error and the place where
+    # it was raised. `flush()` is called after the last one. The result is the number of the task, -1 if it is already done.
+    # `f` uses no variables but its parameter.
+    def add[D, T](self, f: fn(D) -> list[T], data: D, done: fn(list[T]), fail: fn(Error, int)) -> int:
+        if __is_js_host():
+            self._do_here(f, data, done, fail)
+            return -1
+        elif not _can_fork():
+            self._do_here(f, data, done, fail)
+            return -1
+        else:
+            if self._home == _depth and self._count >= _TASKS div 2:
+                self.flush()
+                until(() => self.is_idle(), none)
+                self.stop()
+            if self._home != _depth or self._count == 0 or self._count >= _TASKS div 2:
+                self._renew()
+            i = self._count
+            self._count += 1
+            if self._busy() > 0 and not self._post(i, f, data):
+                self._strange += 1
+            # A worker that starts later would see what the program has changed in `data` meanwhile.
+            given = copied(data)
+            self._tasks[i] = _Task((n) => _perform(n, () => f(given)), () => done(_read()), fail)
+            return i
+
+    def _do_here[D, T](self, f: fn(D) -> list[T], data: D, done: fn(list[T]), fail: fn(Error, int)):
+        if not self._began:
+            self._began = true
+            try:
+                self._setup()
+            except BaseException as e:
+                self.broken = e
+        broken = self.broken
+        if broken is not none:
+            fail(broken, 0)
+            return
+        out: list[T] = []
+        __sendable(out)
+        try:
+            out = copied(f(copied(data)))
+        except BaseException as e:
+            fail(e, place())
+            return
+        done(out)
+
+    # Tells the workers about a task. False if it cannot travel.
+    def _post[D, T](self, i: int, f: fn(D) -> list[T], data: D) -> bool:
+        if not __is_sendable(data):
+            return false
+        else:
+            # The worker finds this function by its number, so it must not use the variables above.
+            there = (n: int) => {
+                _perform(n, () => {
+                    task: fn(D) -> list[T] = _in.get()
+                    copy: D = _in.get()
+                    _in.end()
+                    return task(copy)
+                })
+            }
+            _out.far = true
+            try:
+                _write()
+                _put_int(i)
+                _out.put(there)
+                _out.put(f)
+                _out.put(data)
+            except TypeError:
+                return false
+            finally:
+                _out.far = false
+            self._send_all()
+            return true
+
+    # One of the workers will end when it has nothing else to do.
+    def _dismiss(self):
+        _write()
+        _put_int(-1)
+        self._send_all()
+        self._asked += 1
+
+    def _send_all(self):
+        if _channel_put(self._channel, -1.0) < 0:
+            _host.fail()
+
+    # For a process that got the object from its parent, and to use the numbers again.
+    def _renew(self):
+        if self._home != _depth:
+            self._home = _depth
+            self._tasks = {}
+            self._workers = 0
+            self._leaving = set()
+            self._strange = 0
+            self._asked = 0
+            if self._channel != 0:
+                _channel_close(self._channel, 3)
+                self._channel = 0
+        elif self._board != 0:
+            _board_end(self._board)
+        self._count = 0
+        self._board = _board()
+        if self._board == 0:
+            _host.fail()
+
+    def _busy(self) -> int: return self._workers - len(self._leaving)
+
+    # After new tasks: starts workers as long as there are more tasks than workers.
+    def flush(self):
+        if __is_js_host():
+            pass
+        elif _can_fork():
+            while self._workers > 0 and not _hearing and step(0.0):
+                pass
+            strange = min(self._strange, self.limit)
+            n = min(self.limit - self._busy(), max(len(self._tasks) - self._busy(), strange))
+            for _ in range(strange - n - self._asked):
+                self._dismiss()
+            self._hire(n)
+
+    def _hire(self, n: int):
+        global _groups, _hired, _worker
+        if n <= 0:
+            return
+        if self._workers == 0:
+            _groups += 1
+            self._number = _groups
+            self._channel = new_channel(0)
+            if self._closed:
+                _channel_end(self._channel)
+        for _ in range(n):
+            _teams[self._number] = self
+            _hired += 1
+            child = start(self._number, true)
+            if child == 0:
+                _worker = _hired
+                _hired = 0
+                self._work(self._count)
+            if child < 0:
+                if self._workers == 0:
+                    self._forget()
+                if self._busy() == 0:
+                    _host.fail()
+                return
+            self._workers += 1
+            self._strange = 0
+
+    # In a worker. `known` is the number of tasks there were when it began.
+    def _work(self, known: int):
+        try:
+            self._setup()
+        except BaseException as e:
+            _put_error(e, () => { _write(); _put_int(-2) })
+            _send()
+            leave(1)
+        i = _claim(self._board, known)
+        while i >= 0:
+            self._tasks[i].run(i)
+            i = _claim(self._board, known)
+        while _channel_get(self._channel, -1.0, true) == 1:
+            i = _get_int()
+            if i < 0:
+                break
+            there: fn(int) = _in.get()
+            if _begin(self._board, i):
+                there(i)
+        _write()
+        _put_int(-1)
+        _send()
+        leave(0)
+
+    # A worker has sent something.
+    def heard(self, child: int):
+        i = _get_int()
+        if i == -1:
+            _done()
+            self._asked = max(self._asked - 1, 0)
+            self._leaving.add(child)
+            self._go_on()
+        elif i == -2:
+            e: Error = _read()
+            self._break(e, "A process in the process pool failed in its initializer: " + __class_name(e) + ": " + str(e))
+        else:
+            task = self._tasks.pop(i)!
+            self._lazy = 0
+            how = _get_int()
+            if how == 0:
+                task.done()
+            else:
+                e: Error = _read()
+                task.fail(e, how - 1)
+
+    def ended(self, child: int):
+        self._workers -= 1
+        left = child in self._leaving
+        self._leaving.discard(child)
+        if self._workers == 0:
+            self._forget()
+        pid = _pid(child)
+        status = _status(child)
+        _forget(child)
+        if not left:
+            self._asked = 0
+            self._lost(pid, status)
+            self._go_on()
+
+    # Without any worker
+    def _forget(self):
+        _teams.remove(self._number)
+        _channel_close(self._channel, 3)
+        self._channel = 0
+        self._asked = 0
+
+    # After a worker has left: others for the tasks that nobody has begun.
+    def _go_on(self):
+        if self.broken is none:
+            if self._lazy <= self.limit or self._busy() == 0:
+                self._hire(min(self.limit - self._busy(), _unclaimed(self._board, self._count)))
+            if self._busy() == 0:
+                self._give_up(list(self._tasks), "a worker process ended in the middle of its task")
+
+    # A worker did not come to the end of its tasks.
+    def _lost(self, pid: int, status: int):
+        if self.fragile:
+            self._break(none, "A process in the process pool was terminated abruptly while the future was running or pending.")
+            return
+        how = f" (signal {-status})" if status < 0 else f" (status {status})"
+        lost = [i for i in self._tasks if _owner(self._board, i) == pid]
+        if len(lost) > 0:
+            self._give_up(lost, "a worker process ended in the middle of its task" + how)
+        else:
+            # It had none, and another one may have more luck.
+            self._lazy += 1
+            if self._lazy > self.limit and self._busy() == 0:
+                self._lazy = 0
+                self._give_up([i for i in self._tasks if _cancel(self._board, i)], "the worker processes end before their first task" + how)
+
+    def _give_up(self, tasks: list[int], why: str):
+        for i in tasks:
+            task = self._tasks.pop(i)
+            if task is not none:
+                task.fail(ProcessError(why), 0)
+
+    def _break(self, e: Error?, text: str):
+        error = BrokenProcessPool(text)
+        self.broken = error
+        tasks = self._tasks
+        self.stop()
+        for t in tasks.values():
+            t.fail(error, 0)
+
+    # Withdraws all tasks that nobody has begun: `fail` gets the place -1.
+    def withdraw(self):
+        for i in list(self._tasks):
+            fail = self._tasks[i].fail
+            if self.cancel(i):
+                fail(ProcessError("withdrawn"), -1)
+
+    # Withdraws a task that nobody has begun.
+    def cancel(self, i: int) -> bool:
+        if __is_js_host():
+            return false
+        else:
+            if self._home != _depth or i not in self._tasks or not _cancel(self._board, i):
+                return false
+            self._tasks.remove(i)
+            return true
+
+    # Whether somebody has taken the task.
+    def is_running(self, i: int) -> bool:
+        if __is_js_host():
+            return false
+        else:
+            return i in self._tasks and _owner(self._board, i) > 0
+
+    def is_idle(self) -> bool: return len(self._tasks) == 0
+
+    # Nothing more will be added: the workers end after the last task.
+    def close(self):
+        if not __is_js_host():
+            if not self._closed and self._home == _depth and self._channel != 0:
+                _channel_end(self._channel)
+        self._closed = true
+
+    # Whether no worker is left either.
+    def is_over(self) -> bool: return self._home != _depth or self.is_idle() and self._workers == 0
+
+    # Whether a worker will say something some time.
+    def is_waiting(self) -> bool: return self._closed or not self.is_idle()
+
+    # Stops all workers at once.
+    def stop(self):
+        if __is_js_host():
+            pass
+        else:
+            if self._home == _depth and self._workers > 0:
+                _end_group(self._number)
+                self._workers = 0
+                self._leaving = set()
+                self._forget()
+            self._tasks = {}
+
+    def __del__(self):
+        if __is_js_host():
+            pass
+        else:
+            if self._board != 0:
+                _board_end(self._board)
+            if self._channel != 0:
+                _channel_close(self._channel, 3)
+
+class ProcessError(Error): pass
+class BrokenExecutor(RuntimeError): pass
+class BrokenProcessPool(BrokenExecutor): pass
+
+def _perform[T](i: int, f: fn() -> list[T]):
+    try:
+        xs = f()
+        _write()
+        _put_int(i)
+        _put_int(0)
+        _out.put(xs)
+    except BaseException as e:
+        at = _raised()
+        _put_error(e, () => { _write(); _put_int(i); _put_int(at + 1) })
+    _send()
+
+# While `step` handles something, which may call functions of the program.
+_hearing = false
+
+# Handles what the next worker of any team has to say. False if the time is over or nobody will say anything.
+def step(timeout: float) -> bool:
+    if __is_js_host():
+        return false
+    else:
+        global _hearing
+        if not any(t.is_waiting() for t in _teams.values()):
+            timeout = 0.0
+        child = _wait(timeout)
+        if child == 0:
+            return false
+        team = _teams[_group(child)]
+        before = _hearing
+        _hearing = true
+        try:
+            if _ready():
+                team.heard(child)
+            else:
+                team.ended(child)
+        finally:
+            _hearing = before
+        return true
+
+# Waits until `done()`, at most for `timeout` seconds.
+def until(done: fn() -> bool, timeout: float?) -> bool:
+    if timeout is none:
+        while not done():
+            if not step(-1.0):
+                raise RuntimeError("no process is left that could do the work")
+        return true
+    end = __time_mono() + timeout
+    while not done():
+        left = end - __time_mono()
+        if not step(max(left, 0.0)):
+            return done()
+    return true
+
+# Where the last error was raised.
+def place() -> int:
+    if __is_js_host():
+        return 0
+    else:
+        return _raised()
+
+# A task must not see what another one did with the same arguments.
+def copied(x): return copy._around(x)
+
+# Calls a function of the program that is told about a result. It is called where the program waits for something, maybe for
+# something else, which must not fail because of it.
+def tell(f, x):
+    try:
+        f(x)
+    except Exception as e:
+        eprint("exception calling callback")
+        report(e)
+
+# What the workers do first.
+def setup(initializer, initargs) -> fn():
+    if initializer is none:
+        return () => {}
+    else:
+        return () => { initializer(*initargs) }
+
+def chunks[T](xs: list[T], size: int) -> list[list[T]]: return [xs[i:i + size] for i in range(0, len(xs), size)]
+
+# As `__uncaught` in the prelude does it. It raises nothing itself.
+def report(e: Error):
+    var text = e.__text
+    at = ""
+    try:
+        text = str(e)
+    except:
+        pass
+    try:
+        at = __site_of(e)
+    except:
+        pass
+    eprint("error: " + __class_name(e) + (": " + text if text != "" else ""))
+    if at != "":
+        eprint("  at " + at)
+
+# Raises an error of a worker. The report about one that nobody catches shows where it was raised first.
+def throw(e: Error, at: int):
+    if not __is_js_host():
+        _raise_at(at)
+    raise e
+
+# ---- channels and locks, see runtime/c/_process_native.c
+
+extern c def _channel(room: int) -> int = "wr_proc_channel"
+extern c def _channel_put(channel: int, timeout: float) -> int = "wr_proc_channel_put"
+extern c def _channel_get(channel: int, timeout: float, take: bool) -> int = "wr_proc_channel_get"
+extern c def _channel_len(channel: int) -> int = "wr_proc_channel_len"
+extern c def _channel_end(channel: int) = "wr_proc_channel_end"
+extern c def _channel_close(channel: int, ends: int) = "wr_proc_channel_close"
+extern c def _lock() -> int = "wr_proc_lock"
+extern c def _lock_take(lock: int, timeout: float) -> bool = "wr_proc_lock_take"
+extern c def _lock_give(lock: int) = "wr_proc_lock_give"
+extern c def _lock_end(lock: int) = "wr_proc_lock_end"
+
+def new_channel(room: int) -> int:
+    if __is_js_host():
+        return 0
+    else:
+        channel = _channel(room)
+        if channel == 0:
+            _host.fail()
+        return channel
+
+def channel_put[T](channel: int, x: T, timeout: float) -> int:
+    if __is_js_host():
+        return 0
+    else:
+        _write()
+        _out.put(x)
+        r = _channel_put(channel, timeout)
+        if r < 0:
+            _host.fail()
+        return r
+
+# With `take` the value can be read then with `channel_take`.
+def channel_get(channel: int, timeout: float, take: bool) -> int:
+    if __is_js_host():
+        return 0
+    else:
+        r = _channel_get(channel, timeout, take)
+        if r < 0:
+            _host.fail()
+        return r
+
+def channel_take[T]() -> T:
+    if __is_js_host():
+        panic("no channel")
+    else:
+        return _read()
+
+def channel_len(channel: int) -> int:
+    if __is_js_host():
+        return 0
+    else:
+        return _channel_len(channel)
+
+def channel_close(channel: int, ends: int):
+    if not __is_js_host():
+        _channel_close(channel, ends)
+
+def new_lock() -> int:
+    if __is_js_host():
+        return 0
+    else:
+        lock = _lock()
+        if lock == 0:
+            _host.fail()
+        return lock
+
+def take_lock(lock: int, timeout: float) -> bool:
+    if __is_js_host():
+        return true
+    else:
+        if _lock_take(lock, timeout):
+            return true
+        if timeout < 0.0:
+            raise RuntimeError("two processes wait for each other's lock")
+        return false
+
+def give_lock(lock: int):
+    if not __is_js_host():
+        _lock_give(lock)
+
+def end_lock(lock: int):
+    if not __is_js_host():
+        _lock_end(lock)

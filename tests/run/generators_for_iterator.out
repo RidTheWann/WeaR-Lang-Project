@@ -1,0 +1,16 @@
+make 0
+show 0
+make 1
+show 1
+make 2
+[2]
+show 1
+AB
+[0.5, 1.5]
+T 'int' object is not iterable
+make 0
+show 0
+make 1
+show 1
+make 2
+2 end

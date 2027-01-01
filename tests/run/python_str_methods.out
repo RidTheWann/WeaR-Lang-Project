@@ -1,0 +1,57 @@
+13 17 13 0 0 -1
+4 7 18 -1 4 -1 -1
+4 1 4 0 1
+ValueError: substring not found
+ValueError: substring not found
+ValueError: substring not found
+true true false false false
+true true true false false
+['a', 'b  c d'] ['a', 'b', 'c d '] ['a', 'b'] ['a b c'] []
+['a', 'b,c'] ['a', 'b', 'c'] ['a,b', 'c'] [' a b', 'c'] ['a', 'b'] ['a', 'b'] [' a b', 'c']
+['a', 'b', 'c', 'd'] x| x |  x|
+['one', 'two', 'three', 'four', 'five', 'six', ''] ['a', 'b'] [] [''] ['', '']
+['one\n', 'two\r\n', 'three\r', 'four\x0b', 'five\u2028', 'six\n', '\n'] ['a\r\n', 'b\r'] ['ab'] ['\n']
+ương șț ⅷ ƯƠNG ȘȚ Ⅷ Ư
+strasse σίσυφοσ fin abc true
+'abc' true true false false false true true true false
+'a1' true false false false false true true true false
+'12' true false true true true false true true false
+'٣٤' true false true true true false true false false
+'²' true false false true true false true false false
+'½' true false false false true false true false false
+'三' true true false false true true true false false
+'a b' false false false false false false true true false
+'' false false false false false false true true false
+'_x1' false false false false false true true true false
+'1x' true false false false false false true true false
+'été' true true false false false true true false false
+'x३' true false false false false true true false false
+'३x' true false false false false false true false false
+'if' true true false false false true true true false
+'a-b' false false false false false false true true false
+'a\n' false false false false false false false true false
+'\xa0' false false false false false false false false false
+'tab\t' false false false false false false false true false
+'\\ "\'' false false false false false false true true false
+'Hello World' false false false false false false true true true
+'Hello world' false false false false false false true true false
+'HELLO' true true false false false true true true false
+"It'S A 3D Test" false false false false false false true true true
+'①' true false false true true false true false false
+'Tiếng Việt' false false false false false false true false true
+'ƠN' true true false false false true true false false
+'Și' true true false false false true true false true
+{97: 120, 98: 121, 99: 122} xxyyzz d abc ba
+a&lt;b&gt;&amp; tab    x BBc zbc
+xc {113: 5}
+ValueError: the first two maketrans arguments must have equal length
+ValueError: string keys in translate table must be of length 1
+Budi from Solo, {x} 'Budi' [  Budi] [Solo  ] 007|7.00|7
+KeyError
+ValueError: expected '}' before end of string
+ValueError: Single '}' encountered in format string
+ehlo axbxc  aB
+sTRASSE a, b ['a', 'b-c'] ['a-b', 'c']
+ValueError: empty separator
+ValueError: empty separator
+ValueError: empty separator

@@ -1,0 +1,181 @@
+# collections as in Python
+from collections import *
+
+def check_basics():
+    c = Counter("abracadabra")
+    print(c, c.most_common(2), c.most_common()[-1], c["zz"], c.total(), len(c), list(c.elements())[:6])
+    print(c + Counter("ab"), c - Counter("aab"), c & Counter("aabx"), c | Counter("zzab"))
+
+def check_basics_2():
+    c = Counter(a=3, b=1)
+    print(c)
+
+def check_basics_3():
+    a = Counter("aab"); b = Counter("aabc")
+    print(a <= b, a < b, a == b, a >= b, b > a, a != b)
+    a += b; print(a); a -= Counter("a"); print(a); a &= Counter("bbb"); print(a); a |= Counter("zz"); print(a)
+
+def check_basics_4():
+    c = Counter()
+    for w in "a b a".split(): c[w] += 1
+    print(c, sorted(c), max(c, key=c.get), c.pop("a"), c, "a" in c, c.get("q"), c.get("q", 0), c.setdefault("n", 4), c)
+
+def check_basics_5():
+    c = Counter("hello")
+    for k, v in c.items(): print(k, v, end=" ")
+    for k, v in c.most_common(1): print(k, v)
+    print({k: v for k, v in c.items() if v > 1}, sum(c.values()), c.copy() == c, bool(c), bool(Counter()))
+    c.clear(); print(c)
+
+def check_basics_6():
+    c = Counter([1, 2, 2]); c.update([2, 3]); c.update({1: 5}); c.subtract([1]); print(c, c.popitem(), c)
+
+def check_basics_7():
+    d = deque([1, 2, 3])
+    d.append(4); d.appendleft(0); print(d, d.pop(), d.popleft(), d, len(d), d[0], d[-1], d[1])
+    d.extend([7, 8]); d.extendleft([9, 10]); d.rotate(2); print(d); d.rotate(-1); print(d)
+    d[0] = 100; d.insert(1, 50); d.remove(50); del d[0]; print(d, d.index(7), d.count(7), 7 in d)
+    d.reverse(); print(d, list(reversed(d)), d.copy(), d.maxlen)
+    d.clear(); print(d, bool(d))
+
+def check_basics_8():
+    d = deque([1, 2], maxlen=2); d.append(3); print(d, d.maxlen); d.appendleft(0); print(d)
+    print(deque("abc") + deque("d"), deque([1]) * 3, deque([1, 2]) == deque([1, 2]), deque([1, 2]) < deque([1, 3]), deque([1]) != deque([2]))
+
+def check_basics_9():
+    d = deque([3, 1, 2]); print(sorted(d), max(d), sum(d), [x * 2 for x in d], list(d)[1:], d.index(2, 1))
+    d += [5]; print(d); a, *b = d; print(a, b)
+
+def check_basics_10():
+    try:
+        deque().pop()
+    except IndexError as e:
+        print("IndexError", e)
+    try:
+        deque().popleft()
+    except IndexError as e:
+        print("IndexError", e)
+    try:
+        deque([1]).remove(2)
+    except ValueError as e:
+        print("ValueError")
+
+def check_basics_11():
+    d = deque([1, 2], maxlen=2)
+    try:
+        d.insert(1, 3)
+    except IndexError as e:
+        print("IndexError", e)
+
+def check_basics_12():
+    o = OrderedDict([("a", 1), ("b", 2), ("c", 3)])
+    o.move_to_end("a"); print(o, list(o), o.popitem(), o.popitem(last=False), o)
+    o["z"] = 9; o.move_to_end("z", last=False); print(o, len(o), "z" in o, o.pop("z"), o.get("z"), list(reversed(o)))
+
+def check_basics_13():
+    o = OrderedDict(); o["x"] = 1; o.update({"y": 2}); print(o, o == {"x": 1, "y": 2}, o == OrderedDict([("y", 2), ("x", 1)]), list(o.keys()), list(o.values()), list(o.items()))
+    p = o | {"q": 3}; print(p, o.copy(), o.setdefault("x", 5)); o |= {"r": 4}; print(o); del o["x"]; print(o)
+
+def check_basics_14():
+    d = defaultdict(int); d["a"] += 1; print(d["b"], d, dict(d), len(d), sorted(d.items()), "c" in d, d.get("c"), d.get("c", 7))
+
+def check_basics_15():
+    d = defaultdict(list, {"a": [1]}); d["a"].append(2); d["b"].append(3); print(dict(d), d.pop("a"), list(d.keys()), d == {"b": [3]}, d.copy() == d)
+
+def check_basics_16():
+    d = defaultdict(set); d["a"].add(1); print(dict(d)); d2 = defaultdict(lambda: 5); print(d2["q"], dict(d2)); del d2["q"]; print(len(d2))
+    d3 = defaultdict(str); d3["x"] += "ab"; print(dict(d3)); d3.setdefault("y", "k"); d3.update({"z": "m"}); print(dict(d3), list(d3), list(d3.values()), bool(d3)); d3.clear(); print(len(d3))
+
+def check_basics_17():
+    m = ChainMap({"a": 1}, {"a": 2, "b": 3})
+    print(m["a"], m["b"], "b" in m, "z" in m, len(m), m.get("z"), m.get("z", 9), dict(m), sorted(m), m)
+    m["b"] = 10; print(m, m.maps, m.parents, m.new_child({"c": 5}), m.new_child()["a"])
+    del m["b"]; print(m["b"], list(m.items()), list(m.keys()), list(m.values()), m == {"a": 1, "b": 3})
+
+def check_basics_18():
+    m = ChainMap({"a": 1}, {"b": 3})
+    try:
+        del m["b"]
+    except KeyError as e:
+        print("KeyError", e)
+    try:
+        m["zz"]
+    except KeyError as e:
+        print("KeyError", e)
+    print(m.pop("a"), m, m.maps[1], bool(m)); m.clear(); print(m, len(ChainMap()))
+
+def check_basics_19():
+    c = Counter("abc"); print(Counter(c), sorted(c, key=lambda k: (-c[k], k)), [k for k, _ in c.most_common(2)])
+    print(c == {"a": 1, "b": 1, "c": 1}, repr(Counter()), str(Counter("a")))
+
+def check_basics_20():
+    words = "the cat the dog".split(); c = Counter(words); print(c.most_common(1)[0][0], c.most_common(1)[0], dict(c.most_common()))
+    print(Counter(len(w) for w in words), Counter(x % 2 for x in range(5)), Counter((1, 1, 2)))
+
+def check_basics_21():
+    dd = defaultdict(lambda: defaultdict(list)); dd["a"]["b"].append(1); print(dd["a"]["b"], len(dd))
+    for k, v in dd.items(): print(k, dict(v))
+
+def check_basics_22():
+    d = defaultdict(int)
+    for ch in "hello": d[ch] += 1
+    print(sorted(d.items(), key=lambda kv: (-kv[1], kv[0])), max(d, key=d.get), d | {"z": 1} == {"z": 1})
+
+def check_more():
+    print(OrderedDict.fromkeys("abc", 0), list(OrderedDict.fromkeys([3, 1, 3])), dict.fromkeys("ab"), dict.fromkeys([1, 2], "x"))
+
+def check_more_2():
+    q = deque([1, 2, 3])
+    q *= 2
+    print(q, list(reversed(q)), [x for x in reversed(q)])
+
+def check_more_3():
+    od = OrderedDict([("a", 1), ("b", 2)])
+    print(list(reversed(od)), list(reversed(od.items())))
+
+def check_more_4():
+    c = Counter("hello")
+    print(list(reversed(c)), c == {"h": 1, "e": 1, "l": 2, "o": 1}, dict(c))
+
+def check_more_5():
+    c = ChainMap({"a": 1}, {"b": 2, "a": 5})
+    print(c["a"], c["b"], len(c), list(c), "b" in c, c.get("z"), c.get("z", 9), dict(c), c.maps, c.parents, c.new_child({"k": 1}))
+
+def check_names_as_entries():
+    d = {"k": 1}
+    d.update(m=5)
+    o = OrderedDict(a=1)
+    o.update(z=4)
+    c = Counter(a=2)
+    c.update(b=5)
+    c.subtract(a=1)
+    print(d, o, c, dict(d, n=7), defaultdict(int, a=1))
+
+check_basics()
+check_basics_2()
+check_basics_3()
+check_basics_4()
+check_basics_5()
+check_basics_6()
+check_basics_7()
+check_basics_8()
+check_basics_9()
+check_basics_10()
+check_basics_11()
+check_basics_12()
+check_basics_13()
+check_basics_14()
+check_basics_15()
+check_basics_16()
+check_basics_17()
+check_basics_18()
+check_basics_19()
+check_basics_20()
+check_basics_21()
+check_basics_22()
+check_more()
+check_more_2()
+check_more_3()
+check_more_4()
+check_more_5()
+check_names_as_entries()

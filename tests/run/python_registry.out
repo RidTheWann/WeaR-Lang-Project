@@ -1,0 +1,8 @@
+hello world hello bob 6 HI!HI!HI!
+{'hello': {}, 'sum': {'kind': 'math'}, 'shout': {'kind': 'text'}} ['hello', 'shout', 'sum']
+1548008755920 61 fib
+[0, 2, 4, 6] 4
+10
+hello-big-world
+36 true
+[1, 4, 9, 16] [1, 2, 3] [('a', 'b'), ('c', 'd'), ('e', 'f')]

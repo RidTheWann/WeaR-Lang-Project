@@ -1,0 +1,62 @@
+try:
+    print(undefined_thing)
+except NameError as e:
+    print("NameError:", e)
+try:
+    missing_function(1, 2)
+except NameError as e:
+    print(e)
+try:
+    value = nothing + 1
+    print(value)
+except (NameError, TypeError) as e:
+    print(type(e).__name__, "-", e)
+def safe(f):
+    try:
+        return f()
+    except TypeError:
+        return "type error"
+    except ZeroDivisionError:
+        return "zero"
+print(safe(lambda: 1 // 0))
+class Dog:
+    def __init__(self, name): self.name = name
+d = Dog("Rex")
+for kind in ("name", "age"):
+    try:
+        if kind == "name":
+            print(d.name)
+        else:
+            print(d.age)
+    except AttributeError as e:
+        print(f"no {kind}: {e}")
+try:
+    text = f"{d.owner} owns"
+    print(text)
+except AttributeError:
+    print("nobody")
+try:
+    xs = [3, 1, 2]
+    xs.shove(4)
+    print(xs)
+except AttributeError as e:
+    print(e)
+try:
+    total = None + 1
+except TypeError as e:
+    print(e)
+try:
+    n = 5
+    n[0]
+except TypeError as e:
+    print(e)
+try:
+    for x in 5:
+        print(x)
+except TypeError as e:
+    print(e)
+try:
+    add = lambda a, b: a + b
+    add(1)
+except TypeError as e:
+    print("wrong count")

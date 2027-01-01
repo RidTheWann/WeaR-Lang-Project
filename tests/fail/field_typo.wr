@@ -1,0 +1,10 @@
+# A new attribute that nothing reads, with almost the name of another, is a typing mistake.
+class User:
+    def __init__(self, name): self.name = name
+    def rename(self, name): self.nmae = name  # error: `User` has no field or method `nmae`
+    def _reset(self): self.size = 0
+u = User("a")
+u.rename("b")
+print(u.name, u.size)
+u.sise = 3                                    # error: `User` has no field or method `sise`
+print(u.colour)                               # error: `User` has no field or method `colour`

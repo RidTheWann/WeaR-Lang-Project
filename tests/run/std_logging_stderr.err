@@ -1,0 +1,7 @@
+no config: 1
+DEBUG:std_logging_stderr.wr:30:std_logging_stderr:place
+INFO:std_logging_stderr.wr:31:std_logging_stderr:place of the root
+WARNING:std_logging_stderr.wr:34:std_logging_stderr:in a function
+ERROR:std_logging_stderr.wr:43:std_logging_stderr:from a method
+Level 5:std_logging_stderr.wr:50:std_logging_stderr:own
+INFO:std_logging_stderr.wr:52:std_logging_stderr:basicConfig does nothing the second time

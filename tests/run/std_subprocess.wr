@@ -1,0 +1,61 @@
+import subprocess, sys, os
+from subprocess import run, CalledProcessError, PIPE
+
+r = subprocess.run(["echo", "hai", "a b", "*", "$HOME"], capture_output=True, text=True)
+print(r.returncode, repr(r.stdout), repr(r.stderr))
+print(r)
+r = run(["cat"], input="masuk\nü\n", capture_output=True, text=True)
+print(repr(r.stdout))
+r = run("echo out; echo err >&2; exit 3", shell=True, capture_output=True, text=True)
+print(r.returncode, r.stdout, r.stderr)
+print(r)
+try:
+    run(["false"], check=True)
+except CalledProcessError as e:
+    print(e, e.returncode, e.cmd)
+try:
+    run(["sh", "-c", "echo x; echo y >&2; exit 4"], check=True, capture_output=True, text=True)
+except subprocess.CalledProcessError as e:
+    print(e, repr(e.stdout), repr(e.stderr), repr(e.output))
+try:
+    run("exit 5", shell=True, check=True)
+except subprocess.CalledProcessError as e:
+    print(e)
+try:
+    run(["no-such-program-x", "1"])
+except FileNotFoundError as e:
+    print(e, e.errno, e.filename)
+try:
+    run(["ls"], cwd="no-such-dir")
+except FileNotFoundError as e:
+    print(e)
+try:
+    run(["sleep", "5"], timeout=0.2)
+except subprocess.TimeoutExpired as e:
+    print(e, e.timeout, e.cmd)
+try:
+    run(["sh", "-c", "kill -9 $$"], check=True)
+except subprocess.CalledProcessError as e:
+    print(e, e.returncode)
+print(repr(subprocess.check_output(["echo", "x"], text=True)), subprocess.call(["false"]), subprocess.check_call(["true"]))
+print(repr(subprocess.getoutput("echo a; echo b >&2")), subprocess.getstatusoutput("exit 3"))
+print(run(["pwd"], cwd="/", capture_output=True, text=True).stdout, end="")
+print(run(["sh", "-c", "echo $WX_A$HOME"], env={"WX_A": "satu", "PATH": os.environ["PATH"]}, capture_output=True, text=True).stdout, end="")
+os.environ["WX_B"] = "dua"
+print(run(["sh", "-c", "echo $WX_B"], stdout=PIPE, text=True).stdout, end="")
+print(repr(run(["sh", "-c", "echo a; echo b >&2"], stdout=PIPE, stderr=subprocess.STDOUT, text=True).stdout))
+print(run(["sh", "-c", "echo hidden"], stdout=subprocess.DEVNULL).returncode)
+print("sebelum")
+run(["echo", "langsung"])
+print("sesudah")
+r = run(["sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x; cat | wc -c | tr -d ' '"], input="y" * 200000, capture_output=True, text=True)
+print(len(r.stdout), r.stdout[-8:].strip())
+with open("sp.out", "w") as f:
+    run(["echo", "ke berkas"], stdout=f)
+print(open("sp.out").read())
+print(os.system("exit 2"), os.system("echo dari sistem"))
+try:
+    r.check_returncode()
+    run(["false"]).check_returncode()
+except CalledProcessError as e:
+    print(e)

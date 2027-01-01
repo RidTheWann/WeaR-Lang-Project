@@ -1,0 +1,10 @@
+# strict
+# `or` gives one of the values only when they go together.
+class Cat:
+    def __init__(self): self.name = "Tom"
+
+def name_of(c, n):
+    return c or n   # warning: this `or` gives only true or false, not one of the values: `list[Cat]` and `int` do not go together
+
+print(name_of([Cat()], 5))
+flag: int = "a" or [1]   # error: `flag` is `int`; cannot assign a value of type `bool`

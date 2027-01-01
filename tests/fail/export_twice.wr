@@ -1,0 +1,6 @@
+import lib_export
+
+export def go(x: int) -> int:   # error: two functions with the name `go` are exported
+    return lib_export.go(x) + 1
+
+print(go(1))

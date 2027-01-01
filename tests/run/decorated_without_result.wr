@@ -1,0 +1,22 @@
+# The result of a decorated function without one is none of every kind.
+def logged(f):
+    def inner(*args):
+        print("call")
+        result = f(*args)
+        print("got", result)
+        return result
+    return inner
+@logged
+def a(n): return "a" * n
+@logged
+def b(n): print("b", n)
+@logged
+def c(n): return n + 1
+print(a(2)); print(b(3)); print(c(4))
+x = b(1)
+print(x is None, x == None, [x], {"x": x}, str(x), f"{x}", bool(x))
+if not b(2): print("nothing")
+y = b(2) or 5
+print(y)
+import json
+print(json.dumps({"x": x}))

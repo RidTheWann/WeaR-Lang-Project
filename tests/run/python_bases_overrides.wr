@@ -1,0 +1,73 @@
+# diamonds, overriding, properties, statics, class attributes
+class Base:
+    kind = "base"
+
+    def __init__(self, x=0):
+        self.x = x
+
+    @property
+    def double(self):
+        return self.x * 2
+
+    @staticmethod
+    def helper(a):
+        return a + 1
+
+    @classmethod
+    def make(cls, x):
+        return cls(x)
+
+    def run(self):
+        return "Base.run"
+
+
+class Left(Base):
+    kind = "left"
+
+    def run(self):
+        return "Left.run " + super().run()
+
+
+class Right(Base):
+    @property
+    def double(self):
+        return super().double + 1
+
+    def run(self):
+        return "Right.run " + super().run()
+
+    def only_right(self):
+        return self.kind + "!"
+
+
+class Both(Left, Right):
+    def run(self):
+        return "Both.run " + super().run()
+
+
+class Lower(Both):
+    kind = "lower"
+
+    def __init__(self, x, y):
+        super().__init__(x)
+        self.y = y
+
+
+b = Both.make(4)
+print(b.run(), b.double, b.kind, b.helper(1), b.only_right())
+low = Lower(5, 6)
+print(low.run(), low.double, low.kind, low.only_right(), low.y)
+for o in [Base(1), Left(2), Right(3), Both(4), Lower(5, 6)]:
+    print(type(o).__name__, o.kind, o.double, o.run(), isinstance(o, Left), isinstance(o, Right))
+rs: list[Right] = [Right(1), b, low]
+print([r.only_right() for r in rs], [r.x for r in rs], sum(r.double for r in rs))
+rs[1].x = 40
+print(b.x, b.double)
+d: dict[str, Right] = {"a": b, "b": low}
+for k, v in d.items():
+    if isinstance(v, Lower):
+        print(k, v.y)
+    elif isinstance(v, Left):
+        print(k, "left", v.run())
+print(Left.run(b), Right.run(b), Base.run(b))
+print(b is rs[1], b == rs[1], rs[1] == rs[2])

@@ -1,0 +1,51 @@
+# copy.copy and copy.deepcopy of mixed values with sets, objects, functions and dicts with other keys
+import copy
+from collections import Counter, deque
+class Tag:
+    def __init__(self, n):
+        self.n = n
+        self.kids = [n]
+    def __repr__(self): return f"Tag({self.n}, {self.kids})"
+class Special(Tag):
+    def __copy__(self): return Special(self.n + 100)
+    def __deepcopy__(self, memo): return Special(self.n + 200)
+def f(x): return x
+n = {"b": [1, {2, 3}], "t": Tag(1), "s": Special(2), "f": f, "k": {1: "a"}, "c": Counter("aab"), "none": None}
+k = copy.deepcopy(n)
+n["b"][1].add(4)
+n["t"].kids.append(7)
+n["k"][2] = "b"
+print(n["b"], k["b"], n["t"], k["t"], k["s"], n["k"], k["k"], k["c"], k["none"])
+print(k["t"] is n["t"], k["f"](5))
+s = copy.copy(n)
+s["new"] = 1
+s["b"].append(5)
+print("new" in n, n["b"], s["t"] is n["t"])
+l = copy.copy(n["b"])
+l.append(6)
+print(n["b"], l)
+t = copy.copy(n["t"])
+t.n = 50
+print(n["t"], t, t.kids is n["t"].kids)
+st = copy.copy(n["b"][1])
+st.add(99)
+print(n["b"][1], sorted(st))
+shared = Tag(3)
+m = [shared, 1, shared, {"x": shared}]
+c = copy.deepcopy(m)
+c[0].n = 9
+print(c, m, c[0] is c[2], c[0] is c[3]["x"])
+inner = [1, "x"]
+two = [inner, inner, 3]
+c2 = copy.deepcopy(two)
+c2[0].append(4)
+print(c2, two)
+print(copy.deepcopy((1, "a", [2, {3}])))
+class Box:
+    def __init__(self):
+        self.data = {"a": 1, "set": {1}, "t": Tag(4)}
+b = Box()
+b2 = copy.deepcopy(b)
+b2.data["set"].add(2)
+b2.data["t"].n = 0
+print(b.data, b2.data)

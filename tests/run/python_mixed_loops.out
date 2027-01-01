@@ -1,0 +1,33 @@
+ apple |      3 |    1.5 |   true
+apple  |      3 |    1.5 |      1
+   fig |     12 |   0.25 |  false
+fig    |     12 |   0.25 |      0
+0 APPLE 5
+1 4
+0 FIG 3
+1 13
+[5, 2, 4, 5]
+apple  3   1.5   true |
+fig    12  0.25  false|
+['1', "'x'", 'list of 2', "dict with ['k']", '2.5', 'none']
+12 [1, 7]
+4.5
+a 1 int
+b two str
+c 3.0 float
+c
+true true false true false
+{'a': '1', 'b': 'x'} ['int', 'str', 'list']
+['a', '1'] ["'a'", '1', 'none']
+bad thing ('bad thing',)
+1 x
+2 y
+sq 9
+neg -3
+add 3 2
+neg 5 1
+2
+x 1
+y 2
+['1c', '12.5', 'bc', 'b2.5']
+5

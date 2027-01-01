@@ -1,0 +1,14 @@
+import sys
+input = sys.stdin.readline
+n = int(input())
+a = list(map(int, input().split()))
+b, c = map(int, input().split())
+out = []
+for x in a:
+    out.append(x * b + c)
+sys.stdout.write("\n".join(map(str, out)) + "\n")
+sys.setrecursionlimit(10**6)
+grid = [input().strip() for _ in range(2)]
+print(grid)
+data = iter(sys.stdin.read().split())
+print(next(data), [int(x) for x in data])

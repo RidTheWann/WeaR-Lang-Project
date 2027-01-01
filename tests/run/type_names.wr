@@ -1,0 +1,18 @@
+struct P:
+    x: int = 0
+enum E:
+    A
+    B(n: int)
+class C: pass
+type Table = dict[str, list[int]]
+t: Table = {}
+f = (x: int) => x > 0
+print(type(1), type(1.0), type("s"), type(true), type([1]), type({"a": 1.0}), type({1}), type((1, "a")))
+print(type(P()), type(E.A), type(E.B(1)), type(C()), type(t), type(u8(1)), type(f32(1)), type([[none, 1]]))
+print(t is dict, 1 is int, "s" is str, [1] is list, 1.5 is int)
+def name_of(x) -> str:
+    if x is int: return "an int"
+    elif x is str: return "a str of length " + len(x)
+    elif x is list: return "a list starting with " + name_of(x[0])
+    else: return "something else"
+print(name_of(1), name_of("abc"), name_of([["x"]]), name_of(1.5))

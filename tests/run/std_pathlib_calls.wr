@@ -1,0 +1,57 @@
+import os
+from pathlib import Path
+# many small calls that the other programs do not have
+p = Path("w/x/y")
+p.mkdir(parents=True, exist_ok=True)
+p.mkdir(exist_ok=True)
+try:
+    p.mkdir()
+except FileExistsError as e:
+    print(e.errno, e.filename)
+f = p / "a.txt"
+f.touch()
+f.touch(exist_ok=True)
+try:
+    f.touch(exist_ok=False)
+except FileExistsError as e:
+    print(e)
+print(f.exists(), f.is_file(), f.stat().st_size, f.read_text() == "", len(f.read_bytes()))
+print(f.write_text("h\u00e9llo\n", encoding="utf-8"), f.stat().st_size)
+print(f.rename(p / "b.txt"), f.exists())
+b = p / "b.txt"
+print(b.replace(Path("w") / "c.txt").name)
+f = Path("w/c.txt")
+with f.open() as h:
+    print(h.name, h.mode, h.closed, h.readline())
+with f.open("a") as h:
+    print(h.write("more"), h.tell())
+print(f.read_text().split("\n"), f.with_suffix(".md").name, f.samefile("w/../w/c.txt"))
+f.unlink()
+f.unlink(missing_ok=True)
+try:
+    f.unlink()
+except FileNotFoundError as e:
+    print(e)
+try:
+    Path("w").rmdir()
+except OSError as e:
+    print(e.errno == 39, e.filename)
+p.rmdir()
+print([str(x) for x in Path("w").iterdir()], os.listdir("w"))
+os.makedirs("w/x/y/z", mode=0o755, exist_ok=True)
+os.removedirs("w/x/y/z")
+print(os.path.exists("w"))
+Path("one").write_text("1")
+print(os.path.samefile("one", "./one"), os.path.getsize("one"), os.path.isabs(os.path.abspath("one")))
+print(Path("one").absolute() == Path.cwd() / "one", Path("one").resolve() == Path("one").absolute().resolve(), Path("~").expanduser() == Path.home())
+print(sorted(Path.cwd().iterdir())[0].name, hash(Path("a")) == hash(Path("a/")))
+with open("one", "r+") as h:
+    h.truncate(0)
+    h.write("abc")
+    h.seek(0, 2)
+    end = h.tell()
+    h.seek(0)
+    print(end, h.read(2), h.read(), repr(h.read(5)))
+with open("one") as h:
+    print(h.readable(), h.writable(), h.seekable(), h.isatty(), h.encoding.lower())
+    print(h.readlines(2), h.readlines())

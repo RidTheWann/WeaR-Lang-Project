@@ -1,0 +1,94 @@
+# `+=` on lists and the like changes the object that others hold, too.
+a = [1]
+b = a
+a += [2]
+a += [3, 4]
+print(a, b, a is b)
+def fill(xs, n):
+    xs += [n]
+    if n: fill(xs, n - 1)
+out = []
+fill(out, 3)
+print(out)
+class Bag:
+    def __init__(self, xs):
+        self.xs = xs
+        self.names = set()
+        self.by = {}
+    def join(self, o):
+        self.xs += o.xs
+        self.names |= o.names
+        self.by |= o.by
+        return self
+p, q = Bag(a), Bag([9])
+q.names.add("q"); q.by["k"] = 1
+print(p.join(q).xs, a, p.names, p.by, q.xs)
+a += a
+print(len(a), len(b))
+d = {"x": [1]}
+keep = d["x"]
+d["x"] += [2]
+d["x"] += d["x"]
+print(d, keep)
+rows = [[1], [2]]
+first = rows[0]
+def note(k):
+    print("note", k)
+    return k
+rows[note(0)] += [note(7)]
+print(rows, first)
+s = {1, 2, 3, 4}
+t = s
+s -= {1}
+s &= {2, 3, 9}
+s ^= {3, 5}
+s |= {7}
+print(sorted(s), s is t, sorted(t))
+s -= s
+print(len(t))
+def swap():
+    global z
+    z = [100]
+    return [5]
+z = [1]
+old = z
+z += swap()
+print(z, old)
+class Vec:
+    def __init__(self, x): self.x = x
+    def __iadd__(self, o):
+        self.x += o.x
+        return self
+    def __imul__(self, k):
+        self.x *= k
+        return self
+    def __add__(self, o): return Vec(self.x + o.x + 1000)
+    def __sub__(self, o): return Vec(self.x - o.x)
+v = Vec(1)
+w = v
+v += Vec(2)
+v *= 5
+print(v.x, w.x, v is w, (v + w).x)
+v -= Vec(5)
+print(v.x, w.x)
+vs = [Vec(1), Vec(2)]
+vs[1] += vs[0]
+print([k.x for k in vs])
+class Items:
+    def __init__(self): self.data = {"a": [1]}
+    def __getitem__(self, k): return self.data[k]
+    def __setitem__(self, k, v): print("set", k); self.data[k] = v
+it = Items()
+it["a"] += [2]
+print(it.data)
+text = "a"
+same = text
+text += "b"
+print(text, same)
+
+# The operators keep the type of a small integer.
+var small: i8 = 5
+small += 1
+var byte: u8 = 250
+byte //= 2
+print(small, byte)

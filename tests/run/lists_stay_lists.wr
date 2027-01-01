@@ -1,0 +1,32 @@
+# A list, set or str next to a tuple or frozenset keeps its kind
+def h(k):
+    if k:
+        return tuple([1, 2])
+    return [3]
+print(h(True), h(False))
+def parts(s):
+    if "," in s:
+        return tuple(s.split(","))
+    return s
+print(parts("a,b"), parts("abc"))
+rows = [tuple([1, 2])]
+rows.append([3, 4])
+print(rows)
+c = True
+xs = [1, 2]
+print(frozenset(xs) if c else set(xs), set(xs) if c else frozenset(xs))
+d = {"a": tuple(xs)}
+d["b"] = xs
+print(d)
+t = tuple(xs)
+if c: t = xs
+print(t)
+t = (1,)
+t += (2, 3)
+t = t + tuple(xs)
+print(t, t[1:])
+def f(a: tuple[int, ...]): return len(a), a[0]
+print(f((1, 2)), f(tuple(xs)))
+fz = frozenset(xs)
+fz = fz | {5}
+print(sorted(fz), {frozenset([1]), frozenset([1, 2])} == {frozenset([2, 1]), frozenset([1])})

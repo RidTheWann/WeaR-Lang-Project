@@ -1,0 +1,18 @@
+import fnmatch, glob, os
+from fnmatch import fnmatchcase
+for p, n in [("*.txt", "a.txt"), ("*.txt", "a.tx"), ("a?c", "abc"), ("[a-c]x", "bx"), ("[!a-c]x", "bx"), ("[!a-c]x", "dx"), ("*a*b*", "xxaxxbxx"), ("[", "["), ("a[b", "a[b"), ("[]]", "]"), ("[!]]", "x"), ("**", "a/b"), ("*", ""), ("?", ""), ("", ""), ("[a-]", "-"), ("a*b*c", "abbbcbc"), ("*.TXT", "a.txt")]:
+    print(p, n, fnmatch.fnmatch(n, p), fnmatchcase(n, p))
+print(fnmatch.filter(["a.py", "b.txt", "c.py"], "*.py"))
+os.makedirs("gl/x/y/z", exist_ok=True)
+os.makedirs("gl/.hid", exist_ok=True)
+os.makedirs("gl/w", exist_ok=True)
+for n in ["gl/a.txt", "gl/b.txt", "gl/.h.txt", "gl/x/c.txt", "gl/x/y/d.txt", "gl/x/y/z/e.py", "gl/.hid/i.txt", "gl/w/[k].txt"]:
+    with open(n, "w") as f:
+        f.write(n)
+for p in ["gl/*.txt", "gl/*", "gl/**/*.txt", "gl/**", "gl/*/", "gl/.*", "gl/x/c.txt", "gl/nope", "gl/x/*/../*.txt", "gl/?/*.txt", "gl/**/", "gl/**/y/*", "gl/[ab].txt", "gl/w/", "gl/*/c.txt"]:
+    print(p, sorted(glob.glob(p)), sorted(glob.glob(p, recursive=True)))
+print(sorted(glob.glob("*.txt", root_dir="gl")), sorted(glob.glob("**", root_dir="gl", recursive=True)), sorted(glob.glob("*", root_dir="gl", include_hidden=True)))
+print(glob.glob(glob.escape("gl/w/[k].txt")), glob.escape("a*[b]?"), glob.has_magic("a*"), glob.has_magic("a"))
+print(len(list(glob.iglob("gl/*.txt"))))
+os.chdir("gl")
+print(sorted(glob.glob("**", recursive=True)), sorted(glob.glob("**/*.txt", recursive=True)), sorted(glob.glob("*")), glob.glob(""))

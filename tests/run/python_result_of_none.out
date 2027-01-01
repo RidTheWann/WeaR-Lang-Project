@@ -1,0 +1,10 @@
+none 2 [5]
+none none [5, 0]
+[5, 0, -1, 2, 7] none
+bad
+none 4
+Exception OSError ValueError Exception OSError
+true false true true
+Exception plain Exception('plain')
+Trouble Trouble('own')
+false true false false

@@ -1,0 +1,13 @@
+# A dict of sum, max, min and len for values of several types
+flat = [10, 2.5, "t"]
+nums = [x for x in flat if isinstance(x, (int, float))]
+print(nums, sum(nums), max(nums))
+t = "SUM"
+print({"SUM": sum, "MAX": max, "MIN": min, "COUNT": len}[t](nums))
+fs = {"MAX": max, "COUNT": len, "SUM": sum}
+for k in fs: print(k, fs[k](nums), fs[k]([1, 2]))
+both = {"max": max, "min": min}
+print(both["max"]([1, 2]) + 1, both["min"]([1, 2]))
+for f in (len, max, min, sorted): print(f(["b", "a"]))
+stats = [("n", len), ("total", sum), ("avg", lambda v: sum(v) / len(v))]
+for name, g in stats: print(name, g([1, 2, 4]))

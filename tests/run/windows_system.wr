@@ -1,0 +1,40 @@
+# What is special on Windows: names of variables, cmd, paths with a drive.
+import os, sys, subprocess, shutil, logging
+from pathlib import Path, PurePath
+
+print(os.name, repr(os.sep), repr(os.linesep), sys.platform)
+os.environ["Wear_Test"] = "satu"
+print(os.environ["WEAR_TEST"], os.getenv("wear_test"), "WEAR_TEST" in dict(os.environ), "PATH" in dict(os.environ))
+del os.environ["WEAR_TEST"]
+print(os.getenv("Wear_Test"))
+
+r = subprocess.run("echo hai & exit 3", shell=True, capture_output=True, text=True)
+print(r.returncode, repr(r.stdout.strip()))
+r = subprocess.run(["cmd", "/c", "echo dua kata"], capture_output=True, text=True)
+print(r.returncode, repr(r.stdout.strip()))
+try:
+    subprocess.run(["no-such-program-x"])
+except FileNotFoundError as e:
+    print("not found", e.errno)
+cmd = shutil.which("cmd")
+print(cmd is not None and cmd.lower().endswith("cmd.exe"))
+
+os.makedirs("w/a b", exist_ok=True)
+Path("w/a b/x.txt").write_text("isi\n")
+print(sorted(os.listdir("w")), os.path.exists("W/A B/X.TXT"), os.path.isfile("w\\a b\\x.txt"))
+full = Path("w/a b/x.txt").resolve()
+print(full.is_absolute(), full.drive != "", str(full)[1], full.as_uri().startswith("file:///"), full.name)
+p = PurePath("C:/Users/budi/data.csv")
+print(p.drive, p.parent.name, p.stem, p.suffix, p.as_uri())
+try:
+    open("w")
+except IsADirectoryError as e:
+    print(e)
+try:
+    open("w/a b/x.txt/y")
+except NotADirectoryError as e:
+    print(e)
+shutil.rmtree("w")
+print(os.path.exists("w"))
+logging.basicConfig(format="%(levelname)s %(filename)s %(module)s", stream=sys.stdout)
+logging.warning("x")

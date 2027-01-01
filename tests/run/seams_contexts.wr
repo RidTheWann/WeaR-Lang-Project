@@ -1,0 +1,111 @@
+# Resources: transactions, temporary settings, indentation, timing without a clock, nested managers.
+from contextlib import contextmanager, suppress
+from typing import Iterator, Optional
+from dataclasses import dataclass, field
+
+class Database:
+    def __init__(self):
+        self.rows: dict[str, int] = {}
+        self.log: list[str] = []
+
+    @contextmanager
+    def transaction(self, name: str = "tx") -> Iterator["Database"]:
+        saved = dict(self.rows)
+        self.log.append(f"begin {name}")
+        try:
+            yield self
+        except ValueError as e:
+            self.rows = saved
+            self.log.append(f"rollback {name}: {e}")
+        else:
+            self.log.append(f"commit {name}")
+        finally:
+            self.log.append(f"end {name}")
+
+    @contextmanager
+    def locked(self):
+        self.log.append("lock")
+        yield
+        self.log.append("unlock")
+
+class Indenter:
+    def __init__(self, step=2):
+        self.level = 0
+        self.step = step
+        self.out = []
+    def __enter__(self):
+        self.level += 1
+        return self
+    def __exit__(self, *args):
+        self.level -= 1
+    def print(self, text):
+        self.out.append(" " * (self.step * self.level) + text)
+
+@dataclass
+class Settings:
+    verbose: bool = False
+    depth: int = 1
+    stack: list[tuple[bool, int]] = field(default_factory=list)
+    def __enter__(self) -> "Settings":
+        self.stack.append((self.verbose, self.depth))
+        return self
+    def __exit__(self, kind, value, trace) -> Optional[bool]:
+        self.verbose, self.depth = self.stack.pop()
+        if kind is not None:
+            print("restored after", value)
+        return None
+
+db = Database()
+with db.transaction() as t:
+    t.rows["a"] = 1
+with db.transaction("bad"):
+    db.rows["b"] = 2
+    db.rows["a"] += 5
+    raise ValueError("no b")
+with db.locked(), db.transaction("inner") as t:
+    t.rows["c"] = len(db.log)
+print(db.rows)
+print("; ".join(db.log))
+
+ind = Indenter()
+ind.print("root")
+with ind:
+    ind.print("a")
+    with ind as deeper:
+        deeper.print("b")
+    ind.print("c")
+print("\n".join(ind.out))
+
+s = Settings()
+with s as inside:
+    inside.verbose = True
+    inside.depth += 4
+    print(s.verbose, s.depth)
+print(s.verbose, s.depth, s.stack)
+try:
+    with s:
+        s.depth = 9
+        raise IndexError("no element")
+except IndexError:
+    print("index", s.depth)
+with suppress(KeyError, ValueError):
+    int("x")
+    print("unreachable")
+
+def first_big(xs: list[int], out: list[str]) -> int:
+    @contextmanager
+    def note(what: str):
+        out.append(what)
+        try:
+            yield what.upper()
+        finally:
+            out.append("/" + what)
+    for x in xs:
+        with note(f"n{x}") as label:
+            if x < 3:
+                continue
+            with note("found"):
+                return x * len(label)
+    return 0
+trail: list[str] = []
+print(first_big([1, 2, 30, 4], trail), trail)

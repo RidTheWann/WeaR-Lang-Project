@@ -1,0 +1,29 @@
+def greet(name: str, greeting: str = "Hello", times: int = 1) -> str:
+    return (greeting + " " + name + "! ") * times
+print(greet("Ana"))
+print(greet("Ana", "Hi"))
+print(greet("Ana", times=2))
+print(greet(greeting="Hey", name="Bo"))
+print(greet("Cy", times=1, greeting="Yo"))
+# A list default that the function changes is made once, as in Python.
+def collect(x: int, into: list[int] = []) -> list[int]:
+    into.append(x)
+    return into
+print(collect(1), collect(2), collect(3, [0]))
+counter = 0
+def tick() -> int:
+    global counter
+    counter += 1
+    return counter
+def show(n: int = tick()): print("tick", n)
+show()
+show()
+show(100)
+show()
+def nothing(): pass
+nothing()
+def early(n: int):
+    if n < 0: return
+    print("n is", n)
+early(-1)
+early(1)

@@ -1,0 +1,23 @@
+# a variable first and a function of the same name further down: the function takes over from there
+def a(s): return 1
+def b(s): return 2
+for f in (a, b): print(f("5"))
+def f(s):
+    v = float(s)
+    v = int(v)
+    return v
+print(f("4.5"))
+g = None
+print(g)
+def g(): return g.__name__
+print(g())
+def outer(x):
+    h = x + 1
+    k = h * 2
+    def h(y): return y * k
+    return h(3)
+print(outer(4))
+[print(w) for w in "ab"]
+w = 5
+def w(): return "w"
+print(w())

@@ -1,0 +1,36 @@
+# `str.upper(s)`, `Base.method(self)`, `dict.fromkeys`.
+class Animal:
+    def __init__(self, name: str):
+        self.name = name
+
+    def speak(self, times: int = 1) -> str:
+        return f"{self.name} " + "..." * times
+
+    def label(self) -> str:
+        return "animal " + self.name
+
+
+class Dog(Animal):
+    def __init__(self, name: str, age: int):
+        Animal.__init__(self, name)
+        self.age = age
+
+    def speak(self, times: int = 1) -> str:
+        return Animal.speak(self, times) + " Woof"
+
+
+d = Dog("Rex", 3)
+print(d.speak(2), Animal.speak(d), Dog.speak(d, 1), Animal.label(d), d.age)
+pets = [Animal("b"), Dog("a", 1)]
+print(sorted(["b", "A", "c"], key=str.lower), list(map(str.upper, ["x", "y"])), list(map(str.strip, [" a ", "b "])))
+print(str.upper("abc"), str.join("-", ["a", "b"]), str.split("a b"), str.replace("aXb", "X", "-"))
+print([p.name for p in sorted(pets, key=Animal.label)], list(map(Animal.label, pets)), list(map(Animal.speak, pets)))
+f = str.title
+print(f("hello world"))
+xs = [3, 1, 2]
+list.append(xs, 9)
+list.sort(xs)
+print(xs, list(dict.fromkeys(["b", "a", "b"])), dict.fromkeys("ab", 0), dict.fromkeys([1, 2]))
+counts = dict.fromkeys(["x", "y"], 0)
+counts["x"] += 2
+print(counts, dict.get(counts, "x"), dict.get(counts, "q", 7))

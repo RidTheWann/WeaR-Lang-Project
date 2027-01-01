@@ -1,0 +1,2 @@
+def f():
+print("x")        # error: expected an indented block

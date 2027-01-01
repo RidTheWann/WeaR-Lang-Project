@@ -1,0 +1,70 @@
+import os, os.path
+from os.path import *
+ps = ["", ".", "/", "//", "///", "a", "a/", "a//", "//a", "///a", "a//b", "../a", "a/..", "a/../../b", "/..", "//..", "..a", "...", ".a.b", "a..", "a.b/c", "a.b/.c", " ", "\u00e9\u00e8.t\u00fct", "\U0001f600/\U0001f601.x", "a\\b", "C:\\x", "a\nb.c"]
+for p in ps:
+    print(repr(p), split(p), splitext(p), repr(basename(p)), repr(dirname(p)), repr(normpath(p)), isabs(p), splitdrive(p), normcase(p))
+for a in ["", "a", "a/", "/", "/a", "//"]:
+    for b in ["", "b", "/b", "./b", "../b", "/"]:
+        print(repr(a), repr(b), repr(join(a, b)), repr(join(a, b, "c")), repr(join("x", a, b, "")))
+print(join("a"), repr(join("")), join("a", "b", "c", "d", "e", "f"), join("a", "/b", "c", "/d", "e"))
+for a in ["/", "/a", "/a/b", "a", "a/b", ".", "..", "../x", "/a/../b", "a//b/"]:
+    for b in ["/", "/a", "/a/b/c", "/b"]:
+        if a.startswith("/"):
+            print(a, b, relpath(a, b))
+    for b in ["a", "a/b", "b", ".", "a/b/c/d"]:
+        if not a.startswith("/"):
+            print(a, b, relpath(a, b))
+try:
+    print(relpath(""))
+except ValueError as e:
+    print(e)
+for xs in [["a"], ["a", "b"], ["abc", "abd"], ["", "a"], ["/a/b", "/a/c"], ["\u00e9a", "\u00e9b"], ["abc", "abc"], ["abc", "ab"]]:
+    print(xs, repr(commonprefix(xs)))
+    print(repr(commonpath(xs)))
+e: list[str] = []
+print(repr(commonprefix(e)))
+for xs in [["/a", "b"], ["/a/b", "/a/b"], ["/", "/a"], ["//a", "/a"], ["a//b", "a/b/c"], ["./a", "a/b"], ["a/", "a"]]:
+    try:
+        print(xs, repr(commonpath(xs)))
+    except ValueError as er:
+        print(xs, er)
+try:
+    print(commonpath(e))
+except ValueError as er:
+    print(er)
+os.environ["HOME"] = "/home/x/"
+os.environ["AB"] = "1"
+os.environ["A"] = "2"
+os.environ["\u00e9"] = "3"
+os.environ["E"] = ""
+for p in ["~", "~/", "~/a", "~/a/b", "a~", "/~", "", "~//a"]:
+    print(repr(p), repr(expanduser(p)))
+for p in ["", "$", "$$", "$A", "$AB", "$ABC", "${A}", "${AB", "${}", "$A$AB", "$A/$AB", "x${A}y", "$A-b", "\u00e9$A\u00e9", "$\u00e9", "$E.", "$1", "a$", "${A}}", "${NO}$A", "$NO$A"]:
+    print(repr(p), repr(expandvars(p)))
+os.environ["HOME"] = "/"
+print(expanduser("~"), expanduser("~/a"))
+print(exists(""), isfile(""), isdir(""), islink(""), lexists(""), exists("a\0b"), isdir("a\0b"))
+print(exists("/"), isdir("/"), isfile("/"), exists("nope"), isdir("/nope/x"))
+try:
+    getsize("nope")
+except OSError as er:
+    print(type(er).__name__, er, er.errno, er.filename, er.strerror)
+print(abspath("/a/../b/./c//"), abspath("") == os.getcwd(), abspath("a/..") == os.getcwd(), abspath("x/../y") == join(os.getcwd(), "y"))
+print(realpath("/"), realpath("nope/../q") == join(realpath("."), "q"), realpath("") == realpath("."))
+os.symlink("l2", "l1")
+os.symlink("l1", "l2")
+print(exists("l1"), lexists("l1"), islink("l1"), realpath("l1") == join(realpath("."), "l1"), realpath("l1/x") == join(realpath("."), "l1/x"))
+os.mkdir("d")
+os.symlink("d", "ld")
+os.symlink("/nowhere/at/all", "bad")
+print(realpath("ld/x") == join(realpath("."), "d/x"), realpath("ld/..") == realpath("."), realpath("bad"), realpath("bad/x"))
+print(isdir("ld"), islink("ld"), islink("d"), islink("ld/"), exists("bad"), samefile("d", "ld"), samefile("d", "."))
+print(sorted(os.listdir(".")), os.readlink("bad"), os.readlink("ld"))
+try:
+    os.readlink("d")
+except OSError as er:
+    print(type(er).__name__, er)
+try:
+    os.stat("l1")
+except OSError as er:
+    print(type(er).__name__, er)

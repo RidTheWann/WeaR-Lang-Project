@@ -1,0 +1,68 @@
+# Splitting and quoting the words of a command line as a Unix shell does it
+
+# `comments`: "#" begins a comment. Without `posix` the quotes stay in the words.
+def split(s: str, comments: bool = false, posix: bool = true) -> list[str]:
+    out: list[str] = []
+    var word = ""
+    var inside = false     # also in an empty word: ''
+    var quote = ""
+    var escaped = false
+    var comment = false
+    for c in s:
+        if comment:
+            comment = c != "\n"
+        elif escaped:
+            # Inside "..." a backslash only counts in front of a quote and of itself.
+            word += c if quote == "" or c == quote or c == "\\" else "\\" + c
+            escaped = false
+        elif quote != "":
+            if c == "\\" and posix and quote == "\"":
+                escaped = true
+            elif c != quote:
+                word += c
+            else:
+                quote = ""
+                if not posix:
+                    out.append(word + c)
+                    word = ""
+                    inside = false
+        elif c == " " or c == "\t" or c == "\r" or c == "\n":
+            if inside:
+                out.append(word)
+            word = ""
+            inside = false
+        elif c == "#" and comments:
+            if inside:
+                out.append(word)
+            word = ""
+            inside = false
+            comment = true
+        elif c == "\\" and posix:
+            escaped = true
+            inside = true
+        elif (c == "'" or c == "\"") and (posix or not inside):
+            quote = c
+            inside = true
+            if not posix:
+                word = c
+        else:
+            word += c
+            inside = true
+    if escaped:
+        raise ValueError("No escaped character")
+    if quote != "":
+        raise ValueError("No closing quotation")
+    if inside:
+        out.append(word)
+    return out
+
+# A text that the shell reads as one word
+def quote(s: str) -> str:
+    if s == "":
+        return "''"
+    for c in s:
+        if not (c.isascii() and c.isalnum() or c in "_@%+=:,./-"):
+            return "'" + s.replace("'", "'\"'\"'") + "'"
+    return s
+
+def join(split_command) -> str: return " ".join([quote(x) for x in split_command])

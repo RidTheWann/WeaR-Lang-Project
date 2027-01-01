@@ -1,0 +1,40 @@
+# the constructor of a data class calls __setattr__, its own and the one of a subclass
+from dataclasses import dataclass, field, replace, asdict
+@dataclass
+class Item:
+    name: str
+    price: float
+    tags: list[str] = field(default_factory=list)
+    note: str | None = None
+    def __post_init__(self): self.total = self.price * 2
+    def __setattr__(self, key, value):
+        if key == "price" and value < 0: raise ValueError(f"{key} must not be negative: {value}")
+        super().__setattr__(key, value)
+i = Item("pen", 1.5)
+print(i, i.total)
+try: Item("bad", -1.0)
+except ValueError as e: print(e)
+try: i.price = -2.0
+except ValueError as e: print(e)
+j = replace(i, price=3.0)
+i.tags.append("a")
+print(j, i, asdict(j), i == Item("pen", 1.5, ["a"]))
+@dataclass
+class Point:
+    x: int
+    pos: tuple[int, int] = (0, 0)
+    size: int = field(default=3, kw_only=True)
+class Traced(Point):
+    def __setattr__(self, name, value):
+        print("traced", name, value)
+        super().__setattr__(name, value)
+print(Point(1, size=4), Traced(2, (1, 1)))
+@dataclass
+class Typed:
+    a: int
+    b: str
+    def __setattr__(self, name, value):
+        kinds = {"a": int, "b": str}
+        if name in kinds and not isinstance(value, kinds[name]): raise TypeError(name)
+        object.__setattr__(self, name, value)
+print(Typed(1, "x"))

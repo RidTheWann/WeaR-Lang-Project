@@ -1,0 +1,81 @@
+# `map` and `filter` in a loop, `any`, `all`, `in`, `next` and `iter`: the function is called for one element at a time
+def parse(s):
+    print("parse", s)
+    return int(s)
+try:
+    for n in map(parse, ["1", "2", "x"]):
+        print("got", n)
+except ValueError:
+    print("bad")
+print(any(map(parse, ["1", "2"])))
+def f(x):
+    print("f", x)
+    return x + 1
+def g(x):
+    print("g", x)
+    return x * 10
+def odd(x):
+    print("odd", x)
+    return x % 2 == 1
+xs = [1, 2, 3]
+for y in map(f, xs):
+    print("y", y)
+for y in map(f, map(g, xs)):
+    print("yy", y)
+    if y > 15: break
+print(list(map(f, map(g, xs))))
+print([y for y in map(f, filter(odd, xs))])
+print(any(map(odd, xs)), all(map(odd, xs)))
+print(3 in map(f, xs), 7 not in map(f, xs))
+print(max(map(f, xs)), min(map(f, xs)), sum(map(f, xs)))
+for i, y in enumerate(map(f, xs)):
+    print(i, y)
+for a, b in zip(map(f, xs), map(g, xs)):
+    print(a, b)
+for a, b in zip(map(f, xs), [1]):
+    print(a, b)
+it = iter(map(f, xs))
+print(next(it))
+print(list(it))
+print(next(filter(odd, [2, 4, 5, 6])))
+print(next(map(f, [])) if False else "none")
+print(next(filter(odd, [2]), None))
+def chained(xs):
+    yield from map(f, filter(odd, xs))
+for v in chained([1, 2, 3]):
+    print("v", v)
+    break
+for v in map(lambda a, b: a + b, xs, [4, 5]):
+    print(v)
+for v in map(str, xs): print(v + "!")
+for a, b in map(lambda p: (p[0], p[1] * 2), {"a": 1, "b": 2}.items()): print(a, b)
+for w in filter(None, ["", "a", "b"]): print(w)
+m = map(f, xs)
+print(sorted(m))
+d = dict(map(lambda x: (x, f(x)), xs))
+print(d)
+class P:
+    def __init__(self, k): self.k = k
+    def ok(self, x): return x > self.k
+    def run(self, xs): return [x for x in filter(self.ok, xs)]
+print(P(1).run(xs))
+for p in map(P, xs): print(p.k)
+for a, b in map(int, ["1", "2"]) and [(1, 2)]: print(a, b)
+a, b = map(int, "3 4".split())
+print(a, b)
+print(*map(f, xs))
+total = 0
+for v in map(int, "1 2 3".split()): total += v
+print(total)
+try:
+    for v in map(int, ["4", "x", "5"]): print(v)
+except ValueError as e: print("bad", e)
+def outer():
+    k = 10
+    def add(x): return x + k
+    for v in map(add, xs): print(v)
+    for v in filter(lambda x: x < k, [5, 15]): print(v)
+outer()
+import itertools
+print(list(itertools.islice(map(f, [1, 2, 3, 4]), 2)))
+print(list(itertools.takewhile(lambda v: v < 3, map(f, [1, 2, 3, 4]))))

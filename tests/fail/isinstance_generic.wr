@@ -1,0 +1,9 @@
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Log: pass
+class Box(Log, Generic[T]):
+    def __init__(self, v: T): self.v = v
+    def size(self): return 1
+logs: list[Log] = [Box(1), Box("s"), Log()]
+for l in logs:
+    if isinstance(l, Box): print(l.size())  # error: which `Box` this object is stays open: the program has `Box[str]`, too

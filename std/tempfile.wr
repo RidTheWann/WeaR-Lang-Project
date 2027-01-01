@@ -1,0 +1,96 @@
+# Files and folders with new names for a short time. The folder is $TMPDIR, $TEMP, $TMP or the one of the system.
+
+import _host
+import os
+import shutil
+
+def gettempdir() -> str:
+    for name in ["TMPDIR", "TEMP", "TMP"]:
+        folder = os.getenv(name, "")
+        if folder != "" and os.path.isdir(folder):
+            return os.path.abspath(folder)
+    for folder in ["C:/Windows/Temp", "C:/Temp"] if _host.windows else ["/tmp", "/var/tmp", "/usr/tmp"]:
+        if os.path.isdir(folder):
+            return folder
+    return os.getcwd()
+def gettempprefix() -> str: return "tmp"
+
+def _new_name(suffix: str, prefix: str, dir: str) -> str:
+    letters = "abcdefghijklmnopqrstuvwxyz0123456789_"
+    var name = prefix
+    var bits = 0
+    for i in range(8):
+        if i % 4 == 0:
+            bits = __entropy()
+        name += letters[bits % 37]
+        bits = bits div 37
+    return os.path.join(os.path.abspath(dir) if dir != "" else gettempdir(), name + suffix)
+
+# Tries names until one is free.
+def _make(suffix: str, prefix: str, dir: str, folder: bool) -> str:
+    for _ in range(100):
+        path = _new_name(suffix, prefix, dir)
+        if _host.mkdir(path, 0o700) if folder else _host.create(path):
+            return path
+        if _host.failure() != 17:
+            _host.fail(path)
+    raise FileExistsError(17, "No usable temporary file name found")
+
+# A new empty folder that only its owner can use. Nobody removes it.
+def mkdtemp(suffix: str = "", prefix: str = "tmp", dir = "") -> str: return _make(suffix, prefix, __path(dir), true)
+
+# A new empty file that only its owner can use, and its number, see `os.fdopen` and `os.close`. Nobody removes it.
+def mkstemp(suffix: str = "", prefix: str = "tmp", dir = "", text: bool = false) -> (int, str):
+    path = _make(suffix, prefix, __path(dir), false)
+    return (os.open(path, os.O_RDWR), path)
+
+# `with TemporaryDirectory() as path:` removes the folder and everything in it at the end.
+class TemporaryDirectory:
+    name: str
+    _there: bool
+
+    def __init__(self, suffix: str = "", prefix: str = "tmp", dir = "", ignore_cleanup_errors: bool = false, delete: bool = true):
+        self.name = mkdtemp(suffix, prefix, dir)
+        self._there = delete
+    def cleanup(self):
+        if self._there:
+            self._there = false
+            shutil.rmtree(self.name, true)
+    def __enter__(self) -> str: return self.name
+    def __exit__(self, kind, error, trace): self.cleanup()
+    def __del__(self):
+        try:
+            self.cleanup()
+        except Error:
+            pass
+    def __repr__(self) -> str: return f"<TemporaryDirectory {repr(self.name)}>"
+
+class _TextFile(File):
+    delete: bool
+    def __init__(self, path: str, mode: str, delete: bool, encoding: str, newline: str?):
+        super().__init__(path, mode, encoding, "strict", newline)
+        self.delete = delete
+    def close(self):
+        if not self.closed:
+            super().close()
+            if self.delete:
+                __remove_file(self.name)
+
+class _ByteFile(BinaryFile):
+    delete: bool
+    def __init__(self, path: str, mode: str, delete: bool):
+        super().__init__(path, mode)
+        self.delete = delete
+    def close(self):
+        if not self.closed:
+            super().close()
+            if self.delete:
+                __remove_file(self.name)
+
+# A file with the name `f.name`, removed when it is closed unless delete=false. Text, unless the mode has a `b`.
+def NamedTemporaryFile(mode: str = "w+", buffering: int = -1, encoding: str = "utf-8", newline: str? = none, suffix: str = "", prefix: str = "tmp", dir = "", delete: bool = true) -> _TextFile:
+    if "b" in mode:
+        raise ValueError("the mode of a file of bytes must be written out in the call: NamedTemporaryFile(\"" + mode + "\")")
+    return _TextFile(_make(suffix, prefix, __path(dir), false), mode.replace("x", "w"), delete, encoding, newline)
+def __NamedTemporaryFile_bytes(mode: str, suffix: str = "", prefix: str = "tmp", dir = "", delete: bool = true) -> _ByteFile:
+    return _ByteFile(_make(suffix, prefix, __path(dir), false), mode.replace("x", "w"), delete)

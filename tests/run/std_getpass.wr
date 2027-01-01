@@ -1,0 +1,6 @@
+import getpass
+p = getpass.getpass("Password: ")
+print(len(p), p[::-1])
+print(getpass.getpass())
+print(input("name? "))
+print(getpass.getuser() != "")

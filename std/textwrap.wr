@@ -1,0 +1,174 @@
+# Python's `textwrap`. The module `text` has simpler functions and tables.
+
+class TextWrapper:
+    width: int = 70
+    initial_indent: str = ""
+    subsequent_indent: str = ""
+    expand_tabs: bool = true
+    replace_whitespace: bool = true
+    fix_sentence_endings: bool = false
+    break_long_words: bool = true
+    drop_whitespace: bool = true
+    break_on_hyphens: bool = true
+    tabsize: int = 8
+    max_lines: int? = none
+    placeholder: str = " [...]"
+
+    # The lines of `text`, at most `width` characters long. All white space counts as blanks.
+    def wrap(self, text: str) -> list[str]:
+        var given = text.expandtabs(self.tabsize) if self.expand_tabs else text
+        if self.replace_whitespace:
+            given = "".join([" " if _is_space(c) else c for c in given])
+        chunks = _chunks(given, self.break_on_hyphens)
+        if self.fix_sentence_endings:
+            var i = 0
+            while i < len(chunks) - 1:
+                if chunks[i + 1] == " " and _ends_sentence(chunks[i]):
+                    chunks[i + 1] = "  "
+                    i += 1
+                i += 1
+        return self._lines(chunks)
+    def fill(self, text: str) -> str: return "\n".join(self.wrap(text))
+
+    def _lines(self, chunks: list[str]) -> list[str]:
+        if self.width <= 0:
+            raise ValueError(f"invalid width {self.width} (must be > 0)")
+        limit = self.max_lines
+        if limit is not none and len(self.subsequent_indent if limit > 1 else self.initial_indent) + len(self.placeholder.lstrip()) > self.width:
+            raise ValueError("placeholder too large for max width")
+        lines: list[str] = []
+        var next = 0
+        while next < len(chunks):
+            start = self.subsequent_indent if len(lines) > 0 else self.initial_indent
+            width = self.width - len(start)
+            line: list[str] = []
+            var size = 0
+            if self.drop_whitespace and len(lines) > 0 and chunks[next].strip() == "":
+                next += 1
+            while next < len(chunks) and size + len(chunks[next]) <= width:
+                line.append(chunks[next])
+                size += len(chunks[next])
+                next += 1
+            if next < len(chunks) and len(chunks[next]) > width:
+                word = chunks[next]
+                room = 1 if width < 1 else width - size
+                if self.break_long_words and room > 0:
+                    cut = _cut(word, room) if self.break_on_hyphens else room
+                    line.append(word[:cut])
+                    size += len(line[-1])
+                    chunks[next] = word[cut:]
+                elif len(line) == 0:
+                    line.append(word)
+                    size = len(word)
+                    next += 1
+            if self.drop_whitespace and len(line) > 0 and line[-1].strip() == "":
+                size -= len(line.pop())
+            if len(line) == 0:
+                continue
+            rest = len(chunks) - next
+            last = rest == 0 or self.drop_whitespace and rest == 1 and chunks[next].strip() == ""
+            if limit is none or len(lines) + 1 < limit or last and size <= width:
+                lines.append(start + "".join(line))
+                continue
+            # The last line, with a mark for what is left out
+            while len(line) > 0 and (line[-1].strip() == "" or size + len(self.placeholder) > width):
+                size -= len(line.pop())
+            if len(line) > 0:
+                lines.append(start + "".join(line) + self.placeholder)
+            elif len(lines) > 0 and len(lines[-1].rstrip()) + len(self.placeholder) <= self.width:
+                lines[-1] = lines[-1].rstrip() + self.placeholder
+            else:
+                lines.append(start + self.placeholder.lstrip())
+            break
+        return lines
+
+def _is_space(c: str) -> bool: return c in "\t\n\v\f\r "
+def _is_word(c: str) -> bool: return c.isalnum() or c == "_"
+def _is_letter(c: str) -> bool: return _is_word(c) and not c.isdecimal()
+def _is_mark(c: str) -> bool: return _is_word(c) or c in "!\"'&.,?"
+
+# a "." after a small letter, perhaps in quotes
+def _ends_sentence(word: str) -> bool:
+    x = word[:-1] if word[-1] in "\"'" else word
+    return len(x) > 1 and x[-1] in ".!?" and "a" <= x[-2] <= "z" or len(word) > 1 and word[-1] in ".!?" and "a" <= word[-2] <= "z"
+
+# Place behind the last hyphen that fits
+def _cut(word: str, room: int) -> int:
+    if len(word) > room:
+        at = word.rfind("-", 0, room)
+        if at > 0 and word[:at].strip("-") != "":
+            return at + 1
+    return room
+
+# Words and the white space between them. A line can end after each of them, so also after a hyphen in a word.
+def _chunks(text: str, hyphens: bool) -> list[str]:
+    s = text.chars()
+    n = len(s)
+    out: list[str] = []
+    var i = 0
+    while i < n:
+        var end = i + 1
+        if _is_space(s[i]):
+            while end < n and _is_space(s[end]):
+                end += 1
+        elif hyphens and i > 0 and _is_mark(s[i - 1]) and _dash(s, i) > 0:
+            end = _dash(s, i)
+        else:
+            while end < n and not _is_space(s[end]) and not (hyphens and s[end] == "-" and _is_mark(s[end - 1]) and _dash(s, end) > 0):
+                end += 1
+                if hyphens and s[end - 1] == "-" and _splits(s, end - 1):
+                    break
+        out.append(text[i:end])
+        i = end
+    return out
+
+# End of the dashes at `i` if they join two words: "a--b"
+def _dash(s: list[str], i: int) -> int:
+    var end = i
+    while end < len(s) and s[end] == "-":
+        end += 1
+    return end if end - i > 1 and end < len(s) and _is_word(s[end]) else 0
+
+# Whether a line can end after the hyphen at `i`, with letters on both sides
+def _splits(s: list[str], i: int) -> bool:
+    before = i > 1 and _is_letter(s[i - 1]) and (_is_letter(s[i - 2]) or i > 2 and s[i - 2] == "-" and _is_letter(s[i - 3]))
+    if not before or i + 2 >= len(s) or not _is_letter(s[i + 1]):
+        return false
+    return _is_letter(s[i + 2]) or s[i + 2] == "-" and i + 3 < len(s) and _is_letter(s[i + 3])
+
+def wrap(text: str, width: int = 70, initial_indent: str = "", subsequent_indent: str = "", expand_tabs: bool = true, replace_whitespace: bool = true, fix_sentence_endings: bool = false, break_long_words: bool = true, drop_whitespace: bool = true, break_on_hyphens: bool = true, tabsize: int = 8, max_lines: int? = none, placeholder: str = " [...]") -> list[str]:
+    return TextWrapper(width, initial_indent, subsequent_indent, expand_tabs, replace_whitespace, fix_sentence_endings, break_long_words, drop_whitespace, break_on_hyphens, tabsize, max_lines, placeholder).wrap(text)
+def fill(text: str, width: int = 70, initial_indent: str = "", subsequent_indent: str = "", expand_tabs: bool = true, replace_whitespace: bool = true, fix_sentence_endings: bool = false, break_long_words: bool = true, drop_whitespace: bool = true, break_on_hyphens: bool = true, tabsize: int = 8, max_lines: int? = none, placeholder: str = " [...]") -> str:
+    return "\n".join(wrap(text, width, initial_indent, subsequent_indent, expand_tabs, replace_whitespace, fix_sentence_endings, break_long_words, drop_whitespace, break_on_hyphens, tabsize, max_lines, placeholder))
+# White space becomes one blank; what does not fit is left out at the end.
+def shorten(text: str, width: int, initial_indent: str = "", break_long_words: bool = true, break_on_hyphens: bool = true, placeholder: str = " [...]") -> str:
+    return TextWrapper(width, initial_indent, max_lines=1, placeholder=placeholder, break_long_words=break_long_words, break_on_hyphens=break_on_hyphens).fill(" ".join(text.split()))
+
+# Removes the blanks and tabs that all lines have in common at their start.
+def dedent(text: str) -> str:
+    lines = ["" if line.strip(" \t") == "" else line for line in text.split("\n")]
+    var common: str? = none
+    for line in lines:
+        if line == "":
+            continue
+        margin = line[:len(line) - len(line.lstrip(" \t"))]
+        if common is none:
+            common = margin
+        else:
+            var n = 0
+            while n < len(common) and n < len(margin) and common[n] == margin[n]:
+                n += 1
+            common = margin[:n]
+    cut = len(common ?? "")
+    return "\n".join([line[cut:] for line in lines])
+
+# Puts `prefix` before the lines for which `predicate` is true, or before all that are not blank.
+def indent(text: str, prefix: str, predicate = none) -> str:
+    out: list[str] = []
+    for line in text.splitlines(true):
+        if predicate is none:
+            chosen = line.strip() != ""
+        else:
+            chosen = predicate(line)
+        out.append(prefix + line if chosen else line)
+    return "".join(out)

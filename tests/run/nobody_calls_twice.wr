@@ -1,0 +1,35 @@
+# The same function for an empty list and for one with elements.
+def add(xs):
+    total = 0
+    for v in xs:
+        total += v
+    return total
+print(add([]))
+print(add([1, 2]))
+def count(**words):
+    total = 0
+    for v in words.values(): total += v
+    return total
+print(count(), count(a=1, b=2))
+def names(xs):
+    out = []
+    for x in xs: out.append(x.bit_length())
+    return out
+print(names([]), names([5, 6]))
+def traced(f):
+    def inner(*a):
+        r = f(*a)
+        print("in", len(a))
+        return r
+    return inner
+@traced
+def unused(x): return x.name
+@traced
+def used(x): return x + 1
+print(used(1))
+class Stack:
+    def __init__(self, items=[]): self.items = items
+    def each(self):
+        for i in self.items: print("item", i + 1)
+Stack().each()
+Stack([1]).each()

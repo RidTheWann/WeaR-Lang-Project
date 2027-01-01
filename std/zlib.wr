@@ -1,0 +1,13 @@
+# The checksums of Python's `zlib`. There is no compression.
+import encoding
+
+# `value` is the result for the data before these.
+def crc32(data: bytes, value: int = 0) -> int: return encoding.crc32(data.__data, value)
+
+def adler32(data: bytes, value: int = 1) -> int:
+    var a = value & 0xFFFF
+    var b = value >> 16 & 0xFFFF
+    for x in data.__data:
+        a = (a + int(x)) % 65521
+        b = (b + a) % 65521
+    return b << 16 | a

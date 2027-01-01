@@ -1,0 +1,81 @@
+# JSON in and out with data classes, enums and named tuples.
+import json
+from dataclasses import dataclass, field, asdict
+from enum import Enum, IntEnum
+from typing import NamedTuple, Optional
+
+class Role(str, Enum):
+    ADMIN = "admin"
+    GUEST = "guest"
+
+class Level(IntEnum):
+    ONE = 1
+    TWO = 2
+
+class Pos(NamedTuple):
+    x: float
+    y: float
+
+@dataclass
+class User:
+    name: str
+    role: Role = Role.GUEST
+    level: Level = Level.ONE
+    tags: list[str] = field(default_factory=list)
+    pos: Optional[Pos] = None
+    manager: Optional["User"] = None
+
+    @classmethod
+    def from_json(cls, d) -> "User":
+        pos = d.get("pos")
+        boss = d.get("manager")
+        return cls(
+            name=str(d["name"]),
+            role=Role(str(d.get("role", "guest"))),
+            level=Level(int(d.get("level", 1))),
+            tags=[str(t) for t in d.get("tags", [])],
+            pos=Pos(float(pos[0]), float(pos[1])) if pos else None,
+            manager=cls.from_json(boss) if boss else None,
+        )
+
+ann = User("ann", Role.ADMIN, Level.TWO, ["x", "y"], Pos(1.5, 2.0))
+bob = User("bob", manager=ann)
+text = json.dumps(asdict(bob), indent=2, sort_keys=True)
+print(text)
+back = User.from_json(json.loads(text))
+print(back == bob, back.manager.role is Role.ADMIN if back.manager else "none", back)
+print(json.dumps({"n": None, "t": (1, 2), "f": 1.0, "s": "é\"\n", "b": [True, False]}, separators=(",", ":")))
+print(json.dumps({"é": 1}, ensure_ascii=False), json.dumps([[], {}, ""]))
+data = json.loads('{"users": [{"name": "zed", "age": 5}, {"name": "amy", "age": 3}], "ok": true, "next": null}')
+names = sorted(u["name"] for u in data["users"])
+print(names, data["ok"], data["next"], len(data["users"]), "ok" in data, "zz" in data)
+for u in sorted(data["users"], key=lambda u: u["age"]):
+    u["age"] = int(u["age"]) + 1
+    print(u["name"], u["age"])
+data["users"].append({"name": "new", "age": 0})
+data["count"] = len(data["users"])
+del data["next"]
+print(json.dumps(data))
+for bad in ["{", "[1,]", "nope", '{"a" 1}', ""]:
+    try:
+        json.loads(bad)
+    except json.JSONDecodeError as e:
+        print(repr(bad), e.msg, e.lineno, e.colno, e.pos)
+
+class Secret:
+    def __init__(self, x: int): self.x = x
+for make in (lambda: json.dumps({"s": Secret(1)}), lambda: json.dumps([Secret(2)]), lambda: json.dumps(ann)):
+    try:
+        print(make())
+    except TypeError as e:
+        print(e)
+
+# defaultdict and Counter are objects of JSON too.
+from collections import Counter, OrderedDict, defaultdict
+letters: dict[str, int] = defaultdict(int)
+for c in "hello":
+    letters[c] += 1
+print(json.dumps(letters), json.dumps({"n": Counter([1, 1]), "t": tuple([1, 2]), "o": OrderedDict([("z", 1)])}))
+groups = defaultdict(lambda: defaultdict(list))
+groups["x"]["y"].append(1.5)
+print(json.dumps(groups, indent=2))

@@ -1,0 +1,16 @@
+# Dropping a long chain must not exhaust the stack.
+class Node:
+    value: int
+    next: Node? = none
+def build(n: int) -> Node:
+    head = Node(0)
+    for i in range(1, n): head = Node(i, head)
+    return head
+def total(list_: Node) -> int:
+    sum_ = 0
+    at: Node? = list_
+    while at is not none:
+        sum_ += at.value
+        at = at.next
+    return sum_
+for round_ in range(3): print(total(build(300000)))

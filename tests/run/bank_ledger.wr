@@ -1,0 +1,141 @@
+# Accounts with frozen money, observers, statements and JSON.
+# A small bank with an event log, undo and a report.
+from __future__ import annotations
+from dataclasses import dataclass, field, replace, asdict
+from collections import defaultdict, Counter, OrderedDict
+from datetime import date, timedelta
+from functools import reduce, partial, total_ordering
+from itertools import groupby, accumulate, chain
+from typing import Iterator, Optional, Protocol, Generic, TypeVar, Callable, Any
+import json, re, sys, textwrap
+
+T = TypeVar("T")
+
+class InsufficientFunds(Exception):
+    def __init__(self, need, have):
+        super().__init__(f"need {need:.2f}, have {have:.2f}")
+        self.need, self.have = need, have
+
+@total_ordering
+@dataclass(frozen=True)
+class Money:
+    cents: int
+    currency: str = "EUR"
+    @classmethod
+    def of(cls, text: str) -> "Money":
+        m = re.fullmatch(r"(-?\d+)(?:\.(\d{1,2}))?\s*([A-Z]{3})?", text.strip())
+        if not m: raise ValueError(f"not an amount: {text!r}")
+        whole, part, cur = m.groups()
+        cents = int(whole) * 100 + (int((part or "0").ljust(2, "0")) * (-1 if whole.startswith("-") else 1))
+        return cls(cents, cur or "EUR")
+    def _check(self, o):
+        if self.currency != o.currency: raise TypeError(f"{self.currency} and {o.currency}")
+    def __add__(self, o): self._check(o); return replace(self, cents=self.cents + o.cents)
+    def __sub__(self, o): self._check(o); return replace(self, cents=self.cents - o.cents)
+    def __neg__(self): return Money(-self.cents, self.currency)
+    def __lt__(self, o): self._check(o); return self.cents < o.cents
+    def __mul__(self, k): return Money(round(self.cents * k), self.currency)
+    __rmul__ = __mul__
+    def __bool__(self): return self.cents != 0
+    def __str__(self):
+        sign = "-" if self.cents < 0 else ""
+        w, c = divmod(abs(self.cents), 100)
+        return f"{sign}{w:,}.{c:02} {self.currency}"
+    def __format__(self, spec): return format(str(self), spec)
+
+@dataclass
+class Entry:
+    when: date
+    kind: str
+    amount: Money
+    note: str = ""
+    tags: set[str] = field(default_factory=set)
+
+class Observer(Protocol):
+    def update(self, account: "Account", entry: Entry) -> None: ...
+
+class Account:
+    _next = 1000
+    registry: dict[int, "Account"] = {}
+    def __init__(self, owner: str, limit: Money = Money(0)):
+        self.owner = owner
+        self.limit = limit
+        self.number = Account._next
+        Account._next += 1
+        Account.registry[self.number] = self
+        self.entries: list[Entry] = []
+        self._watchers: list[Observer] = []
+    def watch(self, w): self._watchers.append(w); return self
+    @property
+    def balance(self) -> Money: return sum((e.amount for e in self.entries), Money(0))
+    def _book(self, e: Entry):
+        self.entries.append(e)
+        for w in self._watchers: w.update(self, e)
+    def deposit(self, amount, when, note="", *tags):
+        if not amount > Money(0): raise ValueError("a deposit is positive")
+        self._book(Entry(when, "deposit", amount, note, {*tags}))
+    def withdraw(self, amount, when, note="", *tags):
+        have = self.balance + self.limit
+        if amount > have: raise InsufficientFunds(amount.cents / 100, have.cents / 100)
+        self._book(Entry(when, "withdrawal", -amount, note, set(tags)))
+    def transfer(self, other: "Account", amount, when):
+        self.withdraw(amount, when, f"to {other.owner}", "transfer")
+        other.deposit(amount, when, f"from {self.owner}", "transfer")
+    def __iter__(self) -> Iterator[Entry]: return iter(self.entries)
+    def __len__(self): return len(self.entries)
+    def __getitem__(self, i): return self.entries[i]
+    def __repr__(self): return f"<Account {self.number} {self.owner}: {self.balance}>"
+
+class Auditor:
+    def __init__(self): self.seen = Counter(); self.big = []
+    def update(self, account, entry):
+        self.seen[entry.kind] += 1
+        if abs(entry.amount.cents) >= 50_000: self.big.append((account.owner, entry))
+
+class Ledger(Generic[T]):
+    def __init__(self, key: Callable[[T], Any]): self.key, self.rows = key, defaultdict(list)
+    def add(self, x: T): self.rows[self.key(x)].append(x); return self
+    def totals(self, f): return {k: reduce(lambda a, b: a + b, map(f, v)) for k, v in sorted(self.rows.items())}
+
+def statement(acc: Account, width=54) -> str:
+    out = [f" {acc.owner} ({acc.number}) ".center(width, "=")]
+    bal = Money(0)
+    for month, es in groupby(acc, key=lambda e: e.when.strftime("%Y-%m")):
+        out.append(f"-- {month} ".ljust(width, "-"))
+        for e in es:
+            bal += e.amount
+            tags = " ".join(f"#{t}" for t in sorted(e.tags))
+            out.append(f"{e.when:%d.%m.} {e.note or e.kind:<16.16}{e.amount:>16}{bal:>15}" + (f"  {tags}" if tags else ""))
+    return "\n".join(out)
+
+start = date(2024, 1, 30)
+audit = Auditor()
+ana, bo = Account("Ana", Money.of("100")).watch(audit), Account("Bo").watch(audit)
+ana.deposit(Money.of("1250.5"), start, "salary", "job", "income")
+ana.withdraw(Money.of("49.99"), start + timedelta(days=1), "book", "fun")
+ana.transfer(bo, Money.of("600"), start + timedelta(days=3))
+bo.withdraw(Money.of("12"), start + timedelta(weeks=5), "lunch")
+for what in (lambda: bo.withdraw(Money.of("1000"), start), lambda: ana.deposit(Money(0), start), lambda: Money.of("12 eur"), lambda: Money(1) + Money(1, "USD"),
+             lambda: ana.withdraw(Money.of("700.51"), start + timedelta(days=9), "rent", "home")):
+    try: what(); print("ok", ana.balance)
+    except InsufficientFunds as e: print(type(e).__name__, e, round(e.need - e.have, 2))
+    except (ValueError, TypeError) as e: print(type(e).__name__, e)
+print(statement(ana)); print(statement(bo))
+print(audit.seen, [(o, str(e.amount)) for o, e in audit.big])
+print(ana, len(ana), ana[0].tags == {"job", "income"}, ana[-1].note, [e.kind[0] for e in bo])
+l = Ledger(lambda e: e.when.month)
+for e in chain(ana, bo): l.add(e)
+print({k: str(v) for k, v in l.totals(lambda e: e.amount).items()})
+print(max(ana, key=lambda e: e.amount).note, min(chain(ana, bo), key=lambda e: e.amount.cents).note)
+print([str(Money(c)) for c in accumulate(e.amount.cents for e in ana)], 3 * Money(101), Money(995) * 0.5)
+print(sorted([Money(5), Money(-3), Money(4)]), Money(5) >= Money(5), bool(Money(0)))
+def enc(o):
+    if isinstance(o, date): return o.isoformat()
+    if isinstance(o, set): return sorted(o)
+    raise TypeError(f"no json for {type(o).__name__}")
+text = json.dumps([asdict(e) for e in bo], default=enc, indent=1)
+print(text)
+back = [Entry(date.fromisoformat(d["when"]), d["kind"], Money(**d["amount"]), d["note"], set(d["tags"])) for d in json.loads(text)]
+print(back == bo.entries, back[0])
+print(textwrap.fill("The quick brown fox jumps over the lazy dog and runs away from the angry bear", 30, subsequent_indent="  "))
+print({n: a.owner for n, a in Account.registry.items()}, Account._next)

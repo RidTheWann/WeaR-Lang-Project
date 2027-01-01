@@ -1,0 +1,19 @@
+# Appending is amortized: this finishes at once.
+s = ""
+for i in range(300000): s += "ab"
+print(len(s), s[-1], s.count("ab"))
+parts: list[str] = []
+for i in range(50000): parts.append(str(i))
+joined = ",".join(parts)
+print(len(joined), len(joined.split(",")), joined[-5:])
+u = ""
+for i in range(20000): u += "é"
+print(len(u), u == "é" * 20000, u.count("é"))
+n = 0
+for c in u: n += ord(c)
+print(n)
+words: dict[str, int] = {}
+for i in range(60000):
+    w = "w" + str(i % 1000)
+    words[w] = words.get(w, 0) + 1
+print(len(words), words["w999"])

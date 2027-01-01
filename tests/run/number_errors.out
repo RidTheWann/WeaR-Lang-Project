@@ -1,0 +1,20 @@
+12
+7
+ParseError line 3: invalid literal for int() with base 10: 'x' 3
+ParseError line 3: invalid literal for int() with base 10: '' 3
+ParseError line 3: invalid literal for int() with base 10: '1.5' 3
+ParseError line 3: invalid literal for int() with base 10: '0x1f' 3
+5
+1000
+ParseError line 3: invalid literal for int() with base 10: "it's" 3
+1.5
+ValueError: could not convert string to float: 'abc'
+ValueError: could not convert string to float: ''
+2.0
+1000.0
+nan
+ValueError: could not convert string to float: 'a\nb'
+255
+35
+invalid literal for int() with base 2: '12'
+3

@@ -1,0 +1,152 @@
+"""Tiny Lisp interpreter."""
+import math
+import operator as op
+
+
+class LispError(Exception):
+    pass
+
+
+class Env:
+    def __init__(self, names=(), values=(), outer=None):
+        self.vars = dict(zip(names, values))
+        self.outer = outer
+
+    def find(self, name):
+        if name in self.vars:
+            return self
+        if self.outer is None:
+            raise LispError(f"undefined: {name}")
+        return self.outer.find(name)
+
+
+class Node:
+    pass
+
+
+class Num(Node):
+    def __init__(self, value):
+        self.value = value
+
+    def __str__(self):
+        return f"{self.value:g}"
+
+
+class Sym(Node):
+    def __init__(self, name):
+        self.name = name
+
+    def __str__(self):
+        return self.name
+
+
+class Lst(Node):
+    def __init__(self, items):
+        self.items = items
+
+    def __str__(self):
+        return "(" + " ".join(str(i) for i in self.items) + ")"
+
+
+def tokenize(src):
+    return src.replace("(", " ( ").replace(")", " ) ").split()
+
+
+def parse(tokens):
+    if not tokens:
+        raise LispError("unexpected end")
+    tok = tokens.pop(0)
+    if tok == "(":
+        items = []
+        while tokens and tokens[0] != ")":
+            items.append(parse(tokens))
+        if not tokens:
+            raise LispError("missing )")
+        tokens.pop(0)
+        return Lst(items)
+    if tok == ")":
+        raise LispError("unexpected )")
+    try:
+        return Num(float(tok))
+    except ValueError:
+        return Sym(tok)
+
+
+BINARY = {"+": op.add, "-": op.sub, "*": op.mul, "/": op.truediv, "max": max, "min": min}
+COMPARE = {"<": op.lt, ">": op.gt, "=": op.eq}
+
+
+class Lambda:
+    def __init__(self, params, body, env):
+        self.params, self.body, self.env = params, body, env
+
+    def __call__(self, args):
+        return evaluate(self.body, Env(self.params, args, self.env))
+
+
+functions = {}
+depth = 0
+
+
+def evaluate(node, env):
+    global depth
+    if isinstance(node, Num):
+        return node.value
+    if isinstance(node, Sym):
+        return env.find(node.name).vars[node.name]
+    if not node.items:
+        raise LispError("empty call")
+    head, *rest = node.items
+    name = str(head)
+    if name == "if":
+        test, yes, no = rest
+        return evaluate(yes if evaluate(test, env) else no, env)
+    if name == "define":
+        target, body = rest
+        if isinstance(target, Lst):
+            fname, *params = [str(p) for p in target.items]
+            functions[fname] = Lambda(params, body, env)
+            return 0.0
+        value = evaluate(body, env)
+        env.vars[str(target)] = value
+        return value
+    args = [evaluate(a, env) for a in rest]
+    if name in BINARY:
+        result = args[0]
+        for a in args[1:]:
+            result = BINARY[name](result, a)
+        return result
+    if name in COMPARE:
+        return 1.0 if COMPARE[name](args[0], args[1]) else 0.0
+    if name in functions:
+        depth += 1
+        return functions[name](args)
+    raise LispError(f"not a function: {name}")
+
+
+root = Env(["pi"], [math.pi])
+for src in ["(+ 1 2 3)", "(define r 10)", "(* pi (* r r))", "(define (fact n) (if (< n 2) 1 (* n (fact (- n 1)))))",
+            "(fact 10)", "(define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))", "(fib 15)",
+            "(max 3 9 4)", "(foo 1)", "(+ 1", "x", ")"]:
+    try:
+        tree = parse(tokenize(src))
+        print(f"{tree} => {evaluate(tree, root):g}")
+    except LispError as e:
+        print(f"{src} => error: {e}")
+print(depth)
+
+def h(n, acc):
+    if n:
+        return h(n - 1, [])
+    return len(acc)
+print(h(3, [1]), h(2, []))
+def k(n, acc={}):
+    if n > 0:
+        return k(n - 1, {})
+    return acc
+print(k(3))
+def f(n):
+    if n > 0:
+        return f(f(n - 1))
+    return 0
+print(f(3))

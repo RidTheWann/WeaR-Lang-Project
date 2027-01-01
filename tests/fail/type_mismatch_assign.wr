@@ -1,0 +1,4 @@
+x: int = 1
+x = "text"        # error: cannot assign a value of type `str`
+var x = "fine"
+print(x)

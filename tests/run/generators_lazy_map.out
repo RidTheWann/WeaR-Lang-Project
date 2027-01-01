@@ -1,0 +1,126 @@
+parse 1
+got 1
+parse 2
+got 2
+parse x
+bad
+parse 1
+true
+f 1
+y 2
+f 2
+y 3
+f 3
+y 4
+g 1
+f 10
+yy 11
+g 2
+f 20
+yy 21
+g 1
+f 10
+g 2
+f 20
+g 3
+f 30
+[11, 21, 31]
+odd 1
+f 1
+odd 2
+odd 3
+f 3
+[2, 4]
+odd 1
+odd 1
+odd 2
+true false
+f 1
+f 2
+f 1
+f 2
+f 3
+true true
+f 1
+f 2
+f 3
+f 1
+f 2
+f 3
+f 1
+f 2
+f 3
+4 2 9
+f 1
+0 2
+f 2
+1 3
+f 3
+2 4
+f 1
+g 1
+2 10
+f 2
+g 2
+3 20
+f 3
+g 3
+4 30
+f 1
+2 1
+f 2
+f 1
+2
+f 2
+f 3
+[3, 4]
+odd 2
+odd 4
+odd 5
+5
+none
+odd 2
+none
+odd 1
+f 1
+v 2
+5
+7
+1!
+2!
+3!
+a 2
+b 4
+a
+b
+f 1
+f 2
+f 3
+[2, 3, 4]
+f 1
+f 2
+f 3
+{1: 2, 2: 3, 3: 4}
+[2, 3]
+1
+2
+3
+1 2
+3 4
+f 1
+f 2
+f 3
+2 3 4
+6
+4
+bad invalid literal for int() with base 10: 'x'
+11
+12
+13
+5
+f 1
+f 2
+[2, 3]
+f 1
+f 2
+[2]

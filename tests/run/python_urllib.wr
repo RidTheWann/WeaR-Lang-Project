@@ -1,0 +1,48 @@
+import urllib.parse
+from urllib.parse import parse_qs, parse_qsl, quote, quote_plus, unquote, unquote_plus, urlencode, urljoin, urlparse, urlsplit
+
+print(quote("a b/c?d=é&~_.-"), quote("a b/c", safe=""), quote_plus("a b+c/é"), quote(b"\x00\xff a"), quote("%"), quote(""), quote("a:b@c", safe=":@"))
+print(quote("é", encoding="latin-1"), urllib.parse.quote_from_bytes(b"a/b c", ""), quote_plus("a b", safe=" "), [quote(x) for x in ["x y", "é"]])
+print(unquote("a%20b%2Fc%C3%A9"), unquote("%zz%4"), unquote("100%"), unquote("%E9"), unquote("%E9", "latin-1"), unquote_plus("a+b%2Bc"), unquote("é%C3é%20").encode("utf-8"))
+print(urllib.parse.unquote_to_bytes("a%00%ffb"), urllib.parse.unquote_to_bytes(b"%41"), unquote(b"%41b"))
+
+print(urlencode({"q": "a b&c", "page": 2, "x": 1.5, "é": "/"}), urlencode([("a", 1), ("b", "x y"), ("a", "2")]), urlencode({}))
+print(urlencode({"tag": ["a", "b c"], "n": [1, 2]}, doseq=True), urlencode({"tag": ["a", "b c"]}), urlencode({"d": b"\xff "}))
+print(urlencode({"q": "a b/c"}, quote_via=quote), urlencode({"q": "a b/c"}, safe="/"), urlencode({"q": "a b/c"}, quote_via=quote, safe="/"))
+params = {"name": "Budi", "city": "Jakarta Selatan"}
+print("https://example.com/?" + urlencode(params), parse_qs(urlencode(params)))
+print(urlencode(sorted({"b": 2, "a": 1}.items())))
+
+print(parse_qs("a=1&b=2&a=3&c=&d"), parse_qs("a=1&c=&d", keep_blank_values=True), parse_qsl("x=%C3%A9+y&z=1%2B1"), parse_qsl("a=1;b=2", separator=";"), parse_qs(""))
+for text in ["a", "a=1&&b=2"]:
+    try:
+        print(parse_qsl(text, strict_parsing=True))
+    except ValueError as e:
+        print("ValueError:", e)
+try:
+    parse_qsl("a=1&b=2&c=3", max_num_fields=2)
+except ValueError as e:
+    print("ValueError:", e)
+
+u = urlparse("HTTPS://user:p%40ss@Example.com:8042/over/there;type=a?name=ferret&x=1#nose")
+print(u)
+print(u.scheme, u.netloc, u.path, u.params, u.query, u.fragment, u.hostname, u.port, u.username, u.password, u.geturl())
+scheme, netloc, path, params_, query, fragment = u
+print(scheme, netloc, path, params_, query, fragment, u[1], u[2], len(u))
+print(u._replace(query="", fragment="", scheme="http").geturl(), u == urlparse(u.geturl()))
+s = urlsplit("//www.python.org:80/a;b/c?q#f")
+print(s, s.hostname, s.port, s.username is None, urlsplit("www.python.org/x"), urlsplit("mailto:a@b.c"), urlsplit("x", scheme="ftp").scheme)
+print(urlsplit("http://[FE80::1%Eth0]:80/").hostname, urlsplit("http://[::1]/").port is None, urlsplit("http:///path").hostname is None, urlsplit(" \nhttp://a.b/c\td").geturl())
+for text in ["http://a:99999/", "http://a:x1/", "http://[::1", "http://[1.2.3.4]/", "http://x[::1]/", "http://[1:2]/", "http://[v1.a]/", "http://[1::2:3::4]/", "http://[::ffff:1.2.3.4]/"]:
+    try:
+        print(urlsplit(text).port)
+    except ValueError as e:
+        print("ValueError:", e)
+print(urllib.parse.urlunsplit(("http", "a.b", "c", "q=1", "")), urllib.parse.urlunparse(["", "", "//x", "", "", "f"]), urllib.parse.urlunsplit(s), urllib.parse.urlunsplit(("file", "", "/etc", "", "")))
+
+base = "http://a/b/c/d;p?q"
+for ref in ["g:h", "g", "./g", "g/", "/g", "//g", "?y", "g?y", "#s", "g#s", "g?y#s", ";x", "g;x", "", ".", "./", "..", "../", "../g", "../..", "../../g", "../../../g", "/./g", "/../g", "g.", "..g", "./../g", "g/./h", "g/../h", "g;x=1/../y", "http:g", "https://e.org/x/../y"]:
+    print(ref, urljoin(base, ref))
+print(urljoin("http://a/b", "c"), urljoin("http://a", "c"), urljoin("", "x"), urljoin("a/b/c", "../d"), urljoin("mailto:x", "y"), urljoin("http://a/b/", "x//y"))
+d = urllib.parse.urldefrag("http://a/b?c#d")
+print(d, d.url, d.fragment, urllib.parse.urldefrag("x").geturl())

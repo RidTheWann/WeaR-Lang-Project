@@ -1,0 +1,50 @@
+# `__del__` is not called for an object whose constructor ended with an error.
+struct S:
+    t: str
+class O:
+    v: int
+    def __del__(self): print("del O", self.v)
+class A:
+    b: O
+    s: S
+    f: fn() -> int
+    def __init__(self, k: int):
+        if k == 1: raise Error("one")
+        self.b = O(k)
+        if k == 2: raise Error("two")
+        self.s = S("x" * k)
+        self.f = () => k
+        if k == 3: raise Error("three")
+    def __del__(self): print("del", self.s.t, self.f())
+class B(A):
+    more: str
+    def __init__(self, k: int):
+        super().__init__(k)
+        if k == 4: raise Error("four")
+        self.more = "m"
+def f():
+    for k in range(1, 6):
+        try:
+            b = B(k)
+            print("made", b.more)
+        except Error as e:
+            print(e.message)
+f()
+# Without `__init__`: the arguments come first, a `default_factory` can fail later.
+from dataclasses import dataclass, field
+def make(n: int) -> O:
+    if n > 1: raise Error("no " + str(n))
+    return O(n)
+level = 0
+@dataclass
+class C:
+    a: O
+    b: O = field(default_factory=lambda: make(level))
+    def __del__(self): print("del C", self.a.v, self.b.v)
+def g():
+    global level
+    for i in range(3):
+        level = i
+        try: C(make(0))
+        except Error as e: print(e.message)
+g()

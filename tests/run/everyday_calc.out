@@ -1,0 +1,14 @@
+1 + 2 * 3 => 7.0
+(1 + 2) * 3 => 9.0
+x = 2 ^ 3 ^ 2 => 512.0
+x / 4 => 128.0
+-x + 1 => -511.0
+sqrt(16) + abs(-3.5) => 7.5
+2 * pi => 6.283185307179586
+1 / 0 => math error: division by zero
+y + 1 => error: unknown variable y
+3 $ 4 => error: unexpected character '$' at 2
+(1 + 2 => error: expected ')' but got Token(END, '')
+foo(1) => error: unknown function foo
+1 2 => error: unexpected Token(NUMBER, '2')
+[Token(IDENT, 'a'), Token(OP, '='), Token(NUMBER, '1')]

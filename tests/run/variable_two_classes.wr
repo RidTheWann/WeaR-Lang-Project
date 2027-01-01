@@ -1,0 +1,20 @@
+# A variable that holds objects of two classes one after the other.
+class Shape:
+    def area(self): return 0
+class Circle(Shape):
+    def __init__(self, r): self.r = r
+    def area(self): return 3 * self.r
+class Square(Shape):
+    def __init__(self, s): self.side = s
+    def area(self): return self.side ** 2
+    def grow(self): self.side += 1
+s = Circle(2)
+print(s.r, s.area())
+s = Square(3)
+s.grow()
+print(s.side, s.area())
+def f(big):
+    x = Circle(1)
+    if big: x = Square(5)
+    return x.area()
+print(f(True), f(False))

@@ -1,0 +1,35 @@
+# Methods, bit operators and `is` with a value of any kind: the errors are those of Python.
+import json
+rows = [1, "ab", [3, 1, 2], {"k": 5}, None, 2.5, True, (1, 2)]
+def attempt(f):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, e)
+def do(f):
+    try: f(); print('done')
+    except Exception as e: print(type(e).__name__, e)
+for r in rows:
+    attempt(lambda: r.upper())
+    attempt(lambda: sorted(r.keys()))
+    do(lambda: r.sort())
+    do(lambda: r.append(1))
+    attempt(lambda: list(r.items()))
+    attempt(lambda: r.startswith("a"))
+    do(lambda: r.extend([1]))
+    attempt(lambda: r & 3)
+    attempt(lambda: r | 3)
+    attempt(lambda: ~r)
+    attempt(lambda: 3 ^ r)
+    attempt(lambda: 1 << r)
+    attempt(lambda: r >> 1)
+    attempt(lambda: r is None)
+    attempt(lambda: r is True)
+    attempt(lambda: r is not False)
+print(rows)
+d = json.loads('{"on": true, "off": false, "n": 1, "l": [1], "o": {"a": 1}}')
+print(d["on"] is True, d["off"] is False, d["n"] is True, d["l"] is d["l"], d["o"] is d["o"], d["on"] & d["off"], d["on"] | d["off"])
+print([k for k, v in d.items() if v is True], {**d["o"], "z": 2}, d["o"] | {"q": 1})
+x = d["l"]; x.append(5); y = d["l"]; print(x is y, d["l"], x is not d["o"])
+flags = {"a": 1, "b": 2, "name": "z"}
+mask = flags["a"] | flags["b"]
+mask |= 8
+print(mask, flags["a"] << 4)

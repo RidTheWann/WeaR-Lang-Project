@@ -1,0 +1,13 @@
+14.0 (1.5 + 2.5) * 3.5
+Quack Beep Quack 
+['Beep', 'Quack'] 2
+[1, 2] true
+Point(x=3, y=4) 7 2 Point(x=5, y=4) ('x', 'y') (3, 4) true
+Emp(name='a', age=3) 2 a (3,) a 3 (0, 'a', 3)
+2 6
+2 2
+4
+2
+num 2.5 generic
+[('a', '1'), ('b', '2')]
+((1, 2), 2) {'a': 1, 'b': 2}

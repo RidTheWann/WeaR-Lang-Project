@@ -1,0 +1,4 @@
+x = 5
+match x:
+    case "a": print("s")  # error: this pattern is a `str`, but the value is a `int`
+    case _: pass

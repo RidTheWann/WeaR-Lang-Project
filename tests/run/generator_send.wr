@@ -1,0 +1,180 @@
+# Generators that get values: send, throw, close and return.
+def averager():
+    total = 0.0
+    count = 0
+    avg = None
+    while True:
+        x = yield avg
+        total += x
+        count += 1
+        avg = total / count
+a = averager()
+next(a)
+print(a.send(10), a.send(20))
+a.close()
+def counter(n):
+    i = 0
+    while i < n:
+        val = yield i
+        if val is not None: i = val
+        else: i += 1
+c = counter(10)
+print(next(c), next(c), c.send(7), next(c), list(c))
+def grep(word, out):
+    while True:
+        line = (yield)
+        if word in line: out.append(line)
+found = []
+g = grep("py", found)
+next(g)
+for s in ["python", "java", "happy"]: g.send(s)
+print(found)
+def total():
+    s = 0
+    for x in [1, 2, 3]:
+        yield x
+        s += x
+    return s
+def outer():
+    r = yield from total()
+    print("sum", r)
+    yield r
+print(list(outer()))
+g = total()
+while True:
+    try: print(next(g))
+    except StopIteration as e:
+        print("returned", e.value)
+        break
+def two():
+    x = yield 1
+    print("got", x)
+    y = yield 2
+    print("got", y)
+t = two()
+next(t)
+print(t.send("a"))
+try: t.send("b")
+except StopIteration: print("end")
+from functools import wraps
+def primed(func):
+    @wraps(func)
+    def start(*args, **kwargs):
+        g = func(*args, **kwargs)
+        next(g)
+        return g
+    return start
+
+@primed
+def stats():
+    count, total, biggest = 0, 0.0, None
+    try:
+        while True:
+            x = yield (count, total, biggest)
+            count += 1
+            total += x
+            if biggest is None or x > biggest: biggest = x
+    finally:
+        print("closing", count)
+s = stats()
+for v in [3, 1.5, 9]: print(s.send(v))
+s.close()
+
+class Machine:
+    def __init__(self, name):
+        self.name = name
+        self.log = []
+    def run(self, start):
+        state = start
+        while True:
+            cmd = yield self.name + ":" + state
+            if cmd is None:
+                self.log.append("tick")
+                continue
+            if cmd == "stop":
+                return len(self.log)
+            self.log.append(cmd)
+            state = cmd
+m = Machine("m1")
+r = m.run("idle")
+print(next(r), r.send("walk"), next(r), r.send("run"))
+try:
+    r.send("stop")
+except StopIteration as e:
+    print("ended", e.value, m.log)
+
+def careful():
+    n = 0
+    while True:
+        try:
+            got = yield n
+            n = got * 2
+        except ValueError as e:
+            print("caught", e)
+            n = -1
+c = careful()
+print(next(c), c.send(5), c.throw(ValueError("bad")), c.send(7))
+try:
+    c.throw(KeyError("k"))
+except KeyError as e:
+    print("out", e)
+print(list(c))
+
+def pipeline():
+    def sink(out):
+        while True:
+            out.append((yield))
+    def doubler(target):
+        while True:
+            target.send((yield) * 2)
+    out = []
+    k = sink(out); next(k)
+    d = doubler(k); next(d)
+    for i in range(4): d.send(i)
+    return out
+print(pipeline())
+
+def ask_two():
+    a = yield "need a"
+    b = yield "need b"
+    return a + b
+def ask_four():
+    first = yield from ask_two()
+    second = yield from ask_two()
+    print("results", first, second)
+    return first * second
+g = ask_four()
+print(next(g))
+for v in (1, 2, 3):
+    print(g.send(v))
+try: g.send(4)
+except StopIteration as stop: print("final", stop.value)
+
+def asker():
+    name = yield "name?"
+    while (age := (yield f"age of {name}?")) < 0:
+        print("no")
+    yield f"{name} is {age}"
+q = asker()
+print(next(q)); 
+def exits():
+    try:
+        while True:
+            yield 1
+    except GeneratorExit:
+        print("asked to leave")
+        raise
+    finally:
+        print("left")
+z = exits()
+print(next(z)); z.close()
+def chunks(xs, n):
+    done = 0
+    for i in range(0, len(xs), n):
+        yield xs[i:i + n]
+        done += 1
+    return done
+def report(xs):
+    n = yield from chunks(xs, 2)
+    print("chunks:", n)
+for part in report([1, 2, 3, 4, 5]): print(part)

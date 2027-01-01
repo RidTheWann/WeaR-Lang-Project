@@ -1,0 +1,21 @@
+xs = [1]
+match xs:
+    case ["s"]: print(1)              # error: this pattern is a `str`, but the value is a `int`
+    case [a, b]: print(a)
+    case _: pass
+match 5:
+    case [a]: print(1)                # error: a list pattern cannot match a `int`
+    case _: pass
+match xs:
+    case [a]: print(1)
+    case [a, _, *_]: print(2)
+match (1, "a"):
+    case [1, b]: print(b)
+    case (x, 2): print(1)             # error: this pattern is a `int`, but the value is a `str`
+    case (x, "a") | (z, _): print(1)  # error: every alternative must bind `x`
+match {"k": 1}:
+    case {"k": "v"}: pass             # error: this pattern is a `str`, but the value is a `int`
+    case _: pass
+match 5:
+    case {"k": v}: pass               # error: a dict pattern cannot match a `int`
+    case _: pass

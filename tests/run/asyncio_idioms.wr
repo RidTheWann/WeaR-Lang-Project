@@ -1,0 +1,204 @@
+import asyncio
+import random
+import time
+from typing import Optional, Dict, List, Callable, Awaitable, Any
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from functools import wraps
+
+Handler = Callable[[str], Awaitable[None]]
+
+class EventBus:
+    def __init__(self) -> None:
+        self._handlers: Dict[str, List[Handler]] = defaultdict(list)
+
+    def on(self, name: str, handler: Handler) -> None:
+        self._handlers[name].append(handler)
+
+    async def emit(self, name: str, payload: str) -> None:
+        await asyncio.gather(*(h(payload) for h in self._handlers[name]))
+
+class Worker:
+    def __init__(self, wid: int, queue: asyncio.Queue):
+        self.wid = wid
+        self.queue = queue
+        self.task: Optional[asyncio.Task] = None
+        self.handled = 0
+
+    def start(self) -> None:
+        self.task = asyncio.create_task(self._run())
+
+    async def _run(self) -> None:
+        while True:
+            item = await self.queue.get()
+            try:
+                self.handled += 1
+                await asyncio.sleep(0)
+            finally:
+                self.queue.task_done()
+
+    async def stop(self) -> None:
+        if self.task:
+            self.task.cancel()
+            try:
+                await self.task
+            except asyncio.CancelledError:
+                pass
+
+class RateLimiter:
+    def __init__(self, rate: int, per: float):
+        self.rate = rate
+        self.per = per
+        self.calls: deque[float] = deque()
+        self.lock = asyncio.Lock()
+
+    async def __aenter__(self):
+        async with self.lock:
+            now = time.monotonic()
+            while self.calls and now - self.calls[0] > self.per:
+                self.calls.popleft()
+            if len(self.calls) >= self.rate:
+                await asyncio.sleep(self.per)
+                self.calls.clear()
+            self.calls.append(time.monotonic())
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return None
+
+def timed(fn):
+    @wraps(fn)
+    async def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            took = time.perf_counter() - start
+            print(f"{fn.__name__} took {'long' if took > 5 else 'short'}")
+    return wrapper
+
+def retry(times: int, delay: float = 0.0):
+    def deco(fn):
+        @wraps(fn)
+        async def wrapper(*args, **kwargs):
+            last: Optional[Exception] = None
+            for attempt in range(1, times + 1):
+                try:
+                    return await fn(*args, **kwargs)
+                except (ConnectionError, TimeoutError) as e:
+                    last = e
+                    print(f"attempt {attempt} failed: {e}")
+                    await asyncio.sleep(delay * 2 ** attempt)
+            raise RuntimeError("gave up") from last
+        return wrapper
+    return deco
+
+tries = 0
+
+@timed
+@retry(3, delay=0.001)
+async def flaky(url: str) -> str:
+    global tries
+    tries += 1
+    if tries < 3:
+        raise ConnectionError(f"{url} refused")
+    return f"content of {url}"
+
+@asynccontextmanager
+async def pool(size: int):
+    conns = [f"conn-{i}" for i in range(size)]
+    print("open pool")
+    try:
+        yield conns
+    finally:
+        await asyncio.sleep(0)
+        print("close pool")
+
+async def heartbeat(stop: asyncio.Event, every: float) -> int:
+    beats = 0
+    while not stop.is_set():
+        beats += 1
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=every)
+        except asyncio.TimeoutError:
+            continue
+    return beats
+
+async def get_user(uid: int) -> dict[str, str]:
+    await asyncio.sleep(0.001)
+    return {"id": str(uid), "name": f"user{uid}"}
+
+async def get_scores(uid: int) -> list[int]:
+    await asyncio.sleep(0.002)
+    return [uid, uid * 2]
+
+async def on_login(who: str) -> None:
+    await asyncio.sleep(0.001)
+    print("welcome", who)
+
+async def main() -> None:
+    bus = EventBus()
+    bus.on("login", on_login)
+    async def audit(who: str) -> None:
+        print("audit", who)
+    bus.on("login", audit)
+    await bus.emit("login", "budi")
+
+    q: asyncio.Queue[int] = asyncio.Queue()
+    workers = [Worker(i, q) for i in range(3)]
+    for w in workers:
+        w.start()
+    for i in range(9):
+        q.put_nowait(i)
+    await q.join()
+    await asyncio.gather(*[w.stop() for w in workers])
+    print("handled", sum(w.handled for w in workers), [w.handled for w in workers])
+
+    print(await flaky("http://x"))
+
+    async with pool(2) as conns:
+        print(conns)
+
+    limiter = RateLimiter(2, 0.001)
+    async def call(i):
+        async with limiter:
+            return i
+    print(await asyncio.gather(*[call(i) for i in range(5)]))
+
+    stop = asyncio.Event()
+    hb = asyncio.create_task(heartbeat(stop, 10))
+    await asyncio.sleep(0.001)
+    stop.set()
+    print("beats", await hb)
+
+    user, scores = await asyncio.gather(get_user(7), get_scores(7))
+    print(user["name"], scores)
+
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+    loop.call_later(0.001, fut.set_result, "done")
+    print(await fut)
+
+    async with asyncio.TaskGroup() as tg:
+        tasks = [tg.create_task(get_scores(i), name=f"t{i}") for i in range(3)]
+    print([t.result() for t in tasks], tasks[0].get_name())
+
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(get_scores(1))
+            async def bad():
+                raise ValueError("bad")
+            tg.create_task(bad())
+    except* ValueError as eg:
+        print("group", len(eg.exceptions), eg.exceptions[0])
+    print(await asyncio.gather())
+    done, pending = await asyncio.wait([asyncio.create_task(get_scores(3)), asyncio.create_task(asyncio.sleep(60, [9]))], return_when=asyncio.FIRST_COMPLETED)
+    print(len(done), len(pending), done.pop().result())
+    for p in pending:
+        p.cancel()
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("bye")

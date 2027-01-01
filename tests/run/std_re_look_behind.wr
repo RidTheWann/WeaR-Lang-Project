@@ -1,0 +1,26 @@
+# `split` with groups, look-behind, re.VERBOSE, `subn` and the other methods of a match.
+import re
+print(re.split(r"([+*/-])", "12+3*4"), re.split(r"\s*([+*/-])\s*", "12 + 3*4 - x"))
+print(re.split(r"(,)(;)", "a,;b,;c", maxsplit=1), re.split(r",", "a,b,c", 1))
+print([t for t in re.split(r"(\d+)", "ab12cd345") if t])
+number = re.compile(r"""
+    (\d+)       # digits (all of them)
+    \s* , \s*   # a comma
+    ([a-z#\ ]+) # letters
+""", re.VERBOSE)
+print(number.findall("12 , abc 3,d #e"), number.split("x 12 , abc! 3,d y"))
+print(re.findall(r"(\w+) = (\w+)  # (note)", "a=b c=d", re.VERBOSE | re.IGNORECASE))
+print(re.sub(r"(?<=\d)(?=(\d{3})+$)", ",", "1234567"))
+print(re.findall(r"(?<!\w)-?\d+", "a1 -2 3 b-4"), re.sub(r"(?<!^)(?=[A-Z])", "_", "camelCaseName").lower())
+print(re.findall(r"(?<=\$)\d+(?:\.\d\d)?", "$5.50 6 $7"), re.findall(r"(?<=ab|cd)x", "abx cdx efx"))
+print(re.subn(r"o", "0", "foo boo"), re.subn(r"\d", lambda m: str(int(m.group()) * 2), "a1b2", count=1))
+print(re.compile(r"(\w)(\w)").subn(r"\2\1", "abcd"))
+m = re.search(r"(?P<key>\w+)=(?P<value>\w+)(!)?", "say a=b now")
+if m:
+    print(m.group("key", "value"), m.group(1, 2, "key"), m.span(1), m.start("value"), m.end("value"), m.span(), m.string)
+    print(m.expand(r"\2-\1"), m.start(), m.span("value"))
+for pattern in [r"(?<=a+)b", r"(?<!a|bc)d", r"(?<=a{2})b", r"(?<=(x))b"]:
+    try:
+        print(re.findall(pattern, "aab bcd a xb"))
+    except Exception as e:
+        print("a look-behind needs a fixed width")

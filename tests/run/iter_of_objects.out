@@ -1,0 +1,24 @@
+start
+1
+start
+1
+2
+3
+end
+new cursor
+a 1
+['b', 'c'] none
+start
+new cursor
+(1, 2) (1, 2) ('x', 'y') (7, 8) (4, 5) ('k', 'l')
+true 1 2 [3]
+true
+[(1, 2), (3, 4)]
+[(1, 2), (3, 4)]
+new cursor
+[(1, 2), (3, 4)]
+new cursor
+start
+start
+3 10 [1, 2]
+1 [2]

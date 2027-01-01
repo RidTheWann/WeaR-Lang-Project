@@ -1,0 +1,13 @@
+# The smallest interesting program: variables, functions, f-strings.
+#
+#     wear run examples/v2/hello.wr
+
+def greet(name: str, excited = false) -> str:
+    mark = "!" if excited else "."
+    return f"Hello, {name}{mark}"
+
+print(greet("World"))
+print(greet("WeaR", excited=true))
+
+for language, word in [("Indonesian", "Halo"), ("Spanish", "Hola"), ("Japanese", "こんにちは")]:
+    print(f"{language:>12}: {word}")

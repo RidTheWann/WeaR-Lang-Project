@@ -1,0 +1,78 @@
+from collections import deque, Counter, OrderedDict, defaultdict
+import csv, os
+
+d = deque(maxlen=3)
+for i in range(5):
+    d.append(i)
+print(d, len(d), 3 in d, d[0], d[-1])
+d.appendleft(9)
+print(d)
+q = deque([1, 2, 3, 4, 3])
+q.remove(3); q.extendleft([7, 8]); q.rotate(2)
+print(q, q.count(3), q.index(4), list(q))
+q.reverse()
+print(q, q == deque([1, 2]))
+print(q.popleft(), q.pop())
+c = Counter("mississippi")
+print(c, c.most_common(2), c["z"], sum(c.values()))
+c.update("miss"); c.subtract({"s": 5, "p": 1})
+print(sorted(c.items()), sorted(Counter({"a": 2, "b": 1}).elements()))
+print(Counter("aab") + Counter("bc"), Counter("aab") - Counter("ab"))
+for k in Counter([3, 3, 1]):
+    print(k, end=" ")
+print()
+del c["m"]
+print("m" in c, c == Counter())
+
+class LRU:
+    def __init__(self, cap):
+        self.cap = cap
+        self.data = OrderedDict()
+    def get(self, key):
+        if key not in self.data:
+            return -1
+        self.data.move_to_end(key)
+        return self.data[key]
+    def put(self, key, value):
+        if key in self.data:
+            self.data.move_to_end(key)
+        self.data[key] = value
+        if len(self.data) > self.cap:
+            old, _ = self.data.popitem(last=False)
+            print("evict", old)
+
+lru = LRU(2)
+lru.put(1, 10); lru.put(2, 20); print(lru.get(1)); lru.put(3, 30); print(lru.get(2), list(lru.data.items()))
+
+groups = defaultdict(list)
+for w in ["apel", "anggur", "jeruk", "jambu"]:
+    groups[w[0]].append(w)
+print(dict(groups), sorted(groups), groups.get("z"), len(groups))
+nested = defaultdict(lambda: defaultdict(int))
+nested["a"]["x"] += 1; nested["a"]["y"] += 2
+print({k: dict(v) for k, v in nested.items()})
+s = {"x": 1, "y": 2}
+print(s.popitem(), s)
+
+with open("t.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["name", "age", "note"])
+    w.writerow(["Ana", 20, 'says "hi", ok'])
+    w.writerows([["Budi", 21.5, ""], ["Cici", None, "x"]])
+with open("t.csv") as f:
+    r = csv.reader(f)
+    header = r.__next__()
+    print(header)
+    for row in r:
+        print(row)
+with open("t.csv") as f:
+    for row in csv.DictReader(f):
+        print(row["name"], row["note"])
+with open("t.csv", "w", newline="") as f:
+    dw = csv.DictWriter(f, fieldnames=["id", "v"], delimiter=";")
+    dw.writeheader()
+    dw.writerow({"id": 1, "v": "a;b"})
+    dw.writerow({"id": 2, "v": 2.5})
+with open("t.csv") as f:
+    print(f.read().replace("\r\n", "\n"), end="")
+os.remove("t.csv")

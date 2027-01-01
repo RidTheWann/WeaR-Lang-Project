@@ -1,0 +1,19 @@
+calling add
+result 5
+5
+calling greet
+Hello, Anna
+result none
+calling greet
+Hi, Bob
+result none
+12586269025
+48620
+hello hello x
+bye bye x
+hello direct
+-> add (3,)
+-> add (4,)
+7
+'work' took ok
+332833500

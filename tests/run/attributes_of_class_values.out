@@ -1,0 +1,21 @@
+a b a b ['a', 'b']
+a
+'int' object has no attribute 'unit'
+true a
+false ?
+Square 4 square Square:4 Square:4! Square:4! 8 9 1
+Tri 3 shape Tri:3 Tri:3! Tri:3! 80 0 1
+Shape 0 shape Shape:0 Shape:0! Shape:0! 8 0 1
+['shape', 'square'] 4 25
+Square
+shape 7
+3 square Square:4
+square4Square:42 shapeshape3Tri:320 ['shape0Shape:02', 'shape3Tri:320']
+9 4 3
+m 1 m/Meter
+ft 0.3 ft/Foot
+csv handles csv1 xml handles a.xml true
+csv none
+['csv', 'xml', 'base'] xml handles t xml ['Csv', 'Xml', 'Handler']
+['base', 'csv', 'xml'] csv
+10 3

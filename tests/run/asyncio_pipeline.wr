@@ -1,0 +1,101 @@
+import asyncio
+import json
+from dataclasses import dataclass
+from enum import Enum
+
+class Status(Enum):
+    NEW = "new"
+    PAID = "paid"
+    FAILED = "failed"
+
+@dataclass
+class Order:
+    id: int
+    item: str
+    amount: float
+    status: Status = Status.NEW
+
+class PaymentError(Exception):
+    def __init__(self, order, reason):
+        super().__init__(f"order {order.id}: {reason}")
+        self.order = order
+
+class RateLimiter:
+    def __init__(self, rate, per):
+        self.rate = rate
+        self.per = per
+        self.used = 0
+        self.lock = asyncio.Lock()
+        self.waits = 0
+
+    async def acquire(self):
+        async with self.lock:
+            if self.used >= self.rate:
+                self.waits += 1
+                await asyncio.sleep(self.per)
+                self.used = 0
+            self.used += 1
+
+    async def __aenter__(self):
+        await self.acquire()
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+async def read_orders(text):
+    for line in text.strip().splitlines():
+        await asyncio.sleep(0)
+        raw = json.loads(line)
+        yield Order(raw["id"], raw["item"], raw["amount"])
+
+async def pay(order, limiter):
+    async with limiter:
+        await asyncio.sleep(0.001 * order.id)
+        if order.amount > 100:
+            raise PaymentError(order, "too much")
+        order.status = Status.PAID
+        return order.amount
+
+async def stage(name, source, target, work):
+    while True:
+        item = await source.get()
+        if item is None:
+            await target.put(None)
+            break
+        try:
+            await target.put(await work(item))
+        except PaymentError as e:
+            e.order.status = Status.FAILED
+            print(f"[{name}] {e}")
+
+DATA = """
+{"id": 1, "item": "kopi", "amount": 25.5}
+{"id": 2, "item": "laptop", "amount": 900.5}
+{"id": 3, "item": "teh", "amount": 12.0}
+{"id": 4, "item": "buku", "amount": 60.25}
+"""
+
+async def main():
+    limiter = RateLimiter(2, 0.005)
+    orders = [o async for o in read_orders(DATA)]
+    q1, q2 = asyncio.Queue(), asyncio.Queue(maxsize=1)
+    async def work(o):
+        amount = await pay(o, limiter)
+        return f"{o.item}={amount:.2f}"
+    async def feed():
+        for o in orders:
+            await q1.put(o)
+        await q1.put(None)
+    async def drain():
+        out = []
+        while (x := await q2.get()) is not None:
+            out.append(x)
+        return out
+    _, _, receipts = await asyncio.gather(feed(), stage("pay", q1, q2, work), drain())
+    print(receipts)
+    for o in orders:
+        print(o.id, o.status.value, o)
+    print("waited", limiter.waits)
+
+asyncio.run(main())

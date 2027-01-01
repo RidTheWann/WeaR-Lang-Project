@@ -1,0 +1,54 @@
+# finally + return + loops + nested errors
+def f(n: int) -> str:
+    out = ""
+    for i in range(5):
+        try:
+            if i == n: return out + "R" + str(i)
+            if i == 1: continue
+            if i == 3: break
+            out += str(i)
+        finally:
+            out += "f"
+    return out + "E"
+print(f(0), f(1), f(2), f(4))
+def g() -> int:
+    try:
+        try:
+            raise ValueError("a")
+        finally:
+            print("inner")
+    except ValueError as e:
+        try:
+            raise KeyError("b") 
+        except KeyError as k:
+            print(e, k)
+            return 1
+        finally:
+            print("fin2")
+    finally:
+        print("outer")
+    return 2
+print(g())
+class Res:
+    n: str
+    def __del__(self): print("del", self.n)
+def h(k: int):
+    r = Res("r" + str(k))
+    if k == 1: raise Error("boom")
+    s = Res("s" + str(k))
+    print("body", k)
+def main():
+    for k in range(3):
+        try: h(k)
+        except Error as e: print("caught", e)
+main()
+def retry() -> int:
+    var n = 0
+    while true:
+        n += 1
+        try:
+            if n < 3: raise Error("again")
+            return n
+        except Error:
+            continue
+print(retry())

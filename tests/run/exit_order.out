@@ -1,0 +1,27 @@
+two ValueError
+exception
+finally
+go on 0
+go on 1
+go on 2
+two OSError
+exception
+finally
+go on 0
+go on 1
+go on 2
+exception
+exception
+finally
+go on 0
+go on 1
+go on 2
+finally
+base SystemExit true
+tuple SystemExit
+finally
+leave 0 2
+value v
+exception OSError
+exception RuntimeError
+bare

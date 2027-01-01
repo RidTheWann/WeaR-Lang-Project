@@ -1,0 +1,63 @@
+# isinstance with a class that has type parameters, for a value that may be any kind of it
+from typing import Generic, TypeVar
+T = TypeVar("T")
+class Box(Generic[T]):
+    def __init__(self, v: T) -> None:
+        self.v = v
+class IntBox(Box[int]): pass
+class Mug(Generic[T]):
+    def __init__(self, v: T) -> None: self.v = v
+mixed = [1, Box(1), Box("a"), IntBox(4), "t"]
+print([isinstance(x, Box) for x in mixed], [isinstance(x, IntBox) for x in mixed], [isinstance(x, (int, Box)) for x in mixed])
+for x in mixed:
+    if isinstance(x, Box): print("box", x.v)
+    else: print("no", x)
+named = {"a": 1, "b": Box([1, 2]), "c": Mug(2)}
+print(isinstance(named["b"], Box), isinstance(named["a"], Box), isinstance(named["c"], Mug), isinstance(named["b"], Mug), type(named["b"]) is Box)
+def sort_of(x):
+    if isinstance(x, Box): return "box"
+    if isinstance(x, str): return "str"
+    return "?"
+print(sort_of(Box(1)), sort_of(Box("z")), sort_of("s"), sort_of(4), [sort_of(x) for x in mixed])
+from typing import Generic, TypeVar
+K = TypeVar("K")
+V = TypeVar("V")
+class Pair(Generic[K, V]):
+    def __init__(self, k: K, v: V):
+        self.k = k
+        self.v = v
+    def swap(self): return Pair(self.v, self.k)
+class Some_(Generic[V]):
+    def __init__(self, v: V): self.v = v
+    def get(self) -> V: return self.v
+class Nothing: pass
+things = [Pair(1, "a"), Pair("b", 2.5), Some_(3), Some_("t"), Nothing(), None, 7]
+def kind(x) -> str:
+    if x is None: return "none"
+    if isinstance(x, Pair): return f"pair {x.k} {x.v}"
+    if isinstance(x, (Some_, Nothing)): return "some or nothing"
+    return "other"
+for t in things: print(kind(t))
+print([t.get() for t in things if isinstance(t, Some_)])
+print(sum(1 for t in things if isinstance(t, Pair)), [not isinstance(t, Pair) for t in things])
+class Visitor:
+    def visit(self, x):
+        if isinstance(x, Pair) and x.k == 1: return "first"
+        elif isinstance(x, Some_): return "some"
+        return "?"
+print([Visitor().visit(t) for t in things])
+p = Pair(1, "a")
+print(isinstance(p, Pair), isinstance(p.swap(), Pair), p.swap().k)
+class Stack[T]:
+    def __init__(self): self.xs: list[T] = []
+    def push(self, x: T): self.xs.append(x)
+    def __len__(self): return len(self.xs)
+a: Stack[int] = Stack()
+a.push(1)
+b: Stack[str] = Stack()
+b.push("x"); b.push("y")
+stacks = {"a": a, "b": b, "n": 3}
+for k, v in stacks.items():
+    if isinstance(v, Stack): print(k, len(v))
+    else: print(k, v)
+print(all(isinstance(v, (Stack, int)) for v in stacks.values()))

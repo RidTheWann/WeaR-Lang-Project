@@ -1,0 +1,72 @@
+class Counter:
+    def __init__(self):
+        self.reset()
+    def reset(self):
+        self.n = 0
+        self.items = []
+    def add(self, x):
+        self.n += 1
+        self.items.append(x)
+c = Counter(); c.add(3); c.add(4); print(c.n, c.items); c.reset(); print(c.n, c.items)
+
+class Food:
+    def __init__(self, x): self.x = x
+class Game:
+    def __init__(self, n):
+        self.n = n
+        self.food = self.next_food()
+        self.score = 0
+        self.last = self.bigger(self.food)
+    def bigger(self, f): return Food(f.x + self.score)
+    def next_food(self):
+        return Food(self.n * 2)
+g = Game(4); print(g.food.x, g.last.x, g.score)
+
+class Node:
+    def __init__(self, v): self.v = v
+class Tree:
+    def __init__(self):
+        self.count = 0
+        self.clear()
+    def clear(self):
+        self.root = Node(0)
+        self.all = [self.root]
+        if self.count > 3:
+            self.count = 0
+        self._index()
+    def _index(self):
+        self.by_value = {n.v: n for n in self.all}
+t = Tree(); t.all.append(Node(5)); t._index(); print(sorted(t.by_value), t.root.v); t.clear(); print(len(t.all), t.by_value[0] is t.root)
+
+class Widget:
+    def __init__(self, name):
+        self.name = name
+        self.children = []
+        self.setup()
+    def setup(self):
+        pass
+    def show(self):
+        return self.name + str(len(self.children))
+class Button(Widget):
+    def setup(self):
+        self.label = self.name.upper()
+        self.icon = Widget("icon")
+    def show(self):
+        return super().show() + self.label + self.icon.show()
+class Big(Button):
+    def __init__(self, name, size):
+        super().__init__(name)
+        self.size = size
+    def show(self): return super().show() + str(self.size)
+for w in [Widget("w"), Button("b"), Big("g", 3)]: print(w.show())
+
+class Rect:
+    def __init__(self, w, h):
+        self.w = w
+        self.h = h
+        self.big = self.area > 10
+        self.label = self.describe()
+    @property
+    def area(self): return self.w * self.h
+    def describe(self): return f"{self.w}x{self.h}" + ("!" if self.big else "")
+print(Rect(3, 4).label, Rect(1, 2).label)

@@ -1,0 +1,30 @@
+# Lists and dicts among values of several types are the same objects as before if the program changes them later.
+data = [1]
+xs = [data, "a"]
+data.append(2)
+print(xs)
+d = {"n": 1}
+rec = {"id": 5, "tags": data, "d": d}
+data.append(3)
+d["n"] = 9
+print(rec)
+rec["tags"].append(4)
+print(data)
+def run(c):
+    data = [1]
+    x = data
+    if c: x = 5
+    if not c: x.append(3)
+    print(data, x)
+run(False)
+def rounds():
+    out = []
+    path = ["start"]
+    for i in range(3):
+        path.append("p" + str(i))
+        out.append({"step": i, "path": path})
+        own = []
+        own.append("q")
+        out.append({"step": i, "path": own})
+    return out
+print(rounds())

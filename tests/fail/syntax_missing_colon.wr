@@ -1,0 +1,2 @@
+def f(x: int)     # error: expected `:` or `{`
+    return x

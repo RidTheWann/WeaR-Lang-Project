@@ -1,0 +1,106 @@
+# `type(x)`, `isinstance`, `int(text, base)`, objects as keys.
+class Animal:
+    def __init__(self, name: str):
+        self.name = name
+
+
+class Dog(Animal):
+    pass
+
+
+class Puppy(Dog):
+    pass
+
+
+class Cat(Animal):
+    pass
+
+
+def kind(x: Animal) -> str:
+    out = []
+    if isinstance(x, (Dog, Cat)):
+        out.append("dog or cat")
+    if type(x) == Dog:
+        out.append("exactly Dog")
+    if type(x) is Animal:
+        out.append("exactly Animal")
+    if type(x) is not Puppy:
+        out.append("no puppy")
+    if type(x) in (Cat, Puppy):
+        out.append("in")
+    if type(x) not in (Cat, Puppy):
+        out.append("not in")
+    if x.__class__ == Cat:
+        out.append("cat")
+    return f"{type(x).__name__} {x.__class__.__name__}: " + ", ".join(out)
+
+
+pets = [Animal("a"), Dog("d"), Puppy("p"), Cat("c")]
+for p in pets:
+    print(kind(p))
+print([type(p) == type(pets[1]) for p in pets], type(pets[0]) != type(pets[1]))
+
+
+def what(x):
+    if isinstance(x, bool):
+        return "bool"
+    elif isinstance(x, (int, float)):
+        return "number"
+    elif isinstance(x, str):
+        return "text"
+    elif isinstance(x, (list, tuple)):
+        return "sequence"
+    elif isinstance(x, dict):
+        return "dict"
+    return "other"
+
+
+print(what(1), what(2.5), what("a"), what([1]), what((1, "b")), what({1: 2}), what(True), what({1}))
+print(type(1) == int, type("a") is str, type(1.5) in (int, float), type(1) == float, type("a") != str)
+print(isinstance(True, int), isinstance(3, (float, int)), type(True) == int)
+print(int.__name__, Dog.__name__, kind.__name__, type(3).__name__, type("x").__name__)
+
+
+def maybe(n: int) -> "int | None":
+    return n if n > 0 else None
+
+
+m = maybe(3)
+print(isinstance(m, int), isinstance(maybe(-1), int), isinstance(maybe(2), (str, int)))
+
+print(int("ff", 16), int("0xFF", 16), int("-101", 2), int("z", 36), int("0b11", 0), int("12", 0), int(" 7_7 ", 8))
+print(int("777", base=8), int("0o17", 8), int("+1f", 16), int("-7fffffffff", 16))
+for bad in ["12x", "", "0x", "_1", "1__2", "9"]:
+    try:
+        print(int(bad, 9))
+    except ValueError:
+        print("bad", bad)
+print("a\tbc\td".expandtabs(4) + "|", "x\ty".expandtabs() + "|", "1\n12\t3".expandtabs(4), "\t".expandtabs(0) + "|")
+
+
+class Node:
+    def __init__(self, v: int):
+        self.v = v
+        self.next: "list[Node]" = []
+
+
+a, b, c = Node(1), Node(2), Node(3)
+a.next = [b, c]
+b.next = [c, a]
+seen = set()
+order = []
+todo = [a]
+while todo:
+    n = todo.pop()
+    if n in seen:
+        continue
+    seen.add(n)
+    order.append(n.v)
+    todo.extend(n.next)
+print(order, len(seen), a in seen, Node(1) in seen)
+dist = {a: 0, b: 5}
+dist[c] = 7
+dist[a] += 1
+print(dist[a], dist[b], dist.get(c), {(a, 1): "x"}[(a, 1)], [n.v for n in dist])
+# `a` and `b` refer to each other. WeaR has no garbage collector: the program takes them apart.
+a.next = []

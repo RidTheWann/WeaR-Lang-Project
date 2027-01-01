@@ -1,0 +1,50 @@
+import asyncio
+
+async def work(name, delay, fail=False):
+    try:
+        await asyncio.sleep(delay)
+        if fail:
+            raise ValueError(f"{name} failed")
+        print(name, "finished")
+        return len(name)
+    except asyncio.CancelledError:
+        print(name, "was cancelled")
+        raise
+
+async def main():
+    async with asyncio.TaskGroup() as tg:
+        a = tg.create_task(work("alpha", 0.12))
+        b = tg.create_task(work("be", 0.04))
+    print(a.result() + b.result())
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(work("slow", 5))
+            tg.create_task(work("broken", 0.01, fail=True))
+        print("not reached")
+    except ExceptionGroup as eg:
+        print(eg)
+        for e in eg.exceptions:
+            print(type(e).__name__, e)
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(work("victim", 5))
+            await asyncio.sleep(0)
+            raise KeyError("body")
+    except ExceptionGroup as eg:
+        print(len(eg.exceptions), repr(eg.exceptions[0]))
+    results = []
+    async with asyncio.TaskGroup() as tg:
+        async def add(i):
+            await asyncio.sleep(0.06 * (3 - i))
+            results.append(i)
+        for i in range(3):
+            tg.create_task(add(i))
+    print(results)
+    try:
+        async with asyncio.timeout(0.01):
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(work("long", 5))
+    except TimeoutError:
+        print("group timed out")
+
+asyncio.run(main())

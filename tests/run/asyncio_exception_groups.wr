@@ -1,0 +1,116 @@
+import asyncio
+
+class NetError(Exception):
+    pass
+
+def tries(errors):
+    try:
+        try:
+            if errors:
+                raise ExceptionGroup("several", errors)
+            print("nothing raised")
+        except* ValueError as eg:
+            print("values", eg, [str(e) for e in eg.exceptions])
+        except* (KeyError, NetError) as eg:
+            print("keys or net", eg.message, len(eg.exceptions))
+            for e in eg.exceptions:
+                print(" ", type(e).__name__, e)
+        else:
+            print("else")
+        finally:
+            print("finally")
+    except ExceptionGroup as rest:
+        print("rest:", repr(rest))
+
+tries([])
+tries([ValueError("a")])
+tries([ValueError("a"), KeyError("k"), NetError("n"), ValueError("b")])
+tries([TypeError("t"), ValueError("v")])
+tries([ExceptionGroup("inner", [ValueError("deep"), OSError("disk")]), KeyError("k")])
+
+try:
+    raise ValueError("alone")
+except* ValueError as eg:
+    print(eg, eg.exceptions)
+
+try:
+    try:
+        raise RuntimeError("alone")
+    except* ValueError:
+        print("never")
+except RuntimeError as e:
+    print("the error itself:", repr(e))
+
+def again():
+    try:
+        raise ExceptionGroup("g", [ValueError("x")])
+    except* ValueError:
+        raise
+
+try:
+    again()
+except ExceptionGroup as e:
+    print("again", e)
+
+eg = ExceptionGroup("all", [ValueError("1"), TypeError("2"), ExceptionGroup("sub", [ValueError("3")])])
+a, b = eg.split(lambda e: isinstance(e, ValueError))
+print(repr(a), repr(b))
+print(eg.subgroup(lambda e: isinstance(e, KeyError)))
+
+async def fail(what, delay):
+    await asyncio.sleep(delay)
+    raise what
+
+async def ok():
+    await asyncio.sleep(0)
+    return "fine"
+
+async def main():
+    t = None
+    try:
+        async with asyncio.TaskGroup() as tg:
+            t = tg.create_task(ok())
+            tg.create_task(fail(ValueError("v"), 0))
+            tg.create_task(fail(NetError("n"), 0))
+            tg.create_task(asyncio.sleep(10))
+    except* ValueError as eg:
+        await asyncio.sleep(0)
+        print("value", eg.exceptions)
+    except* NetError as eg:
+        print("net", eg.exceptions)
+    if t is not None:
+        print(t.result())
+    print(await asyncio.gather())
+
+class Owner:
+    def __init__(self):
+        self.task: asyncio.Task | None = None
+        self.last: Exception | None = None
+    def start(self):
+        self.task = asyncio.create_task(fail(NetError("lost"), 5))
+    async def stop(self):
+        if self.task:
+            self.task.cancel()
+            try:
+                await self.task
+            except asyncio.CancelledError:
+                print("stopped")
+    async def chained(self):
+        try:
+            await fail(NetError("first"), 0)
+        except NetError as e:
+            self.last = e
+        raise RuntimeError("gave up") from self.last
+
+async def more():
+    o = Owner()
+    o.start()
+    await asyncio.sleep(0)
+    await o.stop()
+    try:
+        await o.chained()
+    except RuntimeError as e:
+        print(repr(e))
+
+asyncio.run(main())
+asyncio.run(more())

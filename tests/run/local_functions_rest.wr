@@ -1,0 +1,40 @@
+# Functions inside functions with *args and **kwargs, also both
+def outer(k):
+    def both(*xs):
+        k.append(len(xs))
+        return xs
+    print(both(1, 2), both("a"), both("x", 2), both())
+    def tot(*xs):
+        k.append(len(xs))
+        return sum(xs)
+    print(tot(1, 2), tot(1.5), tot())
+    def kw(**o):
+        k.append(len(o))
+        return o
+    print(kw(a=1), kw(b="c"), kw())
+outer([])
+def around(k):
+    def kw(*xs, **o):
+        k.append(len(o))
+        return xs, o
+    print(kw(1, a=1), kw("a", b="c"), kw())
+around([])
+def around2(k):
+    def kw(*xs, **o):
+        k.append(len(o))
+        return xs, o
+    d = {"z": 1}
+    print(kw(1, 2, **d), kw(*[1, 2], **d, e=5))
+    def dec(f):
+        def w(*a, **kws):
+            k.append(1)
+            return f(*a, **kws)
+        return w
+    g = dec(lambda x: x + 1)
+    print(g(1))
+around2([])
+def last():
+    def f(a, *c, **e):
+        return (a, c, e)
+    return f(1, 2, z=5)
+print(last())

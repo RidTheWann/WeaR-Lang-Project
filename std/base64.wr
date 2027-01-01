@@ -1,0 +1,178 @@
+# Python's `base64`. The functions take and give `bytes`; what they decode may also be a str.
+import binascii
+
+# `altchars` are two other characters for "+" and "/".
+def b64encode(s: bytes, altchars: bytes? = none) -> bytes:
+    out = binascii.b2a_base64(s, newline=false)
+    return out if altchars is none else out.translate(bytes.maketrans(b"+/", _two(altchars)))
+
+# Characters that do not belong to Base64 are passed over; with `validate` they raise binascii.Error.
+def b64decode(s, altchars=none, validate: bool = false) -> bytes:
+    if altchars is none:
+        return binascii.a2b_base64(_bytes(s), strict_mode=validate)
+    else:
+        return binascii.a2b_base64(_bytes(s).translate(bytes.maketrans(_two(_bytes(altchars)), b"+/")), strict_mode=validate)
+
+def _two(altchars: bytes) -> bytes:
+    if len(altchars) != 2:
+        raise ValueError("altchars must be two characters")
+    return altchars
+
+def standard_b64encode(s: bytes) -> bytes: return b64encode(s)
+def standard_b64decode(s) -> bytes: return b64decode(s)
+
+# "-" and "_" instead of "+" and "/", for file names and URLs.
+def urlsafe_b64encode(s: bytes) -> bytes: return b64encode(s, b"-_")
+def urlsafe_b64decode(s) -> bytes: return binascii.a2b_base64(_bytes(s).translate(bytes.maketrans(b"-_", b"+/")))
+
+# With line breaks after every 76 characters, as in e-mails.
+def encodebytes(s: bytes) -> bytes:
+    return b"".join([binascii.b2a_base64(s[i:i + 57]) for i in range(0, len(s), 57)])
+def decodebytes(s: bytes) -> bytes: return binascii.a2b_base64(s)
+
+const _digits32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+def b32encode(s: bytes) -> bytes:
+    var out = ""
+    var bits = 0
+    var count = 0
+    for x in s:
+        bits = bits << 8 | x
+        count += 8
+        while count >= 5:
+            count -= 5
+            out += _digits32[bits >> count]
+            bits = bits & (1 << count) - 1
+    if count > 0:
+        out += _digits32[bits << 5 - count]
+    return (out + "=" * (-len(out) % 8)).encode()
+
+def b32decode(s, casefold: bool = false) -> bytes:
+    data = _bytes(s).upper() if casefold else _bytes(s)
+    text = data.rstrip(b"=")
+    if len(data) % 8 != 0 or len(text) % 8 in (1, 3, 6) or len(data) - len(text) > 6:
+        raise binascii.Error("Incorrect padding")
+    out = bytearray()
+    var bits = 0
+    var count = 0
+    for x in text:
+        v = x - 65 if x >= 65 and x <= 90 else (x - 24 if x >= 50 and x <= 55 else -1)
+        if v < 0:
+            raise binascii.Error("Non-base32 digit found")
+        bits = bits << 5 | v
+        count += 5
+        if count >= 8:
+            count -= 8
+            out.append(bits >> count)
+            bits = bits & (1 << count) - 1
+    return bytes(out)
+
+def b16encode(s: bytes) -> bytes: return binascii.hexlify(s).upper()
+def b16decode(s, casefold: bool = false) -> bytes:
+    data = _bytes(s)
+    if not all(x >= 48 and x <= 57 or x >= 65 and x <= 70 or casefold and x >= 97 and x <= 102 for x in data):
+        raise binascii.Error("Non-base16 digit found")
+    return binascii.unhexlify(data)
+
+def _bytes(s) -> bytes:
+    if s is str:
+        if not s.isascii():
+            raise ValueError("string argument should contain only ASCII characters")
+        return s.encode()
+    else:
+        return s
+
+const _alphabet85 = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~"
+const _alphabet_z85 = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#"
+
+# Five digits for four bytes. `zeros` and `blanks`: letters for four of these, "" for none
+def _encode85(s: bytes, digits: bytes, pad: bool, zeros: str, blanks: str) -> bytes:
+    out: list[u8] = []
+    n = len(s)
+    for at in range(0, n, 4):
+        var word = 0
+        for i in range(4):
+            word = word * 256 + (s[at + i] if at + i < n else 0)
+        missing = 0 if pad else max(at + 4 - n, 0)
+        if word == 0 and zeros != "" and missing == 0:
+            out.append(u8(ord(zeros)))
+        elif word == 0x20202020 and blanks != "":
+            out.append(u8(ord(blanks)))
+        else:
+            five = [0] * 5
+            for i in range(4, -1, -1):
+                five[i] = digits[word % 85]
+                word = word // 85
+            for i in range(5 - missing):
+                out.append(u8(five[i]))
+    return bytes(__Octets(out))
+
+def b85encode(b: bytes, pad: bool = false) -> bytes: return _encode85(b, _alphabet85, pad, "", "")
+def z85encode(s: bytes) -> bytes: return _encode85(s, _alphabet_z85, false, "", "")
+
+def b85decode(b) -> bytes: return _decode85(_bytes(b), _alphabet85, "base85")
+def z85decode(s) -> bytes: return _decode85(_bytes(s), _alphabet_z85, "z85")
+
+def _decode85(b: bytes, alphabet: bytes, kind: str) -> bytes:
+    values = [-1] * 256
+    for i, c in enumerate(alphabet):
+        values[c] = i
+    out: list[u8] = []
+    n = len(b)
+    for at in range(0, n, 5):
+        var word = 0
+        for i in range(5):
+            var v = 84
+            if at + i < n:
+                v = values[b[at + i]]
+                if v < 0:
+                    raise ValueError(f"bad {kind} character at position {at + i}")
+            word = word * 85 + v
+        if word > 0xFFFFFFFF:
+            raise ValueError(f"{kind} overflow in hunk starting at byte {at}")
+        for i in range(4 - max(at + 5 - n, 0)):
+            out.append(u8(word >> 24 - 8 * i & 255))
+    return bytes(__Octets(out))
+
+def a85encode(b: bytes, *, foldspaces: bool = false, wrapcol: int = 0, pad: bool = false, adobe: bool = false) -> bytes:
+    var text = _encode85(b, bytes(range(33, 118)), pad, "z", "y" if foldspaces else "").decode()
+    if adobe:
+        text = "<~" + text
+    if wrapcol != 0:
+        width = max(2 if adobe else 1, wrapcol)
+        lines = [text[i:i + width] for i in range(0, len(text), width)]
+        if adobe and len(lines[-1]) + 2 > width:
+            lines.append("")
+        text = "\n".join(lines)
+    return (text + "~>" if adobe else text).encode()
+
+def a85decode(b, *, foldspaces: bool = false, adobe: bool = false, ignorechars: bytes = b" \t\n\r\v") -> bytes:
+    var data = _bytes(b)
+    if adobe:
+        if not data.endswith(b"~>"):
+            raise ValueError("Ascii85 encoded byte sequences must end with b'~>'")
+        data = data[2:-2] if data.startswith(b"<~") else data[:-2]
+    out: list[u8] = []
+    digits: list[int] = []
+    for c in data + b"uuuu":
+        if c >= 33 and c <= 117:
+            digits.append(c - 33)
+            if len(digits) == 5:
+                var word = 0
+                for d in digits:
+                    word = word * 85 + d
+                if word > 0xFFFFFFFF:
+                    raise ValueError("Ascii85 overflow")
+                for i in range(4):
+                    out.append(u8(word >> 24 - 8 * i & 255))
+                digits.clear()
+        elif c == 122 or c == 121 and foldspaces:
+            if len(digits) > 0:
+                raise ValueError(f"{chr(c)} inside Ascii85 5-tuple")
+            for _ in range(4):
+                out.append(u8(0 if c == 122 else 32))
+        elif c not in ignorechars:
+            raise ValueError(f"Non-Ascii85 digit found: {chr(c)}")
+    # What the four added digits made too much
+    extra = 4 - len(digits)
+    return bytes(__Octets(out))[:-extra] if extra > 0 else bytes(__Octets(out))

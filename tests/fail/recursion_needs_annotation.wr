@@ -1,0 +1,2 @@
+def f(n): return f(n - 1) + 1   # error: the return type of the recursive function `f` is not known
+print(f(3))

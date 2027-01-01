@@ -1,0 +1,71 @@
+# isinstance with classes in variables, and dicts with classes as keys
+class Shape: pass
+class Round(Shape): pass
+class Circle(Round): pass
+class Ball(Circle): pass
+class Square(Shape): pass
+def pick(xs, *kinds): return [type(x).__name__ for x in xs if isinstance(x, kinds)]
+shapes = [Circle(), Square(), Ball(), Round()]
+print(pick(shapes, Round), pick(shapes, Circle), pick(shapes, Square, Ball), pick(shapes, Shape))
+mixed = [1, "a", 2.5, None, True, [1], {"a": 1}, Circle(), (1, 2)]
+NUMBER = (int, float)
+print([x for x in mixed if isinstance(x, NUMBER)])
+for kinds in [int, str, (list, dict), Round, bool]: print([isinstance(x, kinds) for x in mixed])
+def convert(value, kind=int, errors=(ValueError, TypeError)):
+    try: return kind(value)
+    except errors: return None
+print(convert("12"), convert("x"), convert("2.5", float))
+class Safe:
+    catch = (ZeroDivisionError,)
+    def run(self, f, *a):
+        try: return f(*a)
+        except self.catch as e: return f"caught {e}"
+print(Safe().run(lambda a, b: a / b, 1, 0), Safe().run(lambda a, b: a / b, 1, 2))
+class Wide(Safe): catch = (ZeroDivisionError, KeyError)
+print(Wide().run(lambda d, k: d[k], {"a": 1}, "b"))
+handlers = {int: "number", str: "text", float: "real"}
+def kind_of(x):
+    for k, n in handlers.items():
+        if isinstance(x, k): return n
+    return "?"
+print(kind_of(3), kind_of("a"), kind_of(2.5), kind_of([1]))
+class Field:
+    def __init__(self, kind, required=True, choices=None):
+        self.kind = kind; self.required = required; self.choices = choices
+    def check(self, name, value):
+        if value is None:
+            if self.required: raise ValueError(f"{name} is required")
+            return None
+        if not isinstance(value, self.kind):
+            raise TypeError(f"{name}: expected {self.kind.__name__}, got {type(value).__name__}")
+        if self.choices and value not in self.choices: raise ValueError(f"{name}: {value!r} not in {self.choices}")
+        return value
+SCHEMA = {"name": Field(str), "age": Field(int), "score": Field(float, required=False), "role": Field(str, choices=["a", "b"])}
+def validate(data):
+    errors = []
+    for name, field in SCHEMA.items():
+        try: field.check(name, data.get(name))
+        except (TypeError, ValueError) as e: errors.append(f"{type(e).__name__}: {e}")
+    return errors
+print(validate({"name": "Ana", "age": 3, "role": "a"}))
+print(validate({"name": 5, "age": "3", "score": 1.5, "role": "c"}))
+print(validate({}))
+class Disc:
+    def __init__(self, r): self.r = r
+class Sq:
+    def __init__(self, a): self.a = a
+SIZES = {Disc: lambda c: 3 * c.r * c.r, Sq: lambda s: s.a * s.a}
+print([SIZES[type(x)](x) for x in [Disc(2), Sq(3)]])
+WORDS = {int: "number", str: "text", type(None): "nothing"}
+print([WORDS.get(type(x), "?") for x in [1, "a", None, 2.5]])
+class Ring:
+    def __init__(self, r): self.r = r
+SHOW = {int: "number", str: "text", type(None): "nothing", list: "many", dict: "table", Ring: "round", tuple: "pair"}
+def show(x):
+    if type(x) in SHOW: return SHOW[type(x)]
+    return "?"
+print(show(1), show([1]), show({"a": 1}), show(None), show(Ring(1)), show((1, 2)), show(2.5))
+class Encoder:
+    table = {int: str, str: repr}
+    def encode(self, x): return self.table[type(x)](x)
+print(Encoder().encode(3))

@@ -1,0 +1,92 @@
+# Variables that are none at the end of a loop, or never.
+class Node:
+    def __init__(self, v, next=none):
+        self.v = v
+        self.next = next
+        self.left = none
+def length(head):
+    n = 0
+    while head:
+        n += 1
+        head = head.next
+    return n
+def last(n):
+    if n is none: return 0
+    while n.next is not none: n = n.next
+    return n.v
+def third(head):
+    cur = head
+    for _ in range(2):
+        cur = cur.next
+        if cur is none: return -1
+    return cur.v
+def find(head, v):
+    cur = head
+    while cur is not none and cur.v != v: cur = cur.next
+    return "yes" if cur is not none else "no"
+l = Node(1, Node(2, Node(3)))
+print(length(l), last(l), third(l), third(Node(1)), find(l, 2), find(l, 9), length(Node(7)))
+print(length(l.next), last(l.next), last(none))
+def walk(start, came):
+    path = []
+    cur = start
+    while cur is not none:
+        path.append(cur)
+        cur = came[cur]
+    return path
+print(walk("d", {"a": none, "b": "a", "d": "b"}), walk(3, {1: none, 3: 1}))
+def skip(l, stop):
+    cur = l
+    if cur.next is none: return "one"
+    seen = []
+    while true:
+        if cur.v == stop:
+            seen.append("stop")
+            nxt = cur.next
+            if nxt is none: break
+            cur = nxt
+            continue
+        seen.append(str(cur.v))
+        if cur.next is none: break
+        cur = cur.next
+    return "-".join(seen)
+print(skip(l, 2), skip(l, 3), skip(Node(5), 1))
+def merge(a, b):
+    head = Node(0)
+    tail = head
+    while a and b:
+        if a.v <= b.v:
+            tail.next = a
+            a = a.next
+        else:
+            tail.next = b
+            b = b.next
+        tail = tail.next
+    tail.next = a or b
+    return head.next
+def make(xs):
+    head = none
+    for x in reversed(xs): head = Node(x, head)
+    return head
+def show(n):
+    out = []
+    while n:
+        out.append(n.v)
+        n = n.next
+    return out
+print(show(merge(make([1, 4, 6]), make([2, 3, 7, 8]))))
+def reverse(head):
+    prev = none
+    while head:
+        head.next, prev, head = prev, head, head.next
+    return prev
+print(show(reverse(make([1, 2, 3]))))
+best = 5
+for x in [3, 8, 2]:
+    if best is none or x > best: best = x
+    if x == 8: best = none
+print(best)
+i = 3
+while i is not none:
+    i = i - 1 if i > 0 else none
+print(i)

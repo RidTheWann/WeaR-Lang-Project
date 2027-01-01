@@ -1,0 +1,69 @@
+# The functions of Python's statistics
+import statistics as st
+from statistics import *
+from decimal import Decimal
+from fractions import Fraction
+def close(xs): return " ".join([f"{x:.12g}" for x in xs])
+
+def check_averages():
+    xs = [1.5, 2.5, 2.5, 2.75, 3.25, 4.75]
+    print(mean(xs), fmean(xs), median(xs), median_low(xs), median_high(xs), median_grouped(xs), mode(xs), stdev(xs), variance(xs), pstdev(xs), pvariance(xs))
+    print(mean([1, 2, 3, 4]), mean([1, 2]), mean([0.1] * 10), median([1, 2, 3, 4]), median_low([1, 3, 5, 7]), median_high([1, 3, 5, 7]), median_grouped([52, 52, 53, 54]), median_grouped([1, 3, 3, 5, 7], interval=2))
+    print(close([geometric_mean([54, 24, 36])]), harmonic_mean([40, 60]), harmonic_mean([40, 60], weights=[5, 30]), fmean([85, 92, 83], weights=[20, 30, 50]), geometric_mean([0, 3]))
+    print(multimode("aabbbbccddddeeffffgg"), multimode([1, 1, 2, 3, 3]), mode("abcb"), multimode(x % 3 for x in range(4)))
+
+def check_averages_2():
+    money = [Decimal("1.50"), Decimal("2.50"), Decimal("2.50"), Decimal("2.75")]
+    parts = [Fraction(1, 2), Fraction(1, 3), Fraction(3, 4)]
+    print(mean(money), median(money), mode(money), stdev(money), variance(money), pstdev(money), pvariance(money, Decimal(2)), repr(mean([Decimal(100), Decimal(200)])))
+    print(mean(parts), median(parts), variance(parts), pvariance(parts), pvariance(parts, Fraction(1, 2)), stdev(parts), pstdev([Fraction(1, 2)] * 3))
+
+def check_quantiles():
+    data = [105, 129, 87, 86, 111, 111, 89, 81, 108, 92, 110, 100, 75, 105, 103, 109, 76, 119, 99, 91, 103, 129, 106, 101, 84, 111, 74, 87, 86, 103, 103, 106, 86, 111, 75, 87, 102, 121, 111, 88, 89, 101, 106, 95, 103, 107, 101, 81, 109, 104]
+    print(quantiles(data, n=10), quantiles([1, 2, 3, 4]), quantiles([1, 2, 3, 4, 5], n=4, method="inclusive"), quantiles([1.5, 2.0], n=6), quantiles([1, 3, 9], n=5, method="inclusive"))
+
+def check_spread():
+    print(variance([1, 2, 4], 2.0), pvariance([1, 2, 3, 4], mu=2.5), stdev([1, 2, 3, 4], xbar=2.5), pstdev([1, 5]))
+    print(stdev([1e15 + 1, 1e15 + 2, 1e15 + 4]), variance([0.1, 0.2, 0.7]), pvariance([1e-9, 3e-9, 4e-9]), stdev([0.1, 0.1, 0.1]))
+
+def check_relations():
+    x = [1, 2, 3, 4, 5, 6, 7, 8, 9]; y = [1, 2, 3, 1, 2, 3, 1, 2, 3]
+    print(covariance(x, y), covariance(x, x), correlation(x, x), correlation(x, y), correlation(x, [9, 8, 7, 6, 5, 4, 3, 2, 1]), correlation(x, y, method="ranked"))
+    year = [1971, 1975, 1979, 1982, 1983]; films = [1, 2, 3, 4, 5]
+    slope, intercept = linear_regression(year, films)
+    print(round(slope * 2019 + intercept), slope, intercept, linear_regression([1, 2, 3], [2, 4, 7], proportional=True))
+    print(linear_regression(year, films).slope)
+
+def check_normal_distribution():
+    n = NormalDist(1060, 195)
+    print(n, n.mean, n.stdev, n.variance, n.median, n.mode, round(n.cdf(1200.5) - n.cdf(1099.5), 6), [round(q) for q in n.quantiles()], n.zscore(1255))
+    print(close([n.pdf(1060), n.inv_cdf(0.5), n.inv_cdf(0.975), n.inv_cdf(1e-9), NormalDist().inv_cdf(0.3), NormalDist().cdf(-3), NormalDist().inv_cdf(0.999)]))
+    print(NormalDist(2, 3) + NormalDist(1, 4), NormalDist(2, 3) * 2, NormalDist(2, 3) + 5, NormalDist(5, 1) - 2, -NormalDist(5, 1), NormalDist(4, 2) / 2, 10 - NormalDist(4, 2), 2 * NormalDist(1, 1), NormalDist(2, 4) - NormalDist(5, 3))
+    print(NormalDist.from_samples([1, 2, 3, 4]), len(n.samples(5)), n.samples(3, seed=1) == n.samples(3, seed=1), NormalDist() == NormalDist(0, 1))
+    print(close([NormalDist(2.4, 1.6).overlap(NormalDist(3.2, 2.0)), NormalDist(1, 2).overlap(NormalDist(2, 2))]))
+
+def check_density():
+    sample = [-2.1, -1.3, -0.4, 1.9, 5.1, 6.2]
+    for kernel in ["normal", "logistic", "sigmoid", "rectangular", "triangular", "parabolic", "quartic", "triweight", "cosine"]:
+        f = kde(sample, h=1.5, kernel=kernel)
+        F = kde(sample, h=1.5, kernel=kernel, cumulative=True)
+        draw = kde_random(sample, 1.5, kernel, seed=4)
+        drawn = [draw() for _ in range(3000)]
+        print(kernel, close([f(0.5), f(2), f(20), F(-1), F(3.3), F(30)]), abs(sum(drawn) / 3000 - 1.5667) < 0.35, max(drawn) < 30)
+
+def check_errors():
+    no = [1][:0]
+    for f in [lambda: mean(no), lambda: median(no), lambda: stdev([1]), lambda: float(mode(no)), lambda: harmonic_mean([-1, 1]), lambda: fmean(no), lambda: pvariance(no), lambda: quantiles(no)[0], lambda: quantiles([1, 2], n=0)[0], lambda: correlation([1, 2], [3, 3]), lambda: correlation([1, 2], [3]), lambda: covariance([1], [3]), lambda: linear_regression([1, 1], [3, 4])[0], lambda: NormalDist(1, -1).mean, lambda: NormalDist(1, 0).cdf(1), lambda: NormalDist().inv_cdf(1)]:
+        try:
+            print(f())
+        except StatisticsError as e:
+            print("StatisticsError", e)
+
+check_averages()
+check_averages_2()
+check_quantiles()
+check_spread()
+check_relations()
+check_normal_distribution()
+check_density()
+check_errors()

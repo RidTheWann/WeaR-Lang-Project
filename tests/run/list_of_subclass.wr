@@ -1,0 +1,22 @@
+# A list of rocks can be added to a list of entities.
+class Entity:
+    def name(self) -> str: return "entity"
+class Rock(Entity):
+    def name(self) -> str: return "rock"
+    def split(self) -> list[Rock]: return [Rock(), Rock()]
+class Ship(Entity):
+    def name(self) -> str: return "ship"
+def names(xs: list[Entity]): return " ".join([x.name() for x in xs])
+world: list[Entity] = [Entity()]
+world.extend(Rock().split())
+world += Rock().split()
+world[0:1] = [Ship(), Ship()]
+world[1:2] = Rock().split()
+print(names(world))
+ships = [Ship()]
+print(names(ships + Rock().split()), names(world + ships), names(Rock().split() + world))
+print(len(ships))
+class Other:
+    def __init__(self, n): self.n = n
+a, b = Other(1), Other(1)
+print(a is (b if a.n > 1 else a), a is (b if a.n == 1 else a), a == (a if a.n else b))

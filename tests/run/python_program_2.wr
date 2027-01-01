@@ -1,0 +1,89 @@
+# The Python syntax in one program: properties, loops, errors, patterns, formats.
+class Stack:
+    size_limit = 3
+    created = 0
+    def __init__(self, *items: int):
+        self.items = [*items]
+        Stack.created += 1
+    def push(self, *xs: int) -> "Stack":
+        for x in xs:
+            if len(self.items) >= self.size_limit: raise OverflowError(f"full at {x}")
+            self.items.append(x)
+        return self
+    def __len__(self) -> int: return len(self.items)
+    @property
+    def top(self) -> "int | None": return self.items[-1] if self.items else None
+    @top.setter
+    def top(self, v: "int | None"):
+        if v is None: self.items.pop()
+        elif self.items: self.items[-1] = v
+        else: self.items.append(v)
+s = Stack(1, 2)
+s.top = 9
+s.top = 10
+print(s.items, s.top, len(s), Stack.created)
+try: s.push(4, 5, 6)
+except OverflowError as e: print("error", e, s.items)
+else: print("ok")
+finally: print("fin")
+s.top = None
+if (t := s.top) is not None and t > 5: print("top", t)
+class Big(Stack):
+    size_limit = 100
+b = Big(*range(5)).push(*s.items, *[7] * 2)
+print(b.items, b.size_limit, Big.size_limit, Stack.size_limit, type(b) is Big, type(b) == Stack, isinstance(b, (int, Stack)))
+def nested(n: int) -> str:
+    for i in range(n):
+        for j in range(n):
+            if i * j == 6: break
+        else: continue
+        return f"{i}"
+    else: return "none found"
+print(nested(3), nested(4))
+def cleanup(kind: int) -> str:
+    out = []
+    for step in range(3):
+        try:
+            try:
+                if kind == 1: raise KeyError("k")
+                if kind == 2: raise ValueError
+                if kind == 3: return "returned " + "".join(out)
+            except (KeyError, IndexError) as e:
+                out.append(f"caught{step}")
+                raise RuntimeError("wrapped") from e
+            else: out.append("else")
+            finally: out.append("f")
+        except RuntimeError as e: out.append(str(e))
+        except: out.append("any")
+    return ",".join(out)
+for k in range(4): print(cleanup(k))
+def swap(pair: tuple[int, str]) -> tuple[str, int]:
+    a, b = pair
+    return b, a
+print(swap((1, "x")), swap(pair=(2, "y")))
+def classify(xs: list[int]) -> str:
+    match xs:
+        case []: return "empty"
+        case [0] | [0, 0]: return "zeros"
+        case [x]: return f"one {x}"
+        case [x, y] if x == y: return f"pair {x}"
+        case [first, *_, last] if first == last: return f"ring {first}"
+        case [1, *rest]: return f"one then {rest}"
+        case [*init, 9]: return f"{init} then nine"
+        case _: return "other"
+for xs in ([], [0], [0, 0], [5], [4, 4], [3, 1, 3], [1, 2, 3], [2, 9], [7, 8]): print(classify(xs), end="; ")
+print()
+def dispatch(cmd: "dict[str, str]"):
+    match cmd:
+        case {"op": "add", "arg": a}: return "add " + a
+        case {"op": ("del" | "rm") as op}: return "remove by " + op
+        case {}: return "unknown"
+print(dispatch({"op": "add", "arg": "1"}), dispatch({"op": "rm"}), dispatch({"x": "y"}))
+m = [[1, 2, 3], [4, 5, 6]]
+print(list(map(list, zip(*m))) if False else [list(r) for r in zip(*m)], [*zip([1, 2], "ab")])
+(x, *y), z = (1, 2, 3), "end"
+print(x, y, z)
+*a, b2 = "hey"
+print(a, b2)
+print("%-5s|%5.2f|%x|%c|%%|%r" % ("ab", 3.14159, 255, "z", "q"), "%s" % "one", "%s %s" % ("a", [1]))
+print("{:,}|{:+d}|{:08.3f}|{:^9}|{:e}".format(1234567, 5, 3.14159, "mid", 12345.678))

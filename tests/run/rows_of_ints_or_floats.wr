@@ -1,0 +1,13 @@
+# A class whose objects hold rows of ints, and others rows of floats
+import itertools
+class M:
+    def __init__(self, rows): self.rows = [list(r) for r in rows]
+    @property
+    def T(self): return M(zip(*self.rows))
+    def __iter__(self): return itertools.chain.from_iterable(self.rows)
+a = M([[1, 2], [3, 4]])
+print(list(a), sum(a), list(a.T))
+c = M([[0.5]])
+print(list(a), sum(a), list(c))
+for x in a: print(x)
+for x in c: print(x)

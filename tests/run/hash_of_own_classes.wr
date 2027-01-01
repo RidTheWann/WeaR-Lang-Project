@@ -1,0 +1,10 @@
+# `make["p"](1)`: __eq__ and __hash__ of a class that stands in a table with other classes
+class P:
+    def __init__(self, x): self.x = x
+    def __eq__(self, o): return isinstance(o, P) and self.x == o.x
+    def __hash__(self): return hash(self.x)
+class Q:
+    def __init__(self, x): self.x = x
+make = {"p": P, "q": Q}
+a, b = make["p"](1), make["p"](1)
+print(a == b, len({a, b}), a in [b], [a].index(b), (a, 1) == (b, 1), len({(a, 1), (b, 1)}))

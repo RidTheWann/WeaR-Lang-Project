@@ -1,0 +1,73 @@
+# What a `Json` does where a plain value is needed, and the errors when it holds something else.
+import json
+
+data = json.loads('{"name": "roti", "price": 2.5, "qty": 4, "ok": true, "tags": ["b", "a"], "none": null, "sub": {"a": 1}}')
+
+name: str = data["name"]
+price: float = data["price"]
+qty: int = data["qty"]
+ok: bool = data["ok"]
+as_float: float = data["qty"]
+maybe: str? = data["none"]
+there: str? = data["name"]
+got: str? = data.get("name")
+missing: int? = data.get("zz")
+print(name, price, qty, ok, as_float, maybe, there, got, missing)
+
+# The other side decides: text and floats stay plain, two values from JSON give another one.
+print("a " + data["name"] + "!", "n = " + data["qty"], 1.5 * data["qty"], data["price"] + 1, data["qty"] * 3)
+print(type(data["qty"] * 3).__name__, type(data["qty"] * data["price"]).__name__, type(data["none"]).__name__, type(data["tags"]) == type([1]))
+
+def spend(budget: int, x: float) -> float: return budget - x
+print(spend(data["qty"], data["price"]))
+
+# A literal that a JSON value is added to is one, too: ints stay ints until a float comes.
+total = 0
+steps = [0, 0]
+for part in [data["qty"], data["price"], data["qty"]]:
+    total += part
+    steps[1] = steps[1] + part
+    print(total, end=" ")
+print(steps)
+
+tags: list[str] = list(data["tags"])
+tags.append("c")
+print(tags, sorted(data["tags"]), len(data["tags"]), set(data["tags"]) == {"a", "b"}, tuple(data["tags"]))
+counts: dict[str, int] = dict(data["sub"])
+counts["b"] = 2
+print(counts, data["sub"])
+data["tags"].sort()
+data["tags"].extend(["x", 5])
+print(data["tags"], data["tags"].index("b"), data["tags"].count("x"), data["tags"][1:3], data["name"][1:], data["name"][0])
+print(data["name"].title(), data["name"].split("t"), " / ".join(["a", data["name"]]), data["name"].count("o"))
+seen = {data["name"]: 1, data["qty"]: 2}
+print(seen["roti"], seen[4], 4.0 in seen, "x" in seen)
+print(f"{data['price']:6.2f}|{data['name']:>6}|{data['qty']:03}|{data['ok']}", -data["price"], abs(-data["qty"]), round(data["price"]), data["qty"] ** 2, 10 - data["qty"], 9 // data["qty"], 9 % data["qty"], 10 / data["qty"])
+print(data["qty"] > 3 and data["price"] <= 2.5, max(data["qty"], 7), min(data["qty"], data["price"]), data["none"] or "nothing", not data["ok"])
+data["qty"] += 1
+data["sub"]["b"] = data["qty"] * 2
+print(data["sub"], data.pop("ok"), data.pop("ok", false), "ok" in data)
+
+def attempt(what: str, act: fn()):
+    try:
+        act()
+        print(what, "worked")
+    except TypeError as e:
+        print(what + ":", e)
+    except ValueError as e:
+        print(what + " (value):", e)
+
+def to_int(): n: int = data["name"]
+def to_str(): s: str = data["qty"]
+def half(): n: int = data["price"]
+def add(): print(data["name"] + data["qty"])
+def join(): print(", ".join(data["tags"]))
+def cut(): print(data["qty"][1:])
+def missing_name(): print("x" + data["none"])
+attempt("int", to_int)
+attempt("str", to_str)
+attempt("half", half)
+attempt("add", add)
+attempt("join", join)
+attempt("cut", cut)
+attempt("none", missing_name)

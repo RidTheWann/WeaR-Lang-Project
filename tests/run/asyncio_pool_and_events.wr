@@ -1,0 +1,117 @@
+import asyncio
+import functools
+import time
+from collections import deque
+
+class EventBus:
+    def __init__(self):
+        self.handlers = {}
+
+    def on(self, name):
+        def register(func):
+            self.handlers.setdefault(name, []).append(func)
+            return func
+        return register
+
+    async def emit(self, name, value):
+        results = await asyncio.gather(*(h(value) for h in self.handlers.get(name, [])))
+        return list(results)
+
+bus = EventBus()
+
+async def add_one(x):
+    await asyncio.sleep(0.002)
+    return x + 1
+
+async def times_ten(x):
+    return x * 10
+
+class Pool:
+    """Hands out a limited number of connections."""
+    def __init__(self, size):
+        self.free = deque(range(size))
+        self.condition = asyncio.Condition()
+        self.most = 0
+        self.busy = 0
+
+    async def take(self):
+        async with self.condition:
+            while not self.free:
+                await self.condition.wait()
+            self.busy += 1
+            self.most = max(self.most, self.busy)
+            return self.free.popleft()
+
+    async def give(self, c):
+        async with self.condition:
+            self.busy -= 1
+            self.free.append(c)
+            self.condition.notify()
+
+    def use(self):
+        return Lease(self)
+
+class Lease:
+    def __init__(self, pool):
+        self.pool = pool
+        self.c = -1
+    async def __aenter__(self):
+        self.c = await self.pool.take()
+        return self.c
+    async def __aexit__(self, a, b, c):
+        await self.pool.give(self.c)
+
+async def query(pool, n):
+    async with pool.use() as c:
+        await asyncio.sleep(0.001)
+        return n * n
+
+def timed(func):
+    @functools.wraps(func)
+    async def wrapper(*args, **kwargs):
+        start = time.perf_counter()
+        try:
+            return await func(*args, **kwargs)
+        finally:
+            took = time.perf_counter() - start
+            print(f"{func.__name__} took {'long' if took > 0.5 else 'a moment'}")
+    return wrapper
+
+@timed
+async def report(pool: Pool, count: int) -> int:
+    rows = await asyncio.gather(*[query(pool, i) for i in range(count)])
+    return sum(rows)
+
+async def periodic(interval, func, times):
+    for _ in range(times):
+        await func()
+        await asyncio.sleep(interval)
+
+async def heartbeat(stop, log):
+    while not stop.is_set():
+        log.append("beat")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=0.01)
+        except asyncio.TimeoutError:
+            pass
+
+async def main():
+    bus.handlers["x"] = [add_one, times_ten]
+    print(await bus.emit("x", 4), await bus.emit("y", 4))
+    pool = Pool(3)
+    print(await report(pool, 10), pool.most)
+    count = 0
+    async def tick():
+        nonlocal count
+        count += 1
+    await periodic(0, tick, 5)
+    print(count)
+    stop = asyncio.Event()
+    log = []
+    beat = asyncio.create_task(heartbeat(stop, log))
+    await asyncio.sleep(0.05)
+    stop.set()
+    await beat
+    print(len(log) >= 2)
+
+asyncio.run(main())

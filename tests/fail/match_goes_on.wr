@@ -1,0 +1,29 @@
+from enum import Enum
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+def name(c):
+    match c:      # warning: does not cover `BLUE`
+        case Color.RED: return "r"
+print(name(Color.RED))
+def g(b: bool):
+    match b:      # warning: does not cover `false`
+        case true: print("yes")
+g(true)
+def h(x: int?):
+    match x:      # warning: does not cover `none`
+        case int(): print("int")
+    match x:
+        case 1: print("one")
+h(1)
+def words(x: list[str]?):
+    match x:
+        case [a]: print(a)
+words(["a"])
+enum Shape:
+    Circle(r: float)
+    Empty
+def area(s: Shape):
+    match s:      # error: does not cover `Empty`
+        case Circle(r): print(r)
+area(Shape.Empty)

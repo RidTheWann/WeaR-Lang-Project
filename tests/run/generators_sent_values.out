@@ -1,0 +1,33 @@
+1 3
+3
+0 2 3
+0 2 3
+0 2 3
+0 1 2
+0 2 7 9
+got none
+got x
+got none
+got none!
+got x!
+got none!
+name? hi Ann
+name? hi none
+2 5
+total 5
+true false
+false true
+0 3 7
+nothing
+A
+other b
+5 4 10 9 [8, 7, 6, 5, 4, 3, 2, 1]
+ok
+E only next
+(1, 2, (3, 4), 5, ['y', 'z'])
+7
+a b
+2 [1, 2]
+[1, 2] [(3, 'C'), (4, 'C')] []
+got a
+got b

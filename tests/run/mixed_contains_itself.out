@@ -1,0 +1,11 @@
+1
+{'name': 'a', 'kids': [{...}]}
+[1, 'x', [...]] true 1
+[[1, 'x', [...]], [1, 'x', [...]]]
+{'name': 'p', 'kids': [{'name': 'c', 'kids': [], 'up': {...}}], 'up': none}
+{'name': 'c', 'kids': [], 'up': {'name': 'p', 'kids': [{...}], 'up': none}}
+Circular reference detected
+{1: 'a', 'k': 2, 'me': {...}}
+N({'n': 1, 's': 'x', 'me': {...}}) [N({'n': 1, 's': 'x', 'me': {...}}), 1, 'x']
+[[1, 'b'], [1, 'b']] {'x': [1, 'b'], 'y': [1, 'b']}
+{'name': 'a', 'kids': []} [1, 'x'] {'name': 'p', 'kids': [], 'up': none} {1: 'a', 'k': 2} N({})

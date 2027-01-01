@@ -1,0 +1,20 @@
+# Functions without a result in a list of functions with an optional one.
+from typing import Callable
+class Game:
+    def __init__(self):
+        self.limit = 1
+        self.events: list[tuple[int, Callable[[Game], str | None]]] = []
+    def after(self, n):
+        def register(f):
+            self.events.append((n, f))
+            return f
+        return register
+g = Game()
+@g.after(4)
+def thunder(game): return f"Thunder {game.limit}"
+@g.after(6)
+def nothing(game): game.limit += 1
+for n, f in g.events:
+    if (said := f(g)): print(n, said)
+    else: print(n, said)
+print(g.limit)

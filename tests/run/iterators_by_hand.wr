@@ -1,0 +1,63 @@
+# `next` on `zip`, `map`, `filter`, `enumerate` and `reversed` that a variable or a field keeps
+def chunks(xs, n):
+    for i in range(0, len(xs), n): yield xs[i:i + n]
+for c in chunks("abcdefg", 3): print(c)
+for c in chunks([1, 2, 3], 2): print(c)
+print({k: list(v) for k, v in {"a": chunks([1, 2, 3], 2)}.items()})
+d = {k: v for k, v in zip("abc", (x * x for x in range(3)))}
+print(d, dict((v, k) for k, v in d.items()), set(x % 2 for x in range(5)), tuple(x for x in "ab"))
+m = [[r * c for c in range(3)] for r in range(2)]
+print(sum(sum(row) for row in m), max(max(r) for r in m), [x for r in m for x in r if x])
+print(",".join(str(x) for r in m for x in r), all(isinstance(x, int) for r in m for x in r))
+print(sorted((len(w), w) for w in "the quick brown fox".split()))
+e = enumerate("ab")
+print(next(e), list(e))
+z = zip([1, 2, 3], "ab")
+print(next(z), next(z), next(z, "end"))
+r = reversed([1, 2, 3])
+print(next(r), list(r))
+it = iter([1, 2, 3, 4, 5])
+for x in it:
+    if x == 2: print("skip", next(it))
+    else: print(x)
+it = iter("abc")
+print("b" in it, list(it))
+def count_up():
+    n = 0
+    while True:
+        n += 1
+        yield n
+c = count_up()
+print([next(c) for _ in range(3)], next(c))
+from itertools import takewhile, dropwhile, chain, groupby, tee, accumulate, cycle, starmap
+print(list(takewhile(lambda x: x < 3, count_up())), list(chain.from_iterable([[1], (2,), "x"])))
+a, b = tee(x for x in range(3))
+print(list(a), list(b))
+for k, g in groupby(sorted("banana")): print(k, len(list(g)), end=";")
+print()
+print(list(accumulate(x for x in [1, 2, 3])), list(starmap(pow, [(2, 3), (3, 2)])))
+cy = cycle("ab"); print([next(cy) for _ in range(5)])
+class R:
+    def __init__(self, xs):
+        self.it = enumerate(xs, 1)
+        self.names = map(str.upper, ["a", "b"])
+    def step(self): return next(self.it, None)
+r = R("xy")
+print(r.step(), r.step(), r.step(), next(r.names), list(r.names))
+def last_two(xs):
+    it = reversed(xs)
+    def g(): return next(it)
+    print(g(), g())
+    for x in it: print("rest", x)
+last_two([1, 2, 3, 4])
+def noisy(x):
+    print("noisy", x)
+    return x > 1
+it = filter(noisy, [1, 2, 3])
+print(next(it)); print(next(it, 0)); print(next(it, 0))
+z = zip("ab", "cd")
+d = dict(z)
+print(d, list(z), next(z, "gone"))
+if d:
+    m = map(lambda p: p[0] + p[1], d.items())
+    while (v := next(m, None)) is not None: print(v)

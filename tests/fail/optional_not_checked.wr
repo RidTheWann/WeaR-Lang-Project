@@ -1,0 +1,10 @@
+# strict: these are only warnings without --strict
+def find(n: int) -> int?: return n if n > 0 else none
+x = find(1)
+print(x + 1)      # error: `+` does not work between `int?` and `int`
+class A:
+    name = "a"
+a: A? = none
+print(a.name)     # error: this value may be none (`A?`)
+y: int = 5
+y = none          # error: cannot assign a value of type `none`

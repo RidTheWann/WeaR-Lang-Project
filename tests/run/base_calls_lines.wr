@@ -1,0 +1,60 @@
+# `Base.method(self)` and `super(C, self).method()` always mean the method of that class, also in objects
+# whose class puts another one between them.
+class A:
+    def __init__(self):
+        print("A.init in"); super().__init__(); print("A.init out")
+    def f(self): return "A.f"
+class B(A):
+    def __init__(self):
+        print("B.init in"); super().__init__(); print("B.init out")
+    def f(self): return "B>" + super().f()
+class C(A):
+    def __init__(self):
+        print("C.init in"); super().__init__(); print("C.init out")
+    def f(self): return "C>" + super().f()
+class D(B, C):
+    def __init__(self):
+        print("D.init in"); super().__init__(); print("D.init out")
+    def f(self): return "D>" + super().f()
+class E(C, B):
+    pass
+class F(D):
+    def f(self): return "F>" + super().f() + "|" + super(B, self).f() + "|" + A.f(self) + "|" + C.f(self)
+for o in [A(), B(), C(), D(), E(), F()]:
+    print(type(o).__name__, o.f())
+print([k.__name__ for k in F.__mro__])
+print([k.__name__ for k in E.mro()])
+print(E.__bases__[0].__name__, len(D.__bases__))
+xs = [A(), B(), C(), D(), E(), F()]
+print([isinstance(x, C) for x in xs])
+print([isinstance(x, B) for x in xs])
+class Swimmer:
+    def move(self): return "swim"
+    def go(self): print("swimmer go"); 
+class Flyer:
+    def __init__(self): self.h = 1
+    def move(self): return f"fly {self.h}"
+    def alt(self): return self.h * 10
+    def up(self, n, *more): self.h += n + len(more)
+class Duck(Swimmer, Flyer):
+    def move(self):
+        return super().move() + "," + Flyer.move(self) + "," + Swimmer.move(self)
+    def alt(self): return -Flyer.alt(self)
+    def up(self, n, *more): Flyer.up(self, n + 1, *more)
+class Goose(Flyer, Swimmer): pass
+class Mallard(Duck):
+    def move(self): return "M" + Flyer.move(self) + Duck.move(self)
+class Gull(Flyer): pass
+class Odd(Gull, Duck):
+    def move(self): return "O" + Flyer.move(self) + Duck.move(self) + Gull.move(self)
+def mk():
+    print("mk"); return Mallard()
+print(Duck().move(), Goose().move(), Goose().alt(), Mallard().move(), Odd().move())
+zs: list[Flyer] = [Flyer(), Goose(), Duck(), Mallard(), Odd()]
+for z in zs: Flyer.up(z, 5); z.up(1, 2, 3)
+print([z.move() for z in zs])
+print([Flyer.move(z) for z in zs], [Flyer.alt(z) for z in zs], Flyer.alt(mk()))
+print(sorted((z.alt() for z in zs)), [f(zs[2]) for f in (Flyer.alt,)], min(zs, key=Flyer.alt).move())
+ds: list[Duck] = [Duck(), Odd(), Mallard()]
+print([Duck.move(d) for d in ds], [Flyer.move(d) for d in ds])
+for d in ds: Swimmer.go(d)

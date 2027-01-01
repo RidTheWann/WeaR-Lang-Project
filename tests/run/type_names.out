@@ -1,0 +1,4 @@
+int float str bool list[int] dict[str, float] set[int] (int, str)
+P E E C dict[str, list[int]] u8 f32 list[list[int?]]
+true true true true false
+an int a str of length 3 a list starting with a list starting with a str of length 1 something else

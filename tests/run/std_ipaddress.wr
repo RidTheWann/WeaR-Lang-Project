@@ -1,0 +1,43 @@
+import ipaddress
+from ipaddress import IPv4Address, IPv4Network, ip_network, ip_address, ip_interface
+a = ip_address("192.168.1.10")
+print(a, repr(a), int(a), a + 5, a - 10, a.is_private, a.packed, a.reverse_pointer, a.version, a == ip_address("192.168.1.10"), a < ip_address("192.168.1.11"))
+for t in ["8.8.8.8", "10.1.2.3", "127.0.0.1", "169.254.3.3", "172.15.0.1", "172.16.0.0", "172.31.255.255", "172.32.0.0", "192.0.0.8", "192.0.0.9", "192.0.0.10", "192.0.0.11", "192.0.0.170", "192.0.2.5", "192.0.3.0", "198.18.0.0", "198.19.255.255", "198.20.0.0", "198.51.100.7", "203.0.113.255", "203.0.114.0", "224.0.0.1", "239.255.255.255", "240.0.0.1", "255.255.255.255", "0.0.0.0", "0.1.1.1", "100.64.0.0", "100.127.255.255", "100.128.0.0"]:
+    x = IPv4Address(t)
+    print(t, x.is_private, x.is_global, x.is_multicast, x.is_reserved, x.is_loopback, x.is_link_local, x.is_unspecified)
+def fails(f):
+    try: print("no error", f())
+    except ipaddress.AddressValueError as e: print("address:", e)
+    except ipaddress.NetmaskValueError as e: print("netmask:", e)
+    except ValueError as e: print("value:", e)
+    except IndexError as e: print("index:", e)
+for t in ["", "1.2.3", "1.2.3.4.5", "256.1.1.1", "01.1.1.1", "a.1.1.1", "1234.1.1.1", "1..1.1", "1.1.1.1/24", "1.1.1.-1", " 1.1.1.1", "0.0.0.00"]:
+    fails(lambda: IPv4Address(t)); fails(lambda: ip_address(t))
+fails(lambda: IPv4Address(-1)); fails(lambda: IPv4Address(2**32)); fails(lambda: IPv4Address(b"abc")); print(IPv4Address(2**32 - 1), IPv4Address(b"\x01\x02\x03\x04"))
+fails(lambda: a + 2**32)
+n = ip_network("192.168.1.0/28")
+print(n, repr(n), n.network_address, n.broadcast_address, n.netmask, n.hostmask, n.prefixlen, n.num_addresses, n.with_netmask, n.with_hostmask, n.with_prefixlen)
+print(list(n.hosts())[:3], len(list(n.hosts())), a in n, ip_address("192.168.1.16") in n, n[0], n[-1], n[5], [str(x) for x in n][-2:])
+fails(lambda: n[16]); fails(lambda: n[-17])
+for t in ["10.0.0.0/8", "10.0.0.0/255.0.0.0", "10.0.0.0/0.255.255.255", "0.0.0.0/0", "1.2.3.4", "1.2.3.4/32", "1.2.3.4/31", "0.0.0.0/0.0.0.0", "10.1.0.0/16", "192.0.2.0/255.255.255.128", "1.2.3.4/255.255.255.255"]:
+    m = IPv4Network(t, strict=False); print(m, m.num_addresses, m.netmask, m.hostmask, m.is_private, m.is_global, m.broadcast_address, m.is_multicast)
+for t in ["10.0.0.1/8", "10.0.0.0/33", "10.0.0.0/x", "10.0.0.0/", "10.0.0.0/255.0.255.0", "10.0.0.0/8/9", "10.0.0/8", "10.0.0.0/-1", "10.0.0.0/08", "10.0.0.0/255.255.255.256"]:
+    fails(lambda: IPv4Network(t)); fails(lambda: ip_network(t))
+print(list(IPv4Network("10.0.0.0/31").hosts()), list(IPv4Network("10.0.0.5/32").hosts()), list(IPv4Network("10.0.0.0/30").hosts()))
+print(list(n.subnets()), list(n.subnets(prefixlen_diff=2)), list(n.subnets(new_prefix=31))[-1], n.supernet(), n.supernet(3), n.supernet(new_prefix=20), list(IPv4Network("1.1.1.1/32").subnets()))
+fails(lambda: list(n.subnets(new_prefix=20))); fails(lambda: list(n.subnets(prefixlen_diff=9))); fails(lambda: n.supernet(new_prefix=30)); fails(lambda: n.supernet(30)); fails(lambda: list(n.subnets(prefixlen_diff=2, new_prefix=30)))
+b = ip_network("192.168.0.0/16")
+print(n.subnet_of(b), b.subnet_of(n), b.supernet_of(n), n.overlaps(b), n.overlaps(ip_network("192.168.2.0/24")), n < b, b < n, n.compare_networks(b), n.compare_networks(n), n == ip_network("192.168.1.0/28"), sorted([n, b]))
+print(list(ip_network("192.0.2.0/28").address_exclude(ip_network("192.0.2.1/32"))), list(n.address_exclude(n)))
+fails(lambda: list(n.address_exclude(b)))
+print(list(ipaddress.summarize_address_range(IPv4Address("192.0.2.0"), IPv4Address("192.0.2.130"))), list(ipaddress.summarize_address_range(IPv4Address("0.0.0.0"), IPv4Address("255.255.255.255"))), list(ipaddress.summarize_address_range(IPv4Address("1.2.3.5"), IPv4Address("1.2.4.200"))))
+print(list(ipaddress.collapse_addresses([ip_network(f"10.0.{i}.0/24") for i in range(9)] + [ip_network("10.0.3.128/25"), ip_network("10.0.8.7/32")])))
+print(list(ipaddress.collapse_addresses([ip_address(f"10.0.0.{i}") for i in (1, 2, 3, 4, 5, 9)])))
+i = ip_interface("192.168.1.77/24"); print(i, repr(i), i.ip, i.network, i.netmask, i.with_netmask, i.with_hostmask, i.hostmask, ip_interface("10.0.0.1"), i == ip_interface("192.168.1.77/24"), i.is_private)
+print({a: 1}[ip_address("192.168.1.10")], len({n, ip_network("192.168.1.0/28")}), sorted([ip_address(x) for x in ("10.0.0.10", "10.0.0.9", "9.9.9.9")]), max(n), f"{str(a):>20}|{a:b}|{a:#x}|{a:_b}|{a:#_X}|{a:s}|{a}")
+seen = {}
+for line in ["10.0.0.1 x", "172.16.3.4 y", "8.8.4.4 z"]:
+    addr = ip_address(line.split()[0])
+    for net in [ip_network("10.0.0.0/8"), ip_network("172.16.0.0/12")]:
+        if addr in net: seen[str(addr)] = str(net)
+print(seen, "%s" % a, [str(x) for x in ip_network((3232235776, 30))], ip_network(("10.0.0.0", "255.255.0.0")))

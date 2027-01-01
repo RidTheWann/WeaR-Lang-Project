@@ -1,0 +1,5 @@
+del a conf! 1
+end
+del c conf! 2
+del b conf! 3
+del a2 conf! 4

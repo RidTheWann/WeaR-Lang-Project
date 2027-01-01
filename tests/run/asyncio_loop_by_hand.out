@@ -1,0 +1,17 @@
+f 0
+f 1
+f 2
+3 0
+f 7
+7
+bg cancelled
+false false
+true
+f 1
+1 false
+1
+cannot reuse already awaited coroutine
+cancelled CancelledError()
+[CancelledError('')]
+1
+cannot reuse already awaited coroutine

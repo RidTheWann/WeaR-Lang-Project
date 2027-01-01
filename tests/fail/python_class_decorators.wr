@@ -1,0 +1,10 @@
+# Decorators of the library for functions in front of a class.
+import functools
+
+@functools.cache   # error: `@functools.cache` cannot be used for a class
+class A: pass
+
+class Kind(type):
+    def __new__(mcs, name, bases, attrs):  # error: a metaclass can only have `__call__` and values
+        return super().__new__(mcs, name, bases, attrs)
+class B(metaclass=Kind): pass

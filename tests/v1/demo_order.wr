@@ -1,0 +1,11 @@
+// Fungsi A memanggil B (padahal B ada di bawah)
+fungsi A() {
+    cetak "A memanggil B..."
+    B()
+}
+
+fungsi B() {
+    cetak "Halo dari B!"
+}
+
+A()

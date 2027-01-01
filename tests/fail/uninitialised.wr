@@ -1,0 +1,8 @@
+def f(flag: bool):
+    if flag: x = 1
+    print(x)      # warning: `x` may not have a value here
+f(true)
+def g():
+    print(y)      # error: `y` may not have a value here
+    y = 2
+g()

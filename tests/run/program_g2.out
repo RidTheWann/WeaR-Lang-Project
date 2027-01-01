@@ -1,0 +1,23 @@
+  0.0  ana calls at 0 -> 5
+  1.0  bo calls at 3 -> 1
+  2.0  cy calls at 4 -> 7
+  2.0  doors at 0: out [] in ['ana']
+  2.5  di calls at 0 -> 2
+  8.5  doors at 3: out [] in ['bo']
+ 13.5  doors at 5: out ['ana'] in []
+ 17.0  doors at 4: out [] in ['cy']
+ 23.5  doors at 1: out ['bo'] in []
+ 27.0  doors at 0: out [] in ['di']
+ 30.0  ed calls at 7 -> 0
+ 32.0  doors at 2: out ['di'] in []
+ 41.5  doors at 7: out ['cy'] in ['ed']
+ 54.0  doors at 0: out ['ed'] in []
+ 54.0  lift rests at 0
+end 54.0
+ana UP    waited  2.0 rode 11.5
+bo  DOWN  waited  7.5 rode 15.0
+ed  DOWN  waited 11.5 rode 12.5
+di  UP    waited 24.5 rode  5.0
+cy  UP    waited 15.0 rode 24.5
+mean 12.100 max 24.5
+{0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: []} [] Dir.IDLE Dir.IDLE Dir.UP DOWN

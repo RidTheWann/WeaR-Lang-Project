@@ -1,0 +1,33 @@
+missing 'b'
+list index out of range
+divided: division by zero
+KeyError: 'zz' IndexError: list index out of range 3 IndexError: string index out of range zero
+IndexError: pop index out of range IndexError: pop from empty list zero zero
+IndexError: pop from an empty deque
+3 assert -1 is too small assert 
+lookup IndexError
+done 0
+key 'none'
+done 1
+key 'none'
+done 2
+lookup IndexError
+done 3
+lookup IndexError
+done 4
+fine
+done 5
+other ZeroDivisionError integer division or modulo by zero
+done 6
+[1, 2, 3] {'a': 1, 'new': 5}
+y
+no row 2
+no column 5
+Y
+no row 2
+no column 5
+stopped with [5, 10]
+true false false
+306
+cleanup
+outer 3

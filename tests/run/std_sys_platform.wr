@@ -1,0 +1,45 @@
+import errno, platform, sys
+print(errno.ENOENT, errno.EEXIST)
+print(platform.system() in ["Linux", "Darwin", "Windows"], platform.machine() != "", platform.node() != "", platform.python_version()[:4])
+print(sys.platform in ["linux", "darwin", "win32"], sys.maxsize > 1000, sys.version_info >= (3, 8), sys.version_info < (3, 0), sys.version_info[0], sys.version_info.major, sys.version_info[:2], sys.version_info[1] > 5, sys.version_info > (3, 13))
+major, minor = sys.version_info[:2]
+print(major, minor, sys.version_info[0] == 3)
+print(sys.byteorder, len(sys.argv), sys.float_info.max, sys.float_info.epsilon)
+n = sys.stdout.write("abc\n")
+sys.stdout.flush()
+print(n)
+sys.stderr.write("err\n")
+sys.stdout.writelines(["a\n", "b\n"])
+print("x", file=sys.stderr)
+first = sys.stdin.readline()
+print(repr(first), sys.stdin.isatty())
+for i, line in enumerate(sys.stdin):
+    print(repr(line))
+    if i == 1:
+        break
+print(repr(input()))
+print(repr(sys.stdin.read()))
+print(repr(sys.stdin.read()), repr(sys.stdin.readline()))
+def report(*parts, out=sys.stdout):
+    print(*parts, sep="-", file=out)
+report("a", "b", "c")
+report("b", "2", out=sys.stderr)
+print("teks", 1, [1, 2], file=sys.stdout, end="!\n", flush=True)
+with open("log.txt", "w") as f:
+    print("satu", 2, True, file=f)
+    print(file=f)
+    print("tiga", end="", file=f, flush=True)
+    print(open("log.txt").read())
+print("x", file=None, flush=len(sys.argv) > 0)
+
+class Kept:
+    def __init__(self): self.parts = []
+    def write(self, text):
+        self.parts.append(text)
+    def flush(self): self.parts.append("flush")
+k = Kept()
+print("a", 1, file=k, flush=True)
+print("".join(k.parts))
+if len(sys.argv) > 5:
+    sys.exit(1)
+sys.exit("bye")

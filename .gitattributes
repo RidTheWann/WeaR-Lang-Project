@@ -2,3 +2,14 @@ archive/ linguist-vendored
 *.c linguist-generated
 *.h linguist-generated
 *.wr linguist-language=C
+
+# The programs, tests and libraries of WeaR 2 are compared byte by byte: no other line ends on Windows.
+/crates/** -text
+/runtime/** -text
+/std/** -text
+/tests/** -text
+/examples/** -text
+/bench/** -text
+/tools/** -text
+/docs/** -text
+/editors/** -text

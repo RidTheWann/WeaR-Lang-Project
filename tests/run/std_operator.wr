@@ -1,0 +1,11 @@
+import operator
+from operator import is_, is_not, countOf, indexOf, iadd
+xs = [1, 2, 2, 3]
+print(countOf(xs, 2), indexOf(xs, 3), operator.length_hint(xs), operator.index(7), operator.inv(5), countOf("banana", "a"))
+print(is_(None, None), is_not(None, None), is_(xs, xs), is_(xs, [1]), operator.is_not(xs, xs))
+ys = iadd(xs, [4]); print(ys, xs, iadd(1, 2), operator.imul(3, 4), operator.isub(5, 1), operator.iand(6, 3), operator.ior(6, 3), operator.ixor(6, 3), operator.iconcat([1], [2]))
+operator.delitem(xs, 0); print(xs); d = {"a": 1, "b": 2}; operator.delitem(d, "a"); print(d); operator.setitem(d, "c", 3); print(d, operator.getitem(d, "c"))
+try: indexOf(xs, 99)
+except ValueError as e: print(e)
+from functools import reduce
+print(reduce(operator.or_, [{1}, {2}, {3}]), reduce(iadd, [[1], [2, 3]], []))

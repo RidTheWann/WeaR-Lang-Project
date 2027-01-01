@@ -1,0 +1,46 @@
+# Properties over the fields of data classes and over class attributes with types.
+from dataclasses import dataclass, asdict, replace
+from functools import cached_property
+@dataclass
+class P:
+    x: int
+    tag: str = "p"
+    def show(self): return self.tag + str(self.x)
+class Q(P):
+    @property
+    def tag(self): return "q!"
+    @tag.setter
+    def tag(self, v): pass
+print(P(1), P(2, tag="z").show(), Q(3).show(), P(x=4, tag="k") == P(4, "k"), asdict(P(1)), replace(P(1), tag="n"))
+class Base:
+    def __init__(self): self.v = 3
+class RO(Base):
+    @property
+    def v(self): return 4
+print(Base().v)
+try: print(RO().v)
+except AttributeError as e: print(e)
+class Conf:
+    size = 10
+    ratio: float = 1.5
+    def area(self): return self.size * self.ratio
+class Auto(Conf):
+    def __init__(self, n): self.n = n; self.hits = 0
+    @cached_property
+    def size(self):
+        self.hits += 1
+        return self.n * 100
+a = Auto(2)
+print(Conf().area(), a.area(), a.size, a.hits, getattr(a, "size"), hasattr(a, "size"), hasattr(Conf(), "ratio"))
+c = Conf(); c.ratio = 2.5; c.size -= 1
+print(c.area(), c.ratio, Conf.size, [x.size for x in [Conf(), Auto(1)]])
+match P(5, "m"):
+    case P(x=5, tag=t): print("matched", t)
+class Node:
+    parent = None
+    def depth(self): return 0 if self.parent is None else self.parent.depth() + 1
+class Leaf(Node):
+    def __init__(self, p): self._p = p
+    @property
+    def parent(self): return self._p
+print(Leaf(Leaf(Node())).depth())

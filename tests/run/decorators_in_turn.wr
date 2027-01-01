@@ -1,0 +1,48 @@
+# Stacked decorators with arguments: all of them are evaluated from the top before the lowest is applied
+def log(x):
+    print("arg", x)
+    return x
+def deco(tag):
+    print("make", tag)
+    def d(f):
+        print("apply", tag)
+        def w(*args):
+            print("call", tag)
+            return f(*args)
+        return w
+    return d
+def plain(f):
+    print("plain")
+    def w(*args):
+        return f(*args)
+    return w
+@deco(log("A"))
+@plain
+@deco(log("B"))
+@deco(log("C"))
+def f(x: int) -> int:
+    return x + 1
+print(f(1))
+class K:
+    @deco("m1")
+    @deco("m2")
+    def go(self, a):
+        return a * 2
+    @deco("n1")
+    @deco("n2")
+    def nothing(self):
+        print("nothing")
+K().nothing()
+print(K().go(4))
+@plain
+@deco("C")
+def g(x, y):
+    return x + y
+print(g(1, 2))
+def scope():
+    @deco("x")
+    @deco("y")
+    def inner(a: int) -> int:
+        return -a
+    return inner(3)
+print(scope())

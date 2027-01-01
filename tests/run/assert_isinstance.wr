@@ -1,0 +1,28 @@
+# `assert isinstance(...)` in front of code that fits only that type.
+def check(n):
+    assert isinstance(n, int), f"need int, got {type(n).__name__}"
+    assert n > 0, ("neg", n)
+    return n
+for v in (1, -1): 
+    try: print(check(v))
+    except AssertionError as e: print("AE", e)
+try: print(check("s"))
+except AssertionError as e: print("AE", e)
+class Shape: pass
+class Sq(Shape):
+    side = 3
+def area(s):
+    assert isinstance(s, Sq)
+    return s.side ** 2
+print(area(Sq()))
+try: area(5)
+except AssertionError as e: print("AE", repr(e))
+def outer(x):
+    if x:
+        assert not isinstance(x, str), "text"
+        y = x + 1
+    else: y = 0
+    return y
+print(outer(3), outer(0))
+try: outer("q")
+except AssertionError as e: print("AE", e)

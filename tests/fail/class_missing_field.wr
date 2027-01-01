@@ -1,0 +1,6 @@
+class A:
+    b: B
+    def __init__(self):   # error: field `b` (`B`) has no value when `__init__` ends
+        pass
+class B: pass
+print(A())

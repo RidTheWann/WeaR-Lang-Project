@@ -1,0 +1,492 @@
+# Comma separated values (RFC 4180), with "quoted ""fields""" and line breaks inside quotes. `reader`, `writer`,
+# `DictReader` and `DictWriter` work as in Python, but end lines with "\n".
+import re
+from json import Json
+
+const QUOTE_MINIMAL = 0
+const QUOTE_ALL = 1
+const QUOTE_NONNUMERIC = 2
+const QUOTE_NONE = 3
+const QUOTE_STRINGS = 4
+const QUOTE_NOTNULL = 5
+
+class Error(Exception): pass
+
+# A class that inherits from it, an object of it or a name like "excel-tab" is a `dialect`.
+class Dialect:
+    delimiter: str = ","
+    quotechar: str? = "\""
+    escapechar: str? = none
+    doublequote: bool = true
+    skipinitialspace: bool = false
+    lineterminator: str = "\n"
+    quoting: int = QUOTE_MINIMAL
+    strict: bool = false
+    def _is_dialect(self): pass
+class excel(Dialect): pass
+class excel_tab(excel):
+    delimiter: str = "\t"
+class unix_dialect(Dialect):
+    quoting: int = QUOTE_ALL
+
+_dialects: dict[str, Dialect] = {}
+
+def list_dialects() -> list[str]: return ["excel", "excel-tab", "unix"] + list(_dialects.keys())
+def get_dialect(name: str) -> Dialect:
+    own = _dialects.get(name)
+    if own is not none:
+        return own
+    match name:
+        case "excel": return excel()
+        case "excel-tab": return excel_tab()
+        case "unix": return unix_dialect()
+        case _: raise Error("unknown dialect")
+def register_dialect(name: str, dialect = none, *, delimiter: str? = none, quotechar: str? = none, escapechar: str? = none, doublequote: bool? = none, skipinitialspace: bool? = none, lineterminator: str? = none, quoting: int? = none, strict: bool? = none):
+    _dialects[name] = _rules(dialect, delimiter, quotechar, escapechar, doublequote, skipinitialspace, lineterminator, quoting, strict)
+def unregister_dialect(name: str):
+    if name not in _dialects:
+        raise Error("unknown dialect")
+    del _dialects[name]
+
+# The dialect with the changes given for a call. A single character instead of a dialect is the delimiter.
+def _rules(dialect, delimiter: str?, quotechar: str?, escapechar: str?, doublequote: bool?, skipinitialspace: bool?, lineterminator: str?, quoting: int?, strict: bool?) -> Dialect:
+    d = _dialect(dialect)
+    r = Dialect(delimiter ?? d.delimiter, quotechar ?? d.quotechar, escapechar ?? d.escapechar, doublequote ?? d.doublequote, skipinitialspace ?? d.skipinitialspace, lineterminator ?? d.lineterminator, quoting ?? d.quoting, strict ?? d.strict)
+    _check("delimiter", r.delimiter)
+    _check("quotechar", r.quotechar)
+    _check("escapechar", r.escapechar)
+    for a, x, b, y in [("delimiter", r.delimiter, "escapechar", r.escapechar), ("delimiter", r.delimiter, "quotechar", r.quotechar), ("escapechar", r.escapechar ?? "", "quotechar", r.quotechar)]:
+        if x == y:
+            raise ValueError(f"bad {a} or {b} value")
+    if r.quoting < 0 or r.quoting > QUOTE_NOTNULL:
+        raise TypeError("bad \"quoting\" value")
+    return r
+
+def _check(name: str, c: str?):
+    if c is not none:
+        if len(c) != 1:
+            raise TypeError(f"\"{name}\" must be a 1-character string")
+        if c == "\n" or c == "\r":
+            raise ValueError(f"bad {name} value")
+
+def _dialect(d) -> Dialect:
+    if d is none:
+        return Dialect()
+    elif d is str:
+        return get_dialect(d) if len(d) != 1 or d in _dialects else Dialect(d)
+    elif __has_method(d, "_is_dialect"):
+        return d
+    else:
+        return d()
+
+# Rows of fields. Empty lines are skipped. ValueError when a quote is not closed.
+def parse(text: str, separator: str = ",") -> list[list[str]]:
+    if len(separator) != 1:
+        raise TypeError("delimiter must be a 1-character string")
+    return _parse(text, Dialect(separator), none)
+
+# Stands behind a line that came without a line end: `csv.reader(text.split("\n"))`. A quoted field that goes on in
+# the next line has no line end there. It is no character of any text.
+const _END = "\uFFFF"
+
+# `ends` gets the number of the last line of every row; without it empty lines are skipped, and a quote must be closed.
+def _parse(text: str, d: Dialect, ends: list[int]?) -> list[list[str]]:
+    separator = d.delimiter
+    quote = d.quotechar
+    mark = quote if quote is not none and d.quoting != QUOTE_NONE else ""
+    escape = d.escapechar ?? ""
+    skip_space = d.skipinitialspace
+    blanks = ends is not none
+    rows: list[list[str]] = []
+    row: list[str] = []
+    var field = ""
+    var quoted = false
+    # The last character was a quote inside a quoted field: either its end or half of "".
+    var pending = false
+    # The last character was `escape`.
+    var escaped = false
+    # Something of the current line was seen, so that "" at the end of a line counts as a field.
+    var started = false
+    # Nothing of the current field was seen.
+    var fresh = true
+    var line = 1
+    var quote_line = 0
+    for c in text:
+        if escaped:
+            escaped = false
+            field += "\n" if c == _END else c
+            if c == "\n" or c == _END:
+                line += 1
+            continue
+        if c == escape and not pending:
+            escaped = true
+            started = true
+            fresh = false
+            continue
+        if quoted and not pending:
+            if c == mark:
+                if d.doublequote:
+                    pending = true
+                else:
+                    quoted = false
+            elif c == _END:
+                line += 1
+            else:
+                if c == "\n":
+                    line += 1
+                field += c
+            continue
+        if pending:
+            pending = false
+            if c == mark:
+                field += c
+                continue
+            quoted = false
+            if d.strict and c != separator and c != "\n" and c != "\r" and c != _END:
+                raise Error(f"'{separator}' expected after '{mark}'")
+        if c == separator:
+            row.append(field)
+            field = ""
+            started = true
+            fresh = true
+        elif c == "\n" or c == _END:
+            if started or field != "":
+                row.append(field)
+                rows.append(row)
+            elif blanks:
+                rows.append(row)
+            if ends is not none and len(ends) < len(rows):
+                ends.append(line)
+            row = []
+            field = ""
+            started = false
+            fresh = true
+            line += 1
+        elif c == "\r":
+            pass
+        elif c == mark and fresh:
+            quoted = true
+            started = true
+            fresh = false
+            quote_line = line
+        elif skip_space and fresh and c == " ":
+            started = true
+        else:
+            field += c
+            fresh = false
+    if quoted and not pending and not blanks:
+        raise ValueError(f"the quote opened in line {quote_line} is not closed")
+    if (quoted and not pending or escaped) and d.strict:
+        raise Error("unexpected end of data")
+    if escaped:
+        field += "\n"
+    if started or field != "":
+        row.append(field)
+        rows.append(row)
+        if ends is not none:
+            ends.append(line - 1 if text.endswith("\n") or text.endswith(_END) else line)
+    return rows
+
+# The first row holds the column names. Missing fields are "", surplus ones are ignored.
+def parse_dicts(text: str, separator: str = ",") -> list[dict[str, str]]:
+    rows = parse(text, separator)
+    out: list[dict[str, str]] = []
+    if len(rows) == 0:
+        return out
+    names = rows[0]
+    for i in range(1, len(rows)):
+        entry: dict[str, str] = {}
+        for k, name in enumerate(names):
+            entry[name] = rows[i][k] if k < len(rows[i]) else ""
+        out.append(entry)
+    return out
+
+def _quote(field: str, separator: str, mark: str) -> str:
+    if separator in field or mark in field or "\n" in field or "\r" in field:
+        return mark + field.replace(mark, mark + mark) + mark
+    return field
+
+# Every row ends with a line end. The cells may have any type that str() accepts.
+def stringify(rows, separator: str = ",") -> str:
+    var out = ""
+    for row in rows:
+        cells = [_quote(str(cell), separator, "\"") for cell in row]
+        line = separator.join(cells)
+        # A row with one empty field would look like an empty line.
+        out += "\"\"" if line == "" and len(cells) == 1 else line
+        out += "\n"
+    return out
+
+# `lines`: an open file or a list of lines.
+class reader:
+    _rows: list[list[str]]
+    _lines: list[int]
+    _next: int = 0
+    dialect: Dialect
+    def __init__(self, lines, dialect = none, *, delimiter: str? = none, quotechar: str? = none, escapechar: str? = none, doublequote: bool? = none, skipinitialspace: bool? = none, lineterminator: str? = none, quoting: int? = none, strict: bool? = none):
+        self._start(_text(lines), _rules(dialect, delimiter, quotechar, escapechar, doublequote, skipinitialspace, lineterminator, quoting, strict))
+    def _start(self, text: str, dialect: Dialect):
+        self.dialect = dialect
+        self._lines = []
+        self._rows = _parse(text, dialect, self._lines)
+    # How many lines were read; a row may have more than one.
+    @property
+    def line_num(self) -> int: return self._lines[self._next - 1] if self._next > 0 else 0
+    def __iter__(self) -> reader: return self
+    def __next__(self) -> list[str]?:
+        if self._next >= len(self._rows):
+            return none
+        self._next += 1
+        return self._rows[self._next - 1]
+
+# Rows as dicts. Without `fieldnames` the first row holds the names. Missing fields are `restval`.
+# The rows of a program that stores numbers in them (`row["n"] = int(row["n"])`) have values of the type Json, else `str`.
+class DictReader:
+    reader: reader
+    restval: str
+    fieldnames: list[str]
+    def __init__(self, f, fieldnames: list[str]? = none, restkey: str? = none, restval: str = "", dialect = none, *, delimiter: str? = none, quotechar: str? = none, escapechar: str? = none, doublequote: bool? = none, skipinitialspace: bool? = none, lineterminator: str? = none, quoting: int? = none, strict: bool? = none):
+        self.reader = reader(f, _rules(dialect, delimiter, quotechar, escapechar, doublequote, skipinitialspace, lineterminator, quoting, strict))
+        self.restval = restval
+        self.fieldnames = fieldnames ?? self.reader.__next__() ?? []
+    @property
+    def line_num(self) -> int: return self.reader.line_num
+    def __iter__(self) -> DictReader: return self
+    def __next__(self) -> dict[str, __Cell]?:
+        var row = self.reader.__next__()
+        while row is not none and len(row) == 0:
+            row = self.reader.__next__()
+        if row is none:
+            return none
+        entry: dict[str, __Cell] = {}
+        for i, name in enumerate(self.fieldnames):
+            entry[name] = row[i] if i < len(row) else self.restval
+        return entry
+
+# The cells of a row may have different types: `w.writerow(["Budi", 20, 1.5])`; none gives an empty cell.
+class writer:
+    _write: fn(str)
+    dialect: Dialect
+    _delimiter: str
+    _mark: str
+    _quoting: int
+    # A field with one of them needs quotes or `escapechar`. The usual ones are looked for without it.
+    _special: str
+    _usual: bool
+    # `file`: any object with a method `write`.
+    def __init__(self, file, dialect = none, *, delimiter: str? = none, quotechar: str? = none, escapechar: str? = none, doublequote: bool? = none, skipinitialspace: bool? = none, lineterminator: str? = none, quoting: int? = none, strict: bool? = none):
+        self._write = (text: str) => { file.write(text) }
+        self.dialect = _rules(dialect, delimiter, quotechar, escapechar, doublequote, skipinitialspace, lineterminator, quoting, strict)
+        d = self.dialect
+        self._delimiter, self._mark, self._quoting = d.delimiter, d.quotechar ?? "", d.quoting
+        self._special = "\n\r" + d.delimiter + self._mark + (d.escapechar ?? "") + d.lineterminator
+        self._usual = d.escapechar is none and d.lineterminator.strip("\r\n") == ""
+    def _cell(self, x: Json, alone: bool) -> str:
+        text = "" if x.is_null() else str(x)
+        kind = self._quoting
+        var quoted = false
+        if kind == QUOTE_MINIMAL:
+            pass
+        elif kind == QUOTE_ALL or kind == QUOTE_NOTNULL and not x.is_null():
+            quoted = true
+        elif kind == QUOTE_NONNUMERIC:
+            quoted = x.kind() not in ("int", "float", "bool")
+        elif kind == QUOTE_STRINGS:
+            quoted = x.kind() == "string"
+        # A row with one empty field would look like an empty line.
+        if text == "" and alone and not quoted:
+            if kind == QUOTE_NONE or x.is_null() and (kind == QUOTE_STRINGS or kind == QUOTE_NOTNULL):
+                raise Error("single empty field record must be quoted")
+            quoted = true
+        mark = self._mark
+        if not self._needs_care(text):
+            return mark + text + mark if quoted else text
+        d = self.dialect
+        out: list[str] = []
+        for c in text:
+            if c in self._special:
+                var escape = kind == QUOTE_NONE or c == d.escapechar
+                if not escape and c == mark:
+                    if d.doublequote:
+                        out.append(mark)
+                    else:
+                        escape = true
+                if escape:
+                    sign = d.escapechar
+                    if sign is none:
+                        raise Error("need to escape, but no escapechar set")
+                    out.append(sign)
+                else:
+                    quoted = true
+            out.append(c)
+        return mark + "".join(out) + mark if quoted else "".join(out)
+    def _needs_care(self, text: str) -> bool:
+        if self._usual:
+            return self._delimiter in text or self._mark in text and self._mark != "" or "\n" in text or "\r" in text
+        return any(c in self._special for c in text)
+    # Gives the number of characters.
+    def writerow(self, row: Json) -> int:
+        alone = len(row) == 1
+        line = self._delimiter.join([self._cell(x, alone) for x in row]) + self.dialect.lineterminator
+        self._write(line)
+        return len(line)
+    def writerows(self, rows: Json):
+        for row in rows:
+            self.writerow(row)
+
+# ValueError when a row has a field that is not in `fieldnames`, unless `extrasaction` is "ignore".
+class DictWriter:
+    writer: writer
+    restval: str
+    extrasaction: str
+    fieldnames: list[str]
+    def __init__(self, f, fieldnames: list[str], restval: str = "", extrasaction: str = "raise", dialect = none, *, delimiter: str? = none, quotechar: str? = none, escapechar: str? = none, doublequote: bool? = none, skipinitialspace: bool? = none, lineterminator: str? = none, quoting: int? = none, strict: bool? = none):
+        self.writer = writer(f, _rules(dialect, delimiter, quotechar, escapechar, doublequote, skipinitialspace, lineterminator, quoting, strict))
+        self.restval = restval
+        if extrasaction.lower() not in ("raise", "ignore"):
+            raise ValueError(f"extrasaction ({extrasaction}) must be 'raise' or 'ignore'")
+        self.extrasaction = extrasaction
+        self.fieldnames = fieldnames
+    def writeheader(self) -> int: return self.writer.writerow(self.fieldnames)
+    def writerow(self, row: Json) -> int:
+        if self.extrasaction == "raise":
+            extra = [repr(name) for name in row.keys() if name not in self.fieldnames]
+            if len(extra) > 0:
+                raise ValueError("dict contains fields not in fieldnames: " + ", ".join(extra))
+        return self.writer.writerow([row.get(name, self.restval) for name in self.fieldnames])
+    def writerows(self, rows: Json):
+        for row in rows:
+            self.writerow(row)
+
+# Guesses the dialect of a text.
+class Sniffer:
+    preferred: list[str] = [",", "\t", ";", " ", ":"]
+
+    def sniff(self, sample: str, delimiters: str? = none) -> Dialect:
+        text = sample.replace("\r\n", "\n").replace("\r", "\n")
+        d = Dialect()
+        if self._by_quotes(text, delimiters, d) or self._by_count(text, delimiters, d):
+            return d
+        raise Error("Could not determine delimiter")
+
+    # Texts between two equal quotes, with the same character before and behind
+    def _by_quotes(self, data: str, delimiters: str?, d: Dialect) -> bool:
+        d.doublequote = false
+        found = _quoted(data)
+        if len(found) == 0:
+            return false
+        quotes: dict[str, int] = {}
+        delims: dict[str, int] = {}
+        var spaces = 0
+        for quote, delim, space in found:
+            quotes[quote] = quotes.get(quote, 0) + 1
+            if delim != "" and (delimiters is none or delim in delimiters):
+                delims[delim] = delims.get(delim, 0) + 1
+            if space != "":
+                spaces += 1
+        mark = max(quotes, key=(k) => quotes[k])
+        d.quotechar = mark
+        if len(delims) == 0:
+            return false
+        delim = max(delims, key=(k) => delims[k])
+        d.delimiter = delim
+        d.skipinitialspace = delims[delim] == spaces
+        blanks = "" if delim == " " else " *+"
+        body = f"(?:(?<={re.escape(delim)})|^){blanks}{mark}((?:{mark}{mark}|[^{mark}]++)*+){mark}(?:{re.escape(delim)}|$)"
+        d.doublequote = any(mark * 2 in (m.group(1) ?? "") for m in re.compile(body, re.M).finditer(data))
+        return true
+
+    # The character that is in every line equally often
+    def _by_count(self, text: str, delimiters: str?, d: Dialect) -> bool:
+        data = [line for line in text.split("\n") if line != ""]
+        # For every character: how many lines have it how often
+        counts: list[dict[int, int]] = [{} for _ in range(127)]
+        modes: dict[str, (int, int)] = {}
+        delims: dict[str, (int, int)] = {}
+        size = min(10, len(data))
+        var end = size
+        var start = 0
+        while start < len(data):
+            for line in data[start:end]:
+                for code in range(127):
+                    n = line.count(chr(code))
+                    counts[code][n] = counts[code].get(n, 0) + 1
+            for code in range(127):
+                items = list(counts[code].items())
+                if len(items) == 1 and items[0][0] == 0:
+                    continue
+                var best = items[0]
+                var all = 0
+                for x in items:
+                    all += x[1]
+                    if x[1] > best[1]:
+                        best = x
+                modes[chr(code)] = (best[0], 2 * best[1] - all)
+            total = min(end, len(data))
+            var share = 1.0
+            while len(delims) == 0 and share >= 0.9:
+                for k, v in modes.items():
+                    if v[0] > 0 and v[1] > 0 and v[1] / total >= share and (delimiters is none or k in delimiters):
+                        delims[k] = v
+                share -= 0.01
+            if len(delims) == 1:
+                break
+            start = end
+            end += size
+        if len(delims) == 0:
+            return false
+        var chosen = max([(v, k) for k, v in delims.items()])[1]
+        if len(delims) > 1:
+            for p in self.preferred:
+                if p in delims:
+                    chosen = p
+                    break
+        d.delimiter = chosen
+        d.skipinitialspace = data[0].count(chosen) == data[0].count(chosen + " ")
+        return true
+
+    # Whether the first row has other types or lengths than the rest
+    def has_header(self, sample: str) -> bool:
+        rows = reader(sample.splitlines(true), self.sniff(sample))._rows
+        header = rows[0]
+        # -1: a number, otherwise the length; -2: none yet
+        kinds = [-2] * len(header)
+        columns = list(range(len(header)))
+        for row in rows[1:22]:
+            if len(row) != len(header):
+                continue
+            for i in list(columns):
+                kind = _kind(row[i])
+                if kinds[i] == -2:
+                    kinds[i] = kind
+                elif kinds[i] != kind:
+                    columns.remove(i)
+        var votes = 0
+        for i in columns:
+            same = _kind(header[i]) == -1 if kinds[i] == -1 else len(header[i]) == kinds[i]
+            votes += -1 if same and kinds[i] != -2 else 1
+        return votes > 0
+
+def _kind(text: str) -> int:
+    try:
+        complex(text)
+        return -1
+    except ValueError:
+        return len(text)
+
+# Quote, delimiter and space of the quoted fields
+def _quoted(data: str) -> list[(str, str, str)]:
+    body = r"(?:(?P=quote){2}|(?!(?P=quote)).)*+(?P=quote)"
+    before = r"(?P<delim>[^\w\n\"\'])(?P<space> ?)(?P<quote>[\"\'])" + body
+    first = r"(?:^|\n)(?P<quote>[\"\'])" + body
+    for i, pattern in enumerate([before + r"(?P=delim)", first + r"(?P<delim>[^\w\n\"\'])(?P<space> ?)", before + r"(?:$|\n)", first + r"(?:$|\n)"]):
+        found = list(re.compile(pattern, re.S | re.M).finditer(data))
+        if len(found) > 0:
+            return [(m.group("quote") ?? "", (m.group("delim") ?? "") if i < 3 else "", (m.group("space") ?? "") if i < 3 else "") for m in found]
+    return []
+
+def _text(lines) -> str:
+    if lines is File:
+        return lines.read()
+    else:
+        return "".join([line if line.endswith("\n") else line + _END for line in lines])

@@ -1,0 +1,48 @@
+# A queue with a limit between processes, also where the producer runs first and to its end.
+from multiprocessing import Process, Queue
+from queue import Empty, Full
+
+def producer(q, n, k):
+    for i in range(n):
+        q.put((k, i, "x" * (i % 50)))
+    q.put(None)
+
+def consumer(q, out, producers):
+    left = producers
+    total = 0
+    while left:
+        x = q.get()
+        if x is None:
+            left -= 1
+            continue
+        total += x[1] + len(x[2])
+    out.put(total)
+
+if __name__ == "__main__":
+    q = Queue(maxsize=5)
+    out = Queue()
+    c = Process(target=consumer, args=(q, out, 3))
+    ps = [Process(target=producer, args=(q, 300, k)) for k in range(3)]
+    c.start()
+    for p in ps:
+        p.start()
+    print(out.get())
+    for p in ps + [c]:
+        p.join()
+
+    small = Queue(2)
+    small.put(1)
+    small.put(2)
+    try:
+        small.put(3, timeout=0.05)
+    except Full:
+        print("full")
+    try:
+        small.put_nowait(3)
+    except Full:
+        print("full", small.full())
+    print(small.get(), small.get())
+    try:
+        small.get(timeout=0.05)
+    except Empty:
+        print("empty", small.empty())

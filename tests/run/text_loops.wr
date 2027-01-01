@@ -1,0 +1,62 @@
+# Loops over the characters of a text: ASCII and longer characters, `continue`, changes of the variable, errors.
+def shift(s, k):
+    out = ""
+    for ch in s:
+        if "a" <= ch <= "z": out += chr((ord(ch) - 97 + k) % 26 + 97)
+        elif ch > "~" and "é" != ch: out += "<" + ch + ">"
+        elif ch == " ": continue
+        else: out += ch
+    return out
+print(shift("hello wörld é ~ € 😀 zebra", 3), shift("", 1), shift("é", 1))
+def count(text):
+    i = -1; n = {"vowel": 0, "digit": 0, "space": 0, "other": 0}
+    for i, b in enumerate(text):
+        if b in "aeiou": n["vowel"] += 1; continue
+        if b >= "0" and b <= "9": n["digit"] += 1
+        elif b == "\n" or b == "\t" or b == " ": n["space"] += 1
+        else: n["other"] += 1
+    return n, i
+print(count("a1 b\t22 ü\n🙂e"))
+def words(text):
+    # `ch` leaves the loop, moves into lists and gets new values.
+    out = []; word = ""; ch = ""
+    for ch in text:
+        if ch == ",": ch = ";"
+        if ch.isalpha(): word += ch
+        elif word: out.append(word); out.append(ch); word = ""
+    if word: out.append(word)
+    return out, ch
+print(words("añb,c dé!ø"))
+def scan(text):
+    i = 0; tokens = []
+    while i < len(text):
+        c = text[i]
+        if c == " ": i += 1; continue
+        if "0" <= c <= "9":
+            start = i
+            while i < len(text) and "0" <= text[i] <= "9": i += 1
+            tokens.append(text[start:i]); continue
+        if ord(c) > 127: tokens.append(c + str(ord(c)))
+        else: tokens.append(c)
+        i += 1
+    return tokens
+print(scan("12+x*(3 - 45)é/€"))
+def first_bad(text):
+    for pos, ch in enumerate(text):
+        try:
+            if ch == "?": raise ValueError(ch + str(pos))
+            if ord(ch) > 200: return ch
+        except ValueError as e: print("caught", e)
+    return "none"
+print(first_bad("ab?cÿd"), first_bad("a?"), first_bad(""))
+keep = []
+for ch in "xéx": keep.append(lambda: ch * 2) if ch != "x" else keep.append(lambda: "x" + ch)
+print([a == b for a, b in zip("héy", "hey")], [ch for ch in "aéa" if ch < "b"], max("azé"), min("zaé"), [c < d for c, d in zip("aé€", "bé😀")])
+s = "abc"
+for ch in s:
+    s += ch
+    s = s.replace("a", "é")
+print(s, "".join(ch + ch for ch in "né"), sorted("éba"), {ch: ord(ch) for ch in "é€"}, [ch == "é" for ch in "eé"], ["é" == ch for ch in "eé"])
+out = ""
+for ch in "añ": out += ch; out += out; out = ch + out
+print(out, len(out))

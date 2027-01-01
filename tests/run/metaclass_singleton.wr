@@ -1,0 +1,18 @@
+# A metaclass with `__call__`.
+class SingletonMeta(type):
+    _instances = {}
+    def __call__(cls, *args, **kwargs):
+        if cls not in cls._instances:
+            instance = super().__call__(*args, **kwargs)
+            cls._instances[cls] = instance
+        return cls._instances[cls]
+class Db(metaclass=SingletonMeta):
+    def __init__(self, url="x"): self.url = url
+    def query(self, q): return f"{self.url}: {q}"
+class Cache(metaclass=SingletonMeta):
+    def __init__(self): self.data = {}
+    def put(self, k, v): self.data[k] = v
+class Special(Cache):
+    def name(self): return "special"
+Db("main"); Cache().put("a", 1)
+print(Db().query("select"), Cache().data, Cache() is Cache(), Special().name(), Special().data, Special() is Cache())

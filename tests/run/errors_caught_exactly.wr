@@ -1,0 +1,38 @@
+# `__eq__` and `__hash__` must not raise; an `except` for exactly these errors is enough.
+class Mine(ValueError): pass
+def check(n):
+    if n < 0: raise Mine("negative")
+    return [1, 2, 3][n]
+class P:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+    def __eq__(self, o):
+        try:
+            return self.x == o.x and check(self.y) == check(o.y)
+        except (ValueError, IndexError):
+            return False
+    def __hash__(self): return hash(self.x)
+d = {P(1, 0): "a"}
+print(P(1, 0) in d, P(1, 9) in d, P(1, -1) in d)
+
+# What a handler raises again leaves the function.
+def again(n):
+    try:
+        return check(n)
+    except Mine as e:
+        raise
+    except IndexError as e:
+        last = e
+    raise last
+for n in (0, 9, -1):
+    try:
+        print(again(n))
+    except IndexError: print("IndexError")
+    except ValueError: print("ValueError")
+def quiet(n):
+    try:
+        return again(n)
+    except ValueError: return -1
+    except LookupError: return -2
+print(quiet(1), quiet(7), quiet(-3))

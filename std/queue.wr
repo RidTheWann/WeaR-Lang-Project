@@ -1,0 +1,93 @@
+# Queues with the functions of Python. A program has one thread, so a queue that is empty or full stays so:
+# where Python would wait for another thread, `get` and `put` raise `Empty` and `Full` at once.
+
+from collections import deque
+import heapq
+
+class Empty(Error): pass
+class Full(Error): pass
+class ShutDown(Error): pass
+
+# What the queues have in common; `_size`, `_add` and `_take` depend on the order.
+class _Base[T]:
+    maxsize: int = 0
+    unfinished_tasks: int = 0
+    is_shutdown: bool = false
+
+    def _size(self) -> int: return 0
+    def _add(self, item: T): pass
+    def _take(self) -> T: raise Empty()
+
+    def qsize(self) -> int: return self._size()
+    def empty(self) -> bool: return self._size() == 0
+    def full(self) -> bool: return 0 < self.maxsize <= self._size()
+
+    def put(self, item: T, block: bool = true, timeout: float? = none):
+        _check(timeout)
+        if self.is_shutdown:
+            raise ShutDown()
+        if self.full():
+            raise Full()
+        self._add(item)
+        self.unfinished_tasks += 1
+
+    def get(self, block: bool = true, timeout: float? = none) -> T:
+        _check(timeout)
+        if self._size() == 0:
+            raise ShutDown() if self.is_shutdown else Empty()
+        return self._take()
+
+    def put_nowait(self, item: T): self.put(item)
+    def get_nowait(self) -> T: return self.get()
+
+    def task_done(self):
+        if self.unfinished_tasks <= 0:
+            raise ValueError("task_done() called too many times")
+        self.unfinished_tasks -= 1
+
+    # Nobody else can finish the tasks.
+    def join(self):
+        if self.unfinished_tasks > 0:
+            raise RuntimeError(f"join() would wait forever: {self.unfinished_tasks} tasks are not done")
+
+    def shutdown(self, immediate: bool = false):
+        self.is_shutdown = true
+        if immediate:
+            while self._size() > 0:
+                self._take()
+                if self.unfinished_tasks > 0:
+                    self.unfinished_tasks -= 1
+
+    def __len__(self) -> int: return self._size()
+
+def _check(timeout: float?):
+    if timeout is not none and timeout < 0.0:
+        raise ValueError("'timeout' must be a non-negative number")
+
+class Queue[T](_Base[T]):
+    queue: deque[T] = deque()
+    def __init__(self, maxsize: int = 0): self.maxsize = maxsize
+    def _size(self) -> int: return len(self.queue)
+    def _add(self, item: T): self.queue.append(item)
+    def _take(self) -> T: return self.queue.popleft()
+
+class SimpleQueue[T](_Base[T]):
+    queue: deque[T] = deque()
+    def _size(self) -> int: return len(self.queue)
+    def _add(self, item: T): self.queue.append(item)
+    def _take(self) -> T: return self.queue.popleft()
+
+class LifoQueue[T](_Base[T]):
+    queue: list[T] = []
+    def __init__(self, maxsize: int = 0): self.maxsize = maxsize
+    def _size(self) -> int: return len(self.queue)
+    def _add(self, item: T): self.queue.append(item)
+    def _take(self) -> T: return self.queue.pop()
+
+# The smallest item comes first.
+class PriorityQueue[T](_Base[T]):
+    queue: list[T] = []
+    def __init__(self, maxsize: int = 0): self.maxsize = maxsize
+    def _size(self) -> int: return len(self.queue)
+    def _add(self, item: T): heapq.heappush(self.queue, item)
+    def _take(self) -> T: return heapq.heappop(self.queue)

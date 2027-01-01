@@ -1,0 +1,12 @@
+NameError: name 'undefined_thing' is not defined
+name 'missing_function' is not defined
+NameError - name 'nothing' is not defined
+zero
+Rex
+no age: 'Dog' object has no attribute 'age'
+nobody
+'list' object has no attribute 'shove'
+unsupported operand type(s) for +: 'NoneType' and 'int'
+'int' object is not subscriptable
+'int' object is not iterable
+wrong count

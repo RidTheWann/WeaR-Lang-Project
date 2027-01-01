@@ -1,0 +1,105 @@
+# A protocol with attributes: classes that set them in __init__, in the class body, as data fields or as properties
+from typing import Protocol
+class Stage(Protocol):
+    name: str
+    def run(self, x: int) -> int: ...
+class Double:
+    def __init__(self) -> None:
+        self.name = "double"
+    def run(self, x: int) -> int:
+        return x * 2
+stages: list[Stage] = [Double()]
+print([(s.name, s.run(5)) for s in stages])
+
+from typing import Protocol
+class Step:
+    name: str
+    def run(self, x: int) -> int: ...
+class Twice(Step):
+    def __init__(self) -> None:
+        self.name = "double"
+    def run(self, x: int) -> int:
+        return x * 2
+class Prop(Step):
+    @property
+    def name(self): return "prop"
+    def run(self, x): return x
+class Flat(Step):
+    name = "cls"
+    def run(self, x): return x + 1
+steps: list[Step] = [Twice(), Prop(), Flat()]
+print([(s.name, s.run(5)) for s in steps])
+from typing import Protocol
+from dataclasses import dataclass
+class Named(Protocol):
+    name: str
+@dataclass
+class Cat:
+    age: int
+    name: str
+class Dog:
+    def __init__(self, name): self.name = name
+class Fox:
+    name = "fox"
+class Owl:
+    @property
+    def name(self) -> str: return "owl"
+class Rock:
+    size = 3
+all: list[Named] = [Cat(3, "tom"), Dog("rex"), Fox(), Owl()]
+print([x.name for x in all], Cat(3, "tom"))
+def hello(n: Named) -> str: return "hi " + n.name
+print(hello(Cat(1, "a")), hello(Dog("b")), [hello(x) for x in all])
+d = Dog("x"); d.name = "y"
+print(d.name, Rock().size)
+class HasArea(Protocol):
+    width: float
+    def area(self) -> float: ...
+class Sq:
+    def __init__(self, w: float): self.width = w
+    def area(self) -> float: return self.width ** 2
+@dataclass
+class Rect:
+    width: float
+    h: float = 2.0
+    def area(self) -> float: return self.width * self.h
+shapes: dict[str, HasArea] = {"s": Sq(2.0), "r": Rect(1.5)}
+for k, s in shapes.items(): print(k, s.width, s.area())
+class Holder:
+    def __init__(self, what: Named): self.what: Named = what
+print(Holder(Cat(1, "z")).what.name)
+from typing import Protocol, Optional, runtime_checkable
+from dataclasses import dataclass
+class Plugin(Protocol):
+    name: str
+    version: int
+    def run(self, x: int) -> int: ...
+@dataclass
+class Add:
+    name: str
+    version: int = 1
+    def run(self, x: int) -> int: return x + 1
+class Mul:
+    name = "mul"
+    version = 2
+    def run(self, x): return x * 3
+class Host:
+    def __init__(self):
+        self.plugins: list[Plugin] = []
+        self.last: Optional[Plugin] = None
+    def add(self, p: Plugin) -> None:
+        self.plugins.append(p)
+        self.last = p
+    def find(self, name: str) -> Optional[Plugin]:
+        for p in self.plugins:
+            if p.name == name: return p
+        return None
+    def run(self, x):
+        for p in self.plugins: x = p.run(x)
+        return x
+h = Host()
+h.add(Add("inc")); h.add(Mul())
+print(h.run(4), h.last.name, h.find("inc").version, h.find("zz"))
+print(sorted([(p.version, p.name) for p in h.plugins], reverse=True), {p.name: p for p in h.plugins}["inc"])
+def best(ps: list[Plugin]) -> Plugin: return max(ps, key=lambda p: p.version)
+print(best(h.plugins).name)

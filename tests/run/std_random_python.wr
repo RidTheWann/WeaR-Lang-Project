@@ -1,0 +1,22 @@
+# A seed gives the numbers that it gives in python3.
+import random
+def show(r):
+    print([r.random() for _ in range(3)], [r.randint(1, 6) for _ in range(10)], r.getrandbits(5), r.getrandbits(32), r.getrandbits(50), r.randrange(10), r.randrange(5, 100, 7), r.randrange(100, 5, -7), r.randint(-10**12, 10**12), r.randint(0, 2**32), r.randint(0, 2**32 - 1), r.randint(0, 2**32 - 2))
+    xs = list(range(12)); r.shuffle(xs); print(xs, r.choice("abcdef"), r.choice([1, 2, 3]), r.sample(range(10), 4), r.sample(range(100), 5), r.sample(range(1000), 6), r.sample(range(80), 8), r.sample(["a", "b", "c"], 3), r.sample(["x", "y"], counts=[4, 9], k=5))
+    print(r.choices("abc", k=8), r.choices([1, 2, 3], weights=[1, 5, 2], k=8), r.choices([1, 2, 3], cum_weights=[1, 5, 12], k=4), r.uniform(-1, 1), r.uniform(10, 5), r.triangular(), r.triangular(1, 5, 2), r.triangular(1.0, 1.0, 1.0), r.randbytes(7), r.randbytes(0), r.randbytes(4))
+    # Some targets differ in the last digit of exp and log.
+    print([round(x, 9) for x in [r.gauss(0, 1), r.gauss(10, 2), r.gauss(1, 1), r.normalvariate(0, 1), r.lognormvariate(0, 1), r.expovariate(2), r.gammavariate(2.5, 1), r.gammavariate(0.5, 2), r.gammavariate(1, 2), r.betavariate(1, 3), r.betavariate(0.5, 0.5), r.paretovariate(3), r.weibullvariate(1, 2), r.vonmisesvariate(1, 2), r.vonmisesvariate(1, 0)]])
+    print([r.binomialvariate(n, p) for n, p in [(1, 0.5), (10, 0.3), (10, 0.9), (100, 0.4), (1000, 0.7), (5, 0), (5, 1), (100000, 0.3)]])
+for s in [0, 1, 42, -7, 12345678901, 2**52]: show(random.Random(s))
+for s in [0.5, -1.5, 3.25, 1e300, 2.0, -2.0, 0.1, -1.0, 1e-300, 0.0]: show(random.Random(s))
+for s in ["abc", "", "héllo", "x" * 300]: show(random.Random(s))
+show(random.Random(b"xyz")); show(random.Random(True))
+random.seed(42)
+print(random.random(), random.randint(1, 100), random.choice(["a", "b"]), random.sample(range(50), 6), round(random.gauss(0, 1), 9), random.randbytes(3), round(random.normalvariate(), 9), random.choices("ab", k=3))
+st = random.getstate(); a = [random.random() for _ in range(3)], random.gauss(); random.setstate(st); print(a == ([random.random() for _ in range(3)], random.gauss()), st[0], len(st[1]))
+r = random.Random(5); print(sum(r.random() for _ in range(5000)))
+import statistics; print([round(x, 9) for x in statistics.NormalDist(3, 2).samples(3, seed=5)])
+def fails(f):
+    try: print(f())
+    except (ValueError, IndexError, TypeError) as e: print(type(e).__name__, e)
+fails(lambda: random.sample([1], 2)); fails(lambda: random.choice([1][1:])); fails(lambda: random.randint(5, 1)); fails(lambda: random.randrange(0)); fails(lambda: random.randrange(1, 5, 0)); fails(lambda: random.binomialvariate(5, 2)); fails(lambda: random.choices([1, 2], weights=[1])); fails(lambda: random.choices([1, 2], weights=[0, 0])); fails(lambda: random.sample([1, 2], counts=[1], k=1)); fails(lambda: random.gammavariate(0, 1))

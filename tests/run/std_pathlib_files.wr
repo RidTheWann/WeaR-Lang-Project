@@ -1,0 +1,60 @@
+from pathlib import Path
+import os, shutil
+
+d = Path("pd")
+if d.exists():
+    shutil.rmtree(d)
+d.mkdir()
+(d / "sub" / "deep").mkdir(parents=True)
+(d / "sub").mkdir(exist_ok=True)
+print((d / "a.txt").write_text("satu\ndua\n"), (d / "a.txt").read_text(), (d / "a.txt").stat().st_size)
+(d / "b.txt").touch()
+(d / "sub" / "c.txt").write_text("c")
+(d / "sub" / "deep" / "e.py").write_text("e")
+(d / ".h").write_text("h")
+print(d.is_dir(), d.is_file(), (d / "a.txt").is_file(), (d / "no").exists(), (d / "b.txt").stat().st_size)
+for p in sorted(d.iterdir()):
+    print(p, p.name, p.is_dir())
+for pat in ["*", "*.txt", "**/*.txt", "**", "**/", "*/", "sub/*", "sub/c.txt", "nope", "**/deep/**", "*/../*.txt", "s?b", "[ab].txt", "**/**/*.py", "../pd/*.txt"]:
+    print(pat, sorted(d.glob(pat)))
+print(sorted(d.rglob("*.txt")), sorted(d.rglob("*")), [str(p) for p in sorted(d.rglob("e.*"))])
+os.chdir("pd")
+print(sorted(Path(".").glob("*")), sorted(Path().iterdir()), sorted(Path().rglob("*.py")))
+os.chdir("..")
+with (d / "a.txt").open() as f:
+    for line in f:
+        print(line.rstrip())
+with (d / "a.txt").open("a") as f:
+    f.write("tiga\n")
+print((d / "a.txt").read_text().splitlines())
+with open(d / "a.txt", encoding="utf-8") as f:
+    print(f.read().count("\n"))
+q = (d / "a.txt").rename(d / "z.txt")
+print(q, q.exists(), (d / "a.txt").exists())
+print((d / "z.txt").replace(d / "b.txt"), (d / "b.txt").read_text().split())
+def bad(f):
+    try:
+        f()
+        print("ok")
+    except OSError as e:
+        print(type(e).__name__, e)
+bad(lambda: d.mkdir())
+bad(lambda: (d / "x" / "y").mkdir())
+bad(lambda: (d / "x").unlink())
+bad(lambda: (d / "x").unlink(missing_ok=True))
+bad(lambda: d.rmdir())
+bad(lambda: (d / "x").read_text())
+bad(lambda: d.read_text())
+bad(lambda: sorted((d / "x").iterdir()))
+bad(lambda: (d / "b.txt").touch(exist_ok=False))
+bad(lambda: (d / "b.txt").mkdir(exist_ok=True))
+bad(lambda: (d / "x").stat())
+bad(lambda: (d / "x").rename("y"))
+print(Path.cwd() == Path(os.getcwd()), Path("~/x").expanduser() == Path.home() / "x", Path("a/../b").resolve() == Path.cwd().resolve() / "b", Path("a").absolute() == Path.cwd() / "a")
+(d / "link").symlink_to("b.txt")
+print((d / "link").is_symlink(), (d / "link").readlink(), (d / "link").resolve() == (d / "b.txt").resolve(), (d / "link").samefile(d / "b.txt"))
+(d / "link").unlink()
+for top, dirs, files in d.walk():
+    print(top, sorted(dirs), sorted(files))
+shutil.rmtree(d)
+print(d.exists())

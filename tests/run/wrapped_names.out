@@ -1,0 +1,13 @@
+slow 8 slow
+slow slow 10
+deco 2
+w
+2 ab
+('p', 4) ab
+physics 0.5
+['physics', 'call step'] ['go'] 4 2 step go physics
+['physics', 'call step']
+slow ab ['slow', 'slow', 'ab'] go
+(true, false)
+ab deco ab
+('<lambda>', 'r', '<lambda>', 'outer.<locals>.<lambda>', 'outer.<locals>.r')

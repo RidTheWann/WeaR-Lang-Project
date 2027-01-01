@@ -1,0 +1,4 @@
+# strict: a variable has one type
+n = "5"
+n = int(n)   # error: `n` is `str`; cannot assign a value of type `int`
+print(n + 1)

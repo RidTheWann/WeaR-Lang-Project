@@ -1,0 +1,34 @@
+# An iterator class whose elements may be none: only StopIteration is its end.
+class Cursor[T]:
+    items: list[T]
+    at: int = 0
+
+    def __iter__(self) -> Cursor[T]: return self
+    def __next__(self) -> T:
+        if self.at == len(self.items):
+            raise StopIteration
+        self.at += 1
+        return self.items[self.at - 1]
+
+def odd(x: int) -> int?:
+    return x if x % 2 == 1 else none
+
+c = Cursor([odd(i) for i in range(4)])
+print(next(c), next(c))
+print([x for x in c], next(c, 9))
+for i, x in enumerate(Cursor([odd(2), odd(3)])):
+    print(i, x)
+print(list(Cursor(["a", "b"])), next(Cursor([5])), sum(Cursor([1, 2])))
+try:
+    next(c)
+except StopIteration:
+    print("end")
+
+# This one returns none at the end.
+class Down:
+    n: int = 2
+    def __next__(self) -> int?:
+        self.n -= 1
+        return self.n if self.n >= 0 else none
+
+print([x for x in Down()], next(Down()))

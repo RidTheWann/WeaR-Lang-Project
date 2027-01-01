@@ -1,0 +1,13 @@
+# Functions of a list or a dict that are called with lists of arguments.
+def call(f, *args, **kw): return f(*args, **kw)
+def shout(text, times=2): return (text.upper() + "!") * times
+def hello(who="world"): return f"hello {who}"
+R = [hello, shout]
+print(call(R[0]), call(R[0], "bob"), call(R[1], "hi", times=3))
+def f2(**kw): return g2(**kw)
+def g2(times=1): return times
+d = {}
+print(f2(times=3)); d[(3,)] = "x"; print(d, (3,) in d, (3,) == (3,), {(1,), (2,)})
+T = {"hello": hello, "shout": shout, "add": lambda *xs: sum(xs)}
+def by_name(name, *args): return T[name](*args)
+print(by_name("hello"), by_name("hello", "bob"), by_name("add", 1, 2, 3), by_name("shout", "a", 1))

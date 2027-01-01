@@ -1,0 +1,11 @@
+# A decorator with `f = d(f)` in a loop does not give back the function that it got.
+def compose_deco(*ds):
+    def deco(f):
+        for d in reversed(ds): f = d(f)
+        return f
+    return deco
+def plus(fn): return lambda x: fn(x) + 1
+def times(fn): return lambda x: fn(x) * 10
+@compose_deco(plus, times)
+def idn(x): return x
+print(idn(3))

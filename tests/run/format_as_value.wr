@@ -1,0 +1,8 @@
+# "{:02}".format as a function: in map, in a list, in a dict
+print(list(map("{:02}".format, [1, 2, 11])))
+show = "{}: {:.1f}".format
+print(show("a", 2), show(3, 4.25))
+print(", ".join(map("<{0}|{0}>".format, ["x", "y"])))
+print([f(5) for f in ["{:b}".format, "{:>4}".format, "{{{}}}".format]])
+fmts = {"pct": "{:.0%}".format, "money": "${:,.2f}".format}
+print(fmts["pct"](0.25), fmts["money"](1234.5), "{} {}".format(1, "b"))

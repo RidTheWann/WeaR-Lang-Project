@@ -1,0 +1,5 @@
+struct S:
+    x: int = 0
+class A(S): pass  # error: `S` is not a class
+class B(int): pass   # error: a class cannot inherit from `int`
+print(A(), B())

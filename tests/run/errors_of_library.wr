@@ -1,0 +1,67 @@
+# Errors of the library that a `try` waits for: chr, ord, shifts, slices with step 0, set.remove, math.
+import math
+def t(f):
+    try: print(f())
+    except Exception as e: print(type(e).__name__, e, repr(e))
+def n(x): return x
+def char(n):
+    try: return chr(n)
+    except (ValueError, OverflowError): return "?"
+print(char(65), char(-1), char(0x110000))
+def code(s):
+    try: return ord(s)
+    except TypeError as e: return str(e)
+print(code("a"), code(""), code("ab"), code("é"))
+def shift(a, b):
+    try: return a << b, a >> b
+    except ValueError as e: return str(e)
+print(shift(5, 1), shift(1, -1))
+def every(xs, n):
+    try: return xs[::n]
+    except ValueError as e: return str(e)
+print(every([1, 2, 3], 2), every([1, 2, 3], 0), every("abc", 0), every(b"ab", 0))
+def steps(n):
+    try: return list(range(0, 5, n))
+    except ValueError as e: return str(e)
+print(steps(2), steps(0))
+def drop(s, x):
+    try: s.remove(x)
+    except KeyError as e: return f"missing {e}"
+    return sorted(s)
+print(drop({1, 2}, 2), drop({1, 2}, 3), drop({"a"}, "b"), drop({(1, 2)}, (2, 1)))
+t(lambda: 0.0 ** -1)
+t(lambda: n(0.0) ** -2.5)
+t(lambda: 0 ** -1)
+t(lambda: 10.0 ** 400)
+t(lambda: 2.0 ** -1)
+t(lambda: pow(0.0, -1))
+for f in (math.sqrt, math.log, math.log2, math.log10, math.log1p, math.exp, math.expm1, math.asin, math.acos, math.acosh, math.atanh, math.sin, math.sinh, math.cosh, math.gamma, math.lgamma):
+    for x in (-1.0, 0.0, 1.0, 1000.0, math.inf):
+        try: r = f(x); print("nan" if r != r else round(r, 6), end=" ")
+        except ValueError as e: print(e, end=" ")
+        except OverflowError as e: print("Over:", e, end=" ")
+    print()
+t(lambda: math.pow(0, -1)); t(lambda: math.pow(-8, 0.5)); t(lambda: math.pow(10, 400)); t(lambda: math.log(2, 1)); t(lambda: math.log(-2, 10)); t(lambda: math.fmod(1, 0)); t(lambda: math.remainder(1, 0)); t(lambda: math.ldexp(1.0, 5000))
+t(lambda: math.floor(math.nan)); t(lambda: math.ceil(math.inf)); t(lambda: int(-math.inf)); t(lambda: int(math.nan)); t(lambda: round(math.inf)); t(lambda: math.trunc(2.7))
+def num(s):
+    try: return int(float(s))
+    except ValueError: return "bad"
+    except OverflowError: return "big"
+print(num("3.7"), num("x"), num("nan"), num("inf"))
+xs = [1]
+try: xs[5] = 2
+except IndexError as e: print(e)
+try: del xs[5]
+except IndexError as e: print(e)
+try: xs[5] += 2
+except IndexError as e: print(e)
+try: xs.pop(5)
+except IndexError as e: print(e)
+d = {1: 2, 2: 3}
+try:
+    for k in d: del d[k]
+except RuntimeError as e: print(e)
+s = {1, 2}
+try:
+    for k in s: s.add(k + 10)
+except RuntimeError as e: print(e)

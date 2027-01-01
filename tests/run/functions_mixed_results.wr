@@ -1,0 +1,14 @@
+# Closures of one dict that give a number, or a number or a text.
+def bank_account(balance):
+    def deposit(x):
+        nonlocal balance
+        balance += x
+        return balance
+    def withdraw(x):
+        nonlocal balance
+        if x > balance: return "insufficient funds"
+        balance -= x
+        return balance
+    return {"deposit": deposit, "withdraw": withdraw}
+acc = bank_account(100)
+print(acc["deposit"](50)); print(acc["withdraw"](500)); print(acc["withdraw"](30))

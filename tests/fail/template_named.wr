@@ -1,0 +1,3 @@
+from string import Template
+t = Template("$a")
+print(t.substitute(a=1, b="x"), t.get_identifiers(a=1))  # error: `get_identifiers` has no parameter `a`

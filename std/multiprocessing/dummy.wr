@@ -1,0 +1,3 @@
+# `multiprocessing.dummy.Pool` is `multiprocessing.pool.ThreadPool`: a program has one thread.
+
+from multiprocessing.pool import ThreadPool as Pool

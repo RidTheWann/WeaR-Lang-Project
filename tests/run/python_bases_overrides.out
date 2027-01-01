@@ -1,0 +1,13 @@
+Both.run Left.run Right.run Base.run 9 left 2 left!
+Both.run Left.run Right.run Base.run 11 lower lower! 6
+Base base 2 Base.run false false
+Left left 4 Left.run Base.run true false
+Right base 7 Right.run Base.run false true
+Both left 9 Both.run Left.run Right.run Base.run true true
+Lower lower 11 Both.run Left.run Right.run Base.run true true
+['base!', 'left!', 'lower!'] [1, 4, 5] 23
+40 81
+a left Both.run Left.run Right.run Base.run
+b 6
+Left.run Right.run Base.run Right.run Base.run Base.run
+true true false

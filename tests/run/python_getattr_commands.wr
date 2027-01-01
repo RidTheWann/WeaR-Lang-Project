@@ -1,0 +1,54 @@
+class VM:
+    def __init__(self):
+        self.stack = []
+        self.regs = {"a": 0}
+    def run(self, code):
+        for line in code.splitlines():
+            op, *args = line.split()
+            method = getattr(self, "op_" + op, None)
+            if method is None:
+                print("unknown", op)
+                continue
+            try:
+                if method(*args) == "stop":
+                    print("stopped")
+                    break
+            except TypeError as e:
+                print(e)
+    def op_push(self, *values):
+        for v in values: self.stack.append(int(v))
+    def op_add(self):
+        self.stack.append(self.stack.pop() + self.stack.pop())
+    def op_set(self, r, v="0"):
+        self.regs[r] = int(v)
+    def op_show(self, r):
+        print(self.stack, self.regs[r])
+    def op_mix(self, r, a, b):
+        print(r, a, b)
+    def op_halt(self):
+        return "stop"
+VM().run("push 1 2 3\nadd\nset a 5\nshow a\nset a\nshow a\njump\nshow\nmix 1\nmix 1 2\nmix\nadd 1\nset\nset 1 2 3\nhalt\nshow a")
+class Shell:
+    def cmd(self, line):
+        name, *rest = line.split()
+        return getattr(self, f"do_{name}", self.unknown)(*rest)
+    def do_add(self, a, b): return int(a) + int(b)
+    def do_neg(self, a): return -int(a)
+    def unknown(self, *args): return len(args)
+s = Shell()
+print(s.cmd("add 1 2"), s.cmd("neg 5"), s.cmd("what 1 2 3"))
+class Robot:
+    def __init__(self): self.x = 0
+    def do(self, name, n):
+        handler = getattr(self, "cmd_" + name, None)
+        if handler:
+            r = handler(n)
+            print(name, r)
+        else:
+            print("?", name)
+    def cmd_move(self, n): self.x += n
+    def cmd_where(self, n): return f"at {self.x}"
+r = Robot()
+r.do("move", 3)
+r.do("where", 0)
+r.do("fly", 0)

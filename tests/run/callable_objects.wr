@@ -1,0 +1,50 @@
+# Objects with __call__ where a function is expected
+from typing import Callable, Optional
+from dataclasses import dataclass
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1.5
+    def __call__(self) -> float:
+        return self.now
+class Cache:
+    def __init__(self, clock: Callable[[], float]) -> None:
+        self.clock = clock
+    def age(self, t: float) -> float: return self.clock() - t
+fake = FakeClock()
+c = Cache(fake)
+print(c.clock(), c.age(0.5))
+fake.now = 3.0
+print(c.clock(), Cache(lambda: 2.0).clock())
+Strategy = Callable[[int, int], int]
+class Times:
+    def __init__(self, k: int): self.k = k
+    def __call__(self, a: int, b: int, c: int = 1) -> int: return (a + b + c) * self.k
+class Base:
+    def __call__(self, x: int) -> int: return x
+class Sub(Base):
+    def __call__(self, x: int) -> int: return x + 100
+def run(s: Strategy) -> int: return s(1, 2)
+def add(a: int, b: int) -> int: return a + b
+print(run(Times(2)), run(add), run(max), run(lambda a, b: a * b))
+def each(xs: list[int], f: Callable[[int], int]) -> list[int]: return [f(x) for x in xs]
+print(each([1, 2], Sub()), each([1, 2], Base()))
+b: Base = Sub()
+print(each([5], b))
+def maybe(f: Optional[Callable[[int], int]] = None) -> int: return f(1) if f else 0
+print(maybe(Sub()), maybe(), maybe(None))
+@dataclass
+class Handler:
+    name: str
+    action: Callable[[str], str]
+class Upper:
+    def __call__(self, s): return s.upper()
+hs = [Handler("a", Upper()), Handler("b", str.lower), Handler("c", lambda s: s + "!")]
+print([h.action("Xy") for h in hs])
+def make(n: int) -> Callable[[int, int], int]:
+    if n > 1: return Times(n)
+    return add
+print(make(1)(2, 3), make(2)(2, 3))
+handlers: dict[str, Callable[[int], int]] = {"s": Sub(), "b": Base()}
+handlers["l"] = lambda x: -x
+handlers["n"] = Sub()
+print([h(1) for h in handlers.values()], list(map(Sub(), [1, 2])), sorted([3, 1, 2], key=Sub()))

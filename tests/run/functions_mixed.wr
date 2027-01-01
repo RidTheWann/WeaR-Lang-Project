@@ -1,0 +1,46 @@
+# Decorators, lambdas with options, partial and tables of functions in one program
+import functools
+# local decorated functions, recursion, mutual recursion, closures as defaults
+def traced(f):
+    depth = [0]
+    @functools.wraps(f)
+    def w(*args):
+        print("." * depth[0] + f.__name__, *args)
+        depth[0] += 1
+        try: return f(*args)
+        finally: depth[0] -= 1
+    return w
+@traced
+def is_even(n): return True if n == 0 else is_odd(n - 1)
+@traced
+def is_odd(n): return False if n == 0 else is_even(n - 1)
+print(is_even(3))
+def outer(xs, key=lambda x: x, *, rev=False):
+    @traced
+    def go(lo, hi): return [] if lo >= hi else [key(xs[lo])] + go(lo + 1, hi)
+    r = go(0, len(xs))
+    return r[::-1] if rev else r
+print(outer([1, 2]), outer(["a", "b"], key=str.upper, rev=True))
+def apply_n(f, n, x): return x if n == 0 else apply_n(f, n - 1, f(x))
+print(apply_n(lambda s: s + "!", 3, "a"), apply_n(lambda v: v * 2, 4, 1.5), apply_n(functools.partial(max, 3), 2, 1))
+memo = {}
+def cached(key=lambda *a: a):
+    def deco(f):
+        @functools.wraps(f)
+        def w(*a):
+            k = key(*a)
+            if k not in memo: memo[k] = f(*a)
+            return memo[k]
+        return w
+    return deco
+@cached(key=lambda a, b: a + b)
+def slow(a, b): print("slow", a, b); return a * b
+print(slow(2, 3), slow(3, 2), slow(1, 1), len(memo))
+def methods(cls_name, **fs): return {n: functools.partial(f, cls_name) for n, f in fs.items()}
+ms = methods("X", hi=lambda me: "hi " + me, add=lambda me, a, b=1: (me, a + b))
+print(ms["hi"](), ms["add"](1), ms["add"](1, b=5))
+sort_by = lambda *ks: lambda rows: sorted(rows, key=lambda r: tuple(r[k] for k in ks))
+print(sort_by("b", "a")([{"a": 2, "b": 1}, {"a": 1, "b": 1}, {"a": 0, "b": 2}]))
+def g(a, b=[], *args, c=None, d={}, **kw): b.append(a); d[a] = len(b); return b, args, c, d, kw
+print(g(1)); print(g(2, c=3, e=4)); print(g(3, [0], 9, 8, d={}))
+print(g.__name__, traced.__name__, is_even.__name__, slow.__name__, (lambda: 0).__name__)

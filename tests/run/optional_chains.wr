@@ -1,0 +1,34 @@
+# weak, narrowing, chains
+class Node:
+    name: str
+    parent: weak Node? = none
+    kids: list[Node] = []
+    def add(self, k: Node) -> Node:
+        k.parent = self
+        self.kids.append(k)
+        return self
+    def path(self) -> str:
+        p = self.parent
+        return (p.path() + "/" if p is not none else "") + self.name
+root = Node("r").add(Node("a").add(Node("b"))).add(Node("c"))
+print(root.kids[0].kids[0].path(), root.kids[1].parent!.name, root.parent?.name ?? "top")
+def f(x: int?, y: str?) -> str:
+    if x is none or y is none: return "missing"
+    return y * x
+print(f(2, "ab"), f(none, "a"), f(1, none))
+def g(x: int?) -> int:
+    while x is none:
+        x = 5
+    return x + 1
+print(g(none), g(1))
+xs: list[int?] = [1, none, 3]
+print(sum([x ?? 0 for x in xs]), [x for x in xs if x is not none], xs)
+tot = 0
+for x in xs:
+    if x is none: continue
+    tot += x
+print(tot)
+d: dict[str, list[int]] = {}
+o = d.get("k")
+print(o is none, d.get("k", [9]))
+t = (1, ("a", [2, 3]))

@@ -1,0 +1,48 @@
+# Generators that are still open when `run` ends are closed there, on every target.
+import asyncio
+
+async def gen(name):
+    try:
+        yield 1
+        yield 2
+    finally:
+        print(name, "closing")
+        await asyncio.sleep(0)
+        print(name, "closed")
+
+async def take(g):
+    async for x in g:
+        print("got", x)
+        break
+
+async def parameter():
+    await take(gen("a"))
+    print("parameter ends")
+
+async def variable():
+    g = gen("b")
+    print(await anext(g))
+    print("variable ends")
+
+async def failing():
+    g = gen("c")
+    print(await anext(g))
+    raise ValueError("failed")
+
+async def busy():
+    g = gen("d")
+    async def reads():
+        async for x in g:
+            print("d", x)
+            await asyncio.sleep(10)
+    t = asyncio.create_task(reads())
+    await asyncio.sleep(0)
+    print("busy ends", t.done())
+
+asyncio.run(variable())
+try:
+    asyncio.run(failing())
+except ValueError as e:
+    print(e)
+asyncio.run(busy())
+print("end")

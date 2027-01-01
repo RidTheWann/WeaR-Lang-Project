@@ -1,0 +1,87 @@
+# `case Config.LIMIT:` and other values with dots, `case True` for mixed values.
+import math, json, sys
+from enum import Enum, IntEnum
+class K:
+    MAX = 10
+    NAME = "ka"
+    PI = 3.5
+    NOTHING = None
+class Sub(K):
+    pass
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+class Level(IntEnum):
+    LOW = 1
+    HIGH = 2
+def f(x):
+    match x:
+        case K.MAX: return "max"
+        case K.NAME: return "name"
+        case K.PI | math.pi: return "pi"
+        case Sub.MAX: return "never"
+        case _: return "other"
+print([f(x) for x in (10, 11)], f("ka"), f("kb"), f(3.5), f(math.pi), f(10.0))
+def typed(x: int) -> str:
+    match x:
+        case K.MAX: return "max"
+        case 11: return "eleven"
+        case Level.LOW: return "low"
+        case Level.HIGH if x > 1: return "high"
+        case _: return "other"
+print([typed(i) for i in (10, 11, 1, 2, 3)])
+def opt(x: int | None):
+    match x:
+        case None: return "none"
+        case K.MAX: return "max"
+        case n: return f"n{n}"
+print(opt(None), opt(10), opt(3))
+def mixed(v):
+    match v:
+        case K.MAX: return "max"
+        case K.NAME: return "name"
+        case math.inf: return "inf"
+        case True: return "yes"
+        case False: return "no"
+        case 1: return "one"
+        case 0: return "zero"
+        case [K.MAX, *rest]: return f"list {rest}"
+        case {"k": K.NAME, "v": x}: return f"dict {x}"
+        case _: return "other"
+for v in [10, "ka", True, False, 1, 0, 1.0, 0.0, 10.0, [10, 1, "a"], [11], {"k": "ka", "v": 3}, {"k": "x", "v": 3}, None, float("inf")]: print(v, mixed(v))
+for v in json.loads("[true, 1, 0, 1.0, false]"): print(v, mixed(v))
+class Game:
+    START = (0, 0)
+    def __init__(self, limit): self.limit = limit
+    def at(self, n):
+        match n:
+            case self.limit: return "limit"
+            case Game.START: return "start"
+            case _: return "free"
+    def place(self, p):
+        match p:
+            case Game.START: return "start"
+            case (self.limit, y): return f"edge {y}"
+            case (x, y): return f"{x},{y}"
+g = Game(4)
+print(g.at(4), g.at(5), g.place((0, 0)), g.place((4, 2)), g.place((1, 2)))
+def color(c):
+    match c:
+        case Color.RED: return "r"
+        case Color.BLUE: return "b"
+print(color(Color.RED), color(Color.BLUE))
+def nested(p):
+    def inner(x):
+        match x:
+            case p.limit: return True
+            case _: return False
+    return [inner(i) for i in (3, 4)]
+print(nested(g))
+for a in [Color.RED, 1, "x"]:
+    match a:
+        case Color.RED: print("red")
+        case K.MAX | Level.LOW: print("low")
+        case _: print("?")
+match sys.maxsize:
+    case sys.maxsize: print("max int")
+    case _: print("no")

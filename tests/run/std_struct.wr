@@ -1,0 +1,61 @@
+import struct, io
+from struct import pack, unpack, calcsize
+HEADER = "<IHH4s?"
+POINT = struct.Struct("!hd")
+def show(b): print(b.hex(" "))
+show(struct.pack("<IHH4s?", 70000, 1, 65535, b"RIFF", True))
+print(struct.unpack(HEADER, struct.pack(HEADER, 70000, 1, 65535, b"RIFF", True)))
+a, b, c, d, e = unpack(HEADER, pack(HEADER, 1, 2, 3, b"ab", False))
+print(a + b, c, d, e, calcsize(HEADER), calcsize("bhl0q"), struct.calcsize(">3x2s5p"))
+show(POINT.pack(-5, 2.5)); print(POINT.unpack(POINT.pack(-5, 2.5)), POINT.size, POINT.format, POINT)
+for c in "bBhHiIlLqQ":
+    pass
+print(struct.unpack("<bBhHiIqQ", struct.pack("<bBhHiIqQ", -128, 255, -32768, 65535, -2**31, 2**32-1, -2**40, 2**45)))
+print(struct.unpack(">bBhHiIqQ", struct.pack(">bBhHiIqQ", 127, 0, 32767, 1, 2**31-1, 0, 2**40, 0)))
+for x in [0.0, -0.0, 1.0, -1.5, 0.1, 3.14159, 1e-45, 1e-40, 3.4e38, float("inf"), float("-inf"), float("nan"), 65504.0, 5.96e-8, 1e-8, 2.0**-14, 1/3, 1.0009765, 1.00048828125, 1.00146484375, 5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 16777217.0]:
+    for f in ["d", ">d", "<d"]:
+        show(struct.pack(f, x)); 
+    print(struct.unpack("<d", struct.pack("<d", x)), struct.unpack(">d", struct.pack(">d", x))[0])
+    if abs(x) < 3.5e38 or x != x or x in (float("inf"), float("-inf")):
+        show(struct.pack("<f", x)); print(struct.unpack("<f", struct.pack("<f", x))[0], struct.unpack(">f", struct.pack(">f", x))[0])
+    if abs(x) < 65510 or x != x or x in (float("inf"), float("-inf")):
+        show(struct.pack("<e", x)); print(struct.unpack("!e", struct.pack("!e", x))[0])
+def fails(f):
+    try: f()
+    except struct.error as e: print("error:", e)
+    except OverflowError as e: print("overflow:", e)
+fails(lambda: struct.pack("<B", 256)); fails(lambda: struct.pack("<b", -129)); fails(lambda: struct.pack("<H", -1)); fails(lambda: struct.pack("<i", 2**31)); fails(lambda: struct.pack("<I", 2**32)); fails(lambda: struct.pack("<Q", -1))
+fails(lambda: struct.pack("<f", 1e40)); fails(lambda: struct.pack("<e", 1e10)); fails(lambda: struct.pack("<c", b"ab")); fails(lambda: struct.pack("<II", 1)); fails(lambda: struct.pack("<I", 1, 2)); fails(lambda: struct.pack("<I", 1.5))
+fails(lambda: struct.unpack("<I", b"abc")); fails(lambda: struct.unpack_from("<I", b"abcdef", 4)); fails(lambda: struct.unpack_from("<I", b"abcdef", -3)); fails(lambda: struct.unpack_from("<I", b"abcdef", -10)); fails(lambda: list(struct.iter_unpack("<I", b"abcde")))
+buf = bytearray(8)
+struct.pack_into("<HH", buf, 2, 258, 772); print(buf); struct.pack_into(">H", buf, -2, 1); print(buf)
+fails(lambda: struct.pack_into("<I", buf, 6, 5)); fails(lambda: struct.pack_into("<I", buf, -20, 5))
+print(struct.unpack_from("<H", buf, 2), struct.unpack_from("<H", buf), struct.unpack_from("<HH", buf, offset=2), struct.unpack("<5s3s", b"abcdefgh"), struct.pack("5p", b"abcdefgh"), struct.unpack("5p", b"\x03abcd"), struct.pack("<3x"), struct.unpack("0s", b""))
+print([x for x in struct.iter_unpack("<HB", bytes(range(9)))], [v for (v,) in struct.iter_unpack(">H", b"\x00\x01\x00\x02")])
+xs = [1, 2, 3, 4]
+data = struct.pack(f"<{len(xs)}I", *xs); print(data, struct.unpack(f"<{len(xs)}I", data), list(struct.unpack("<%dI" % len(xs), data)), sum(struct.unpack("<" + "I" * len(xs), data)))
+fl = [0.5, 1.5]
+print(struct.unpack(f"{len(fl)}d", struct.pack(f"{len(fl)}d", *fl)), struct.pack("<2h", *(5, 6)), struct.pack("<Hd", *(5, 6.5)), struct.pack("<3B", 1, *[2, 3]))
+print(struct.pack("@ i h", 1, 2), struct.pack("bhl", 1, 2, 3), struct.pack("<?", 5), struct.unpack("<??", b"\x00\x05"), struct.pack(b"<H", 5), struct.pack("cc", b"a", b"b"), struct.unpack("2c", b"ab"))
+class Record:
+    FMT = "<I8sf"
+    def __init__(self, n, name, v): self.n, self.name, self.v = n, name, v
+    def save(self): return struct.pack(self.FMT, self.n, self.name.encode(), self.v)
+    @classmethod
+    def load(cls, data):
+        n, name, v = struct.unpack(cls.FMT, data)
+        return cls(n, name.rstrip(b"\0").decode(), v)
+r = Record.load(Record(7, "budi", 0.25).save()); print(r.n, r.name, r.v)
+f = io.BytesIO()
+for i in range(3): f.write(struct.pack("<Id", i, i / 2))
+f.seek(0)
+while True:
+    chunk = f.read(struct.calcsize("<Id"))
+    if not chunk: break
+    i, v = struct.unpack("<Id", chunk); print(i, v)
+class Reader:
+    def __init__(self, data): self.data, self.pos = data, 0; self.head = struct.Struct("<HH")
+    def u16(self):
+        (v,) = struct.unpack_from("<H", self.data, self.pos); self.pos += 2; return v
+    def both(self): return self.head.unpack(self.data[:4])
+rd = Reader(b"\x01\x02\x03\x04"); print(rd.u16(), rd.u16(), rd.both())

@@ -1,0 +1,28 @@
+# Letters, digits and upper and lower case of all scripts
+import zlib
+
+print("straße ŉ ﬁn ΐ ẖ".upper(), "ΣΊΣΥΦΟΣ ΌΣ, Σ. ΑΣ1".lower(), "İSTANBUL".lower().encode(), "ıiİI".upper(), "ıiİI".swapcase())
+print("ǆungla ǅ Ǆ ﬁne ßa o'neil ǰ".title(), "ǆ".capitalize(), "ßeta".capitalize(), "ÇA VA".capitalize(), "éCOLE à".title())
+print("Straße".casefold() == "STRASSE".casefold(), "ΣΑΣ".casefold() == "σας".casefold(), "Ꭰꭰ ﬃ ŉ İ ı ẞ".casefold().encode())
+print("ß".islower(), "ẞ".isupper(), "ǅ".istitle(), "ǅ".isupper(), "ǅ".islower(), "ª".islower(), "Ⓐ".isupper(), "ⓐ".isalpha(), "ĸ".islower(), "ʰ".islower(), "中".islower(), "中".isalpha())
+print("ǅa Ǆb".istitle(), "Ȼⱥ ⱦȾ".swapcase(), "Ⅷ ⅷ".swapcase(), "𐐨𐐀".swapcase(), "ⴀ Ა ა".upper(), "Ა".lower(), "Ꭰ ꭰ".swapcase())
+print([ch.isalpha() for ch in "aªµʰͅⅧ²٣中𝐀ः़"], [ch.isdigit() for ch in "1²٣Ⅷ½①一𝟗"], [ch.isnumeric() for ch in "1²٣Ⅷ½①一𝟗"], [ch.isdecimal() for ch in "1²٣Ⅷ½①一𝟗"])
+print([s.isidentifier() for s in ["naïve", "变量", "x٣", "٣x", "℘", "a·b", "a²", "ͺ", "_", "é1", "e\u0301", "\u0301e"]], "Ünï_9".isidentifier())
+print("ÀÉ Ω".isupper(), "àé1ω".islower(), "Àé Ωm".istitle(), "ⅷ".islower(), "٣".isupper())
+print(repr("\u0600\u06dd\u070f\u08e2\U000110bd\U00013430 \u0900 é ﬁ"), "\u0600".isprintable(), "é".isprintable())
+
+# Every character on its own; the sums stand for the results of Python.
+def flags(ch: str) -> str:
+    return "".join(["1" if f else "0" for f in (ch.isupper(), ch.islower(), ch.istitle(), ch.isalpha(), ch.isalnum(), ch.isdecimal(), ch.isdigit(), ch.isnumeric(), ch.isspace(), ch.isidentifier(), ("a" + ch).isidentifier())])
+
+def show(first: int, last: int) -> None:
+    kinds: list[str] = []
+    cases: list[str] = []
+    for c in range(first, last):
+        ch = chr(c)
+        kinds.append(flags(ch))
+        cases.append(f"{ch.upper()} {ch.lower()} {ch.title()} {ch.casefold()}")
+    print(f"{first:05x}", f"{zlib.crc32(''.join(kinds).encode()):08x}", f"{zlib.crc32('|'.join(cases).encode()):08x}")
+
+for start in [0, 0x400, 0x800, 0x1000, 0x1400, 0x1C00, 0x2000, 0x2400, 0x2C00, 0x3000, 0xA400, 0xAB00, 0xF900, 0xFC00, 0x10000, 0x10400, 0x10C00, 0x11000, 0x11800, 0x16800, 0x16E00, 0x1D400, 0x1E800, 0x1F000]:
+    show(start, start + 0x400)

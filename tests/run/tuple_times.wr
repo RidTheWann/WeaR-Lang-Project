@@ -1,0 +1,20 @@
+# `(0,) * n` with a computed n: a tuple whose length only the running program knows.
+def f(n): return (1, 2) * n
+print(f(2), f(0), f(1))
+n = 2
+print((0,) * n, n * (0,), ("a", 1) * n, () * n)
+class Poly:
+    def __init__(self, cs):
+        self.cs = cs
+    def pad(self, n):
+        return Poly((0,) * n + self.cs)
+print(Poly((1, 2)).pad(2).cs)
+class P2:
+    def __init__(self, *cs): self.cs = cs
+    def shift(self, n): return P2(*((0,) * n + self.cs))
+    def __str__(self): return f"P{self.cs}"
+print(P2(1, 2).shift(2), P2(1, 2).shift(0))
+def grow(cs, n):
+    if n == 0: return tuple(cs)
+    return grow((0,) * n + tuple(cs), n - 1)
+print(grow((1, 2), 3))

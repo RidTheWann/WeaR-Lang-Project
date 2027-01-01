@@ -1,0 +1,132 @@
+# Names that Python programs expect; `os` has the same things and more.
+
+import _host
+
+# argv[0] is the program itself.
+argv: list[str] = [_host.program()] + __args()
+executable = _host.program()
+maxsize = 9223372036854775807 if not __is_js() else 9007199254740991
+byteorder = "little"
+const maxunicode = 1114111
+
+# "linux", "win32", "darwin" or "browser"
+platform = {"Windows": "win32"}.get(_host.uname(0), _host.uname(0).lower())
+
+struct _Version:
+    major: int
+    minor: int
+    micro: int
+    releaselevel: str
+    serial: int
+
+    def __tuple__(self): return (self.major, self.minor, self.micro, self.releaselevel, self.serial)
+
+# The version of Python whose rules WeaR follows.
+version_info = _Version(3, 13, 0, "final", 0)
+version = "3.13.0 (WeaR 2)"
+const hexversion = 0x030D00F0
+
+struct _FloatInfo:
+    max: float
+    max_exp: int
+    max_10_exp: int
+    min: float
+    min_exp: int
+    min_10_exp: int
+    dig: int
+    mant_dig: int
+    epsilon: float
+    radix: int
+    rounds: int
+    def __repr__(self) -> str: return f"sys.float_info(max={self.max}, max_exp={self.max_exp}, max_10_exp={self.max_10_exp}, min={self.min}, min_exp={self.min_exp}, min_10_exp={self.min_10_exp}, dig={self.dig}, mant_dig={self.mant_dig}, epsilon={self.epsilon}, radix={self.radix}, rounds={self.rounds})"
+float_info = _FloatInfo(1.7976931348623157e308, 1024, 308, 2.2250738585072014e-308, -1021, -307, 15, 53, 2.220446049250313e-16, 2, 1)
+
+def getdefaultencoding() -> str: return "utf-8"
+def getfilesystemencoding() -> str: return "utf-8"
+# Equal texts are equal without it.
+def intern(text: str) -> str: return text
+
+# Ends the program unless somebody catches the SystemExit. `exit("text")` reports an error, as in Python.
+def exit(code = none): raise SystemExit(code)
+
+# Recursion is limited by the stack only.
+def setrecursionlimit(limit: int): pass
+def getrecursionlimit() -> int: return 1000000
+
+class _Input:
+    # The next line with its line break; "" at the end of the input.
+    def readline(self, size: int = -1) -> str:
+        line = __input_line(true) ?? ""
+        if size < 0 or len(line) <= size:
+            return line
+        __put_back(line[size:])
+        return line[:size]
+    def readlines(self) -> list[str]: return [line for line in self]
+    def read(self, size: int = -1) -> str:
+        if size < 0:
+            return "".join(self.readlines())
+        var out = ""
+        while len(out) < size:
+            line = self.readline(size - len(out))
+            if line == "":
+                break
+            out += line
+        return out
+    def __next__(self) -> str?: return __input_line(true)
+    def isatty(self) -> bool: return _host.is_terminal(0)
+    def fileno(self) -> int: return 0
+
+class _Output:
+    _fd: int
+    # Where the text goes after `sys.stdout = StringIO()`.
+    _other: fn(str)? = none
+    # The program put something else in its place: `print` does not lead here now.
+    _replaced: bool = false
+    def write(self, text: str) -> int:
+        other = self._other
+        if other is not none:
+            other(text)
+        elif self._fd == 2:
+            eprint(text, end="")
+        elif self._replaced:
+            __put_out(text)
+        else:
+            print(text, end="")
+        return len(text)
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+    def flush(self): _host.flush()
+    def isatty(self) -> bool: return _host.is_terminal(self._fd)
+    def fileno(self) -> int: return self._fd
+
+# What a function takes that writes to any object with a method `write`.
+struct TextIO:
+    write: fn(str)
+    flush: fn()
+    @static
+    def __from__(v) -> TextIO:
+        if v is TextIO: return v
+        else:
+            flush = () => {
+                if __has_method(v, "flush"): v.flush()
+            }
+            return TextIO((text: str) => { v.write(text) }, flush)
+
+stdin = _Input()
+const __stdout__ = _Output(1)
+var stdout = __stdout__
+stderr = _Output(2)
+
+# `sys.stdout = out`
+def _set_stdout(out):
+    global stdout
+    if out is _Output:
+        stdout = out
+    else:
+        stdout = _Output(1, (text: str) => { out.write(text) })
+    now = stdout
+    __stdout__._replaced = now is not __stdout__
+    __redirected.clear()
+    if now is not __stdout__:
+        __redirected.append((text: str) => { now.write(text) })

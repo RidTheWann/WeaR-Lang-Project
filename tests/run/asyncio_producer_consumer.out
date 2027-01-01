@@ -1,0 +1,17 @@
+produced item-0 (size 1)
+consumed item-0
+produced item-1 (size 1)
+consumed item-1
+produced item-2 (size 1)
+consumed item-2
+produced item-3 (size 1)
+consumed item-3
+produced item-4 (size 1)
+consumed item-4
+total 5
+n = 5
+[1, 4, 9, 16, 25, 36]
+[true, true]
+empty
+true false
+full

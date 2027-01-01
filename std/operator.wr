@@ -1,0 +1,72 @@
+# Operators as functions, as in Python: `reduce(mul, xs)`, `map(neg, xs)`. `itemgetter(1)`,
+# `attrgetter("name")` and `methodcaller("strip")` are part of the language: they become lambdas.
+def add(a, b): return a + b
+def sub(a, b): return a - b
+def mul(a, b): return a * b
+def truediv(a, b): return a / b
+def floordiv(a, b): return a div b
+def mod(a, b): return a % b
+def pow(a, b): return a ** b
+def neg(a): return -a
+def pos(a): return a
+def abs(a): return -a if a < 0 else a
+def eq(a, b) -> bool: return a == b
+def ne(a, b) -> bool: return a != b
+def lt(a, b) -> bool: return a < b
+def le(a, b) -> bool: return a <= b
+def gt(a, b) -> bool: return a > b
+def ge(a, b) -> bool: return a >= b
+def and_(a, b): return a & b
+def or_(a, b): return a | b
+def xor(a, b): return a ^ b
+def invert(a): return ~a
+def lshift(a, b): return a << b
+def rshift(a, b): return a >> b
+def not_(a) -> bool: return not a
+def truth(a) -> bool: return bool(a)
+def concat(a, b): return a + b
+def contains(a, b) -> bool: return b in a
+def getitem(a, i): return a[i]
+def setitem(a, i, x): a[i] = x
+def delitem(a, i): del a[i]
+def is_(a, b) -> bool:
+    if b is none:
+        return a is none
+    else:
+        return a is b
+def is_not(a, b) -> bool: return not is_(a, b)
+def index(a: int) -> int: return a
+def inv(a): return ~a
+def countOf(a, b) -> int: return sum([1 for x in a if x == b])
+def indexOf(a, b) -> int:
+    for i, x in enumerate(a):
+        if x == b:
+            return i
+    raise ValueError("sequence.index(x): x not in sequence")
+def length_hint(a, default: int = 0) -> int: return len(a)
+# The value of `a += b`: a list changes, a number does not.
+def iadd(a, b):
+    var x = a
+    x += b
+    return x
+def isub(a, b):
+    var x = a
+    x -= b
+    return x
+def imul(a, b):
+    var x = a
+    x *= b
+    return x
+def iand(a, b):
+    var x = a
+    x &= b
+    return x
+def ior(a, b):
+    var x = a
+    x |= b
+    return x
+def ixor(a, b):
+    var x = a
+    x ^= b
+    return x
+def iconcat(a, b): return iadd(a, b)

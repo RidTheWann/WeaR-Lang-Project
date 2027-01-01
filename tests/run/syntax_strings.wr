@@ -1,0 +1,14 @@
+print("double", 'single')
+print("""triple "quotes" inside""")
+print("""two
+lines""")
+print('''it's''')
+print("a\tb\\c\"d\'e")
+print("line1\nline2")
+print("\x41\u00e9\U0001F600\u{1F680}\u{e9}")
+print(r"raw \n stays", r'\d+')
+print("joined " "by " 'being adjacent')
+print("a\
+b")
+print(len("\0"), ord("\a"), ord("\b"), ord("\f"), ord("\v"), ord("\r"))
+print("tab|\t|")

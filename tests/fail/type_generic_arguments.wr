@@ -1,0 +1,5 @@
+class Box[T]:
+    item: T
+b: Box[int, str] = Box(1) # error: takes 1 type argument, found 2
+c: Box[int] = Box("a")    # error: argument `item` of `Box` must be `int`, not `str`
+d: list[int, int] = []    # error: `list` takes 1 type argument, found 2

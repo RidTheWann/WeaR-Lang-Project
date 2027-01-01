@@ -1,0 +1,27 @@
+import pprint
+class Own:
+    def __init__(self, n): self.n = n
+    def __repr__(self): return "Own<%d>" % self.n
+pprint.pprint({"k": [Own(1)], "l": [Own(i) for i in range(12)]})
+pprint.pprint("a" * 100)
+pprint.pprint(["a" * 100, "b c " * 30])
+pprint.pprint({"text": "line one\nline two\n" * 4, "e": "é日本" * 20})
+pprint.pprint([1.5, -0.0, 1e100, float("inf")], width=5)
+pprint.pprint([None, True, False])
+pprint.pprint({True: 1, False: 0})
+pprint.pprint({1: {2: {3: {4: 5}}}}, depth=2)
+pprint.pprint([[[[1]]]], depth=3)
+pprint.pp({"z": 1, "a": 2})
+print(pprint.pformat({"z": 1, "a": 2}), pprint.saferepr({"z": 1, "a": "q"}))
+class S:
+    def __init__(self): self.t = ""
+    def write(self, s): self.t += s
+s = S()
+pprint.pprint([1, 2], stream=s)
+pprint.PrettyPrinter(stream=s, indent=4, width=20).pprint({"a": [1, 2, 3], "b": "x" * 10})
+print(s.t)
+for bad in [lambda: pprint.pformat(1, indent=-1), lambda: pprint.pformat(1, width=0), lambda: pprint.pformat(1, depth=0)]:
+    try:
+        print(bad())
+    except ValueError as e:
+        print(e)

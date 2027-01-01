@@ -1,0 +1,14 @@
+# `__new__` of a base class keeps one object for every subclass.
+class Singleton:
+    _instances = {}
+    def __new__(cls, *args, **kwargs):
+        if cls not in cls._instances:
+            cls._instances[cls] = super().__new__(cls)
+        return cls._instances[cls]
+class Db(Singleton):
+    def __init__(self, url="x"): self.url = url
+class Cache2(Singleton):
+    def __init__(self):
+        super().__init__()
+        self.data = {}
+print(Db("a") is Db("b"), Db("c").url, Cache2() is Cache2(), Cache2().data, type(Cache2()).__name__)

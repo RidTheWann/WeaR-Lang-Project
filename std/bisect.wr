@@ -1,0 +1,53 @@
+# Search in sorted lists.
+
+def _end(size: int, lo: int, hi: int?) -> int:
+    if lo < 0:
+        raise ValueError("lo must be non-negative")
+    return size if hi is none or hi == -1 else hi
+
+# First position whose element (or its key) is not smaller than x.
+def bisect_left(a, x, lo: int = 0, hi: int? = none, *, key = none) -> int:
+    xs = _seq(a)
+    var i = lo
+    var j = _end(len(xs), lo, hi)
+    while i < j:
+        mid = (i + j) >> 1
+        if _of(key, xs[mid]) < x:
+            i = mid + 1
+        else:
+            j = mid
+    return i
+
+# First position whose element (or its key) is larger than x.
+def bisect_right(a, x, lo: int = 0, hi: int? = none, *, key = none) -> int:
+    xs = _seq(a)
+    var i = lo
+    var j = _end(len(xs), lo, hi)
+    while i < j:
+        mid = (i + j) >> 1
+        if x < _of(key, xs[mid]):
+            j = mid
+        else:
+            i = mid + 1
+    return i
+
+# The place in a tuple must be known to the compiler, so a tuple becomes a list.
+def _seq(a):
+    if a is tuple:
+        return list(a)
+    else:
+        return a
+
+def _of(key, x):
+    if key is none:
+        return x
+    else:
+        return key(x)
+
+alias bisect = bisect_right
+
+def insort_left(a, x, lo: int = 0, hi: int? = none, *, key = none):
+    a.insert(bisect_left(a, _of(key, x), lo, hi, key=key), x)
+def insort_right(a, x, lo: int = 0, hi: int? = none, *, key = none):
+    a.insert(bisect_right(a, _of(key, x), lo, hi, key=key), x)
+alias insort = insort_right

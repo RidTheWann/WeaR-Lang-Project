@@ -1,0 +1,31 @@
+double = (x: int) => x * 2
+add = (a: int, b: int) => a + b
+hello = () => "hello"
+print(double(4), add(1, 2), hello())
+f: fn(int) -> int = lambda x: x + 1
+print(f(1))
+g: fn(int, int) -> bool = lambda a, b: a < b
+print(g(1, 2))
+h: fn(int) -> str = (n) => {
+    if n > 0 { return "positive" }
+    return "not positive"
+}
+print(h(1), h(0))
+ops: dict[str, fn(float, float) -> float] = {
+    "+": (a, b) => a + b,
+    "*": (a, b) => a * b,
+}
+print(ops["+"](2, 3), ops["*"](2, 3))
+for name, op in ops.items(): print(name, op(10, 4))
+print(sorted(["b", "C", "a"], key=s => s.lower()))
+print(((x: int) => x + 1)(5))
+def apply(f: fn(int) -> int, n: int) -> int: return f(n)
+print(apply(n => n * n, 7), apply(abs, -3), apply(double, 1))
+class Button:
+    on_click: fn(str)? = none
+    def click(self):
+        if self.on_click is not none: self.on_click("clicked")
+b = Button()
+b.click()
+b.on_click = msg => print("got", msg)
+b.click()

@@ -1,0 +1,14 @@
+# A function that gets too many or too few arguments from the library.
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import Pool, Process
+
+def one(x: int) -> int: return x
+def two(x: int, y: int) -> int: return x + y
+
+if __name__ == "__main__":
+    Process(target=one, args=(5, 6)).start()  # error: does not work here: `target` (`fn(int) -> int`) takes 1 argument, found 2
+    with Pool(2) as pool:
+        print(pool.map(two, [1, 2]))  # error: `func` (`fn(int, int) -> int`) takes 2 arguments, found 1
+        print(pool.apply(one, (1, 2)))  # error: takes 1 argument, found 2
+    with ProcessPoolExecutor(2) as ex:
+        print(ex.submit(two, 1).result())  # error: takes 2 arguments, found 1

@@ -1,0 +1,70 @@
+import asyncio
+from contextlib import aclosing
+
+class Lazy:
+    def __init__(self, v): self.v = v
+    async def _load(self):
+        await asyncio.sleep(0)
+        return self.v * 2
+    def __await__(self):
+        return self._load().__await__()
+
+class P:
+    @property
+    async def total(self):
+        await asyncio.sleep(0)
+        return 5
+    @staticmethod
+    async def make():
+        await asyncio.sleep(0)
+        return P()
+    @classmethod
+    async def create(cls, n):
+        await asyncio.sleep(0)
+        p = cls()
+        p.n = n
+        return p
+    n = 0
+
+async def g():
+    try:
+        yield 1
+        yield 2
+    except GeneratorExit:
+        print("exit seen")
+        raise
+
+async def f(): return 1
+
+def sync_wrap(fn):
+    def wrapper(*args):
+        print("before")
+        return fn(*args)
+    return wrapper
+
+@sync_wrap
+async def h(x):
+    await asyncio.sleep(0)
+    return x + 1
+
+async def main():
+    print(await Lazy(4))
+    print(await (await P.make()).total, (await P.create(7)).n)
+    async with aclosing(g()) as it:
+        async for x in it:
+            print(x)
+            break
+    c = f()
+    print(await c)
+    try:
+        print(await c)
+    except RuntimeError as e:
+        print(e)
+    print(await h(2))
+    it = aiter(g())
+    print(await anext(it), await anext(it), await anext(it, 9))
+    print(await asyncio.to_thread(lambda x: x * 2, 4))
+    t = asyncio.create_task(f())
+    await t
+    print(await t, await t)
+asyncio.run(main())

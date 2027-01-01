@@ -1,0 +1,50 @@
+# __del__ runs exactly when the last reference disappears.
+class Res:
+    name: str
+    def __del__(self): print("free", self.name)
+def scope():
+    a = Res("a")
+    b = a
+    print("in scope", b.name)
+scope()
+print("after scope")
+def replace():
+    x = Res("x1")
+    x = Res("x2")
+    print("replaced")
+    xs = [Res("l1"), Res("l2")]
+    xs.pop()
+    print("popped")
+    xs.clear()
+    print("cleared")
+replace()
+def temp() -> str: return Res("t").name + "!"
+print(temp())
+class Node:
+    name: str
+    parent: weak Node? = none
+    children: list[Node] = []
+    def add(self, child: Node):
+        child.parent = self
+        self.children.append(child)
+    def __del__(self): print("drop", self.name)
+def tree():
+    root = Node("root")
+    root.add(Node("leaf"))
+    leaf = root.children[0]
+    print(leaf.parent?.name, len(root.children))
+tree()
+def dangling() -> Node:
+    root = Node("r")
+    child = Node("c")
+    root.add(child)
+    return child
+def more():
+    orphan = dangling()
+    print(orphan.parent is none, orphan.name)
+    d = {"k": Res("d1")}
+    d["k"] = Res("d2")
+    del d["k"]
+    print("end of more")
+more()
+print("end")

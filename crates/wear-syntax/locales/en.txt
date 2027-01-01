@@ -1,0 +1,63 @@
+# Keyword table. Format:
+#
+#   canonical = word word? ...
+#
+# The first word is the preferred one (used when a file is translated into this language). A word
+# with `?` is soft: an ordinary identifier wherever the keyword reading does not fit. Words for
+# match, case, type, extern, export, extend, weak, struct, enum, global, nonlocal, with, yield, fn, div,
+# del, assert, pass, var, const and self are soft in every language. A new language needs one such file and a line in
+# src/dialect.rs.
+code = en
+name = English
+native = English
+
+[keywords]
+def = def function func
+return = return
+yield = yield
+async = async
+await = await
+if = if
+elif = elif
+else = else
+while = while
+for = for
+in = in
+break = break
+continue = continue
+pass = pass
+and = and
+or = or
+not = not
+true = true True
+false = false False
+none = none None null
+var = var let
+const = const
+class = class
+struct = struct
+enum = enum
+self = self
+import = import
+from = from
+as = as
+try = try
+except = except catch?
+finally = finally
+raise = raise throw?
+match = match
+case = case
+lambda = lambda
+is = is
+del = del
+assert = assert
+global = global
+extern = extern
+export = export
+extend = extend
+type = type
+weak = weak
+fn = fn
+div = div
+with = with
+nonlocal = nonlocal

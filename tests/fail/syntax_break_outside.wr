@@ -1,0 +1,5 @@
+for i in range(3): break
+break             # error: `break` outside a loop
+def f():
+    continue      # error: `continue` outside a loop
+f()

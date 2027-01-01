@@ -1,0 +1,40 @@
+# `next(it, default)`, `max(xs, default=...)` and `d.get(k, default)` with a default that may be none or of any type
+from typing import Optional, Callable
+import json
+row = json.loads('{"name": "Bob", "n": 3, "none": null, "xs": [1, 2]}')
+xs = [1, 2]
+def pick(it, d): return next(it, d)
+print(next(iter(xs), row["name"]), next(iter([0][:0]), row["xs"]), next((x for x in xs if x > 4), row["none"]))
+print(pick(iter(xs), row["n"]), pick((x for x in xs if x > 4), row["name"]))
+print(max([x for x in xs if x > 9], default=row["name"]), min(xs, default=row["name"]))
+names = {"Ann": "x"}
+print(names.get("Bob", row["n"]), names.get("Ann", row["n"]), names.get("Bob", row["xs"]))
+n = next(iter(xs), row["n"]) + 1
+print(n)
+best: int = max([x for x in xs if x > 9], default=row["n"])
+print(best + 1)
+class P:
+    def __init__(self, name): self.name = name
+def find(ps: list[P], name: str, default: Optional[P] = None) -> Optional[P]:
+    return next((p for p in ps if p.name == name), default)
+p = P("a")
+print(find([p], "a") is p, find([p], "b"), find([p], "b", p).name)
+def longest(ws: list[str], key: Optional[Callable] = None, default: Optional[str] = None):
+    return max(ws, key=key, default=default), min(ws, key=key, default=default), sorted(ws, key=key)
+print(longest(["bb", "a"]), longest(["bb", "a", "ccc"], len), longest([], len, "-"))
+def first(xs: list[int], default: Optional[int] = None) -> Optional[int]:
+    it = iter(xs)
+    return next(it, default)
+print(first([]), first([], 0), first([5]))
+def look(names, t): return names.get(t, t)
+for t in ["x", 2.5, "y"]:
+    if t != 2.5: print(look({"x": 5}, t))
+def first_big(xs, default=None):
+    return next((x for x in xs if x > 5), default)
+print(first_big([1, 2]), first_big([1, 7]), first_big([1], 0), first_big([1], "no"))
+def both(xs, key=None):
+    return sorted(xs, key=key), max(xs, key=key), min(xs, key=key, default=None)
+print(both([3, -4, 1]), both([3, -4, 1], abs))
+def keep(xs, pred=None):
+    return list(filter(pred, xs))
+print(keep([0, 1, 2]), keep([0, 1, 2], lambda x: x < 1))

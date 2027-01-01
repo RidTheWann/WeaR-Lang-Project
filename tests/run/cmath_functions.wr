@@ -1,0 +1,49 @@
+# Digits that every target has: results of the functions themselves may differ in the last one.
+import cmath
+from cmath import exp, pi, sqrt
+
+def show(z):
+    return f"{z.real:.9g} {z.imag:.9g}"
+
+points = [1 + 2j, -0.5 + 0.25j, 3j, -2 + 0j, complex(-2, -0.0), 1e-5 - 1e-6j, 0.8 + 0.1j, 12 - 7j]
+functions = {"sqrt": cmath.sqrt, "exp": cmath.exp, "log": lambda z: cmath.log(z), "log10": cmath.log10, "sin": cmath.sin, "cos": cmath.cos,
+    "tan": cmath.tan, "sinh": cmath.sinh, "cosh": cmath.cosh, "tanh": cmath.tanh, "asin": cmath.asin, "acos": cmath.acos, "atan": cmath.atan,
+    "asinh": cmath.asinh, "acosh": cmath.acosh, "atanh": cmath.atanh}
+for name, f in functions.items():
+    print(name, *[show(f(z)) for z in points], sep=" | ")
+
+inf = float("inf")
+nan = float("nan")
+for name, f in functions.items():
+    row = []
+    for z in [0j, complex(inf, 0), complex(-inf, 1), complex(0, inf), complex(nan, 0), complex(inf, nan), 1000 + 1j, 1 + 0j]:
+        try:
+            row.append(show(f(z)))
+        except ValueError as e:
+            row.append(str(e))
+        except OverflowError as e:
+            row.append(str(e))
+    print(name, *row, sep=" | ")
+
+r, phi = cmath.polar(-1 + 1j)
+print(f"{r:.9f} {phi:.9f} {cmath.phase(-1j):.9f} {cmath.phase(-1 + 0j):.9f}")
+print(show(cmath.rect(2, pi / 3)), cmath.rect(2, 0), show(cmath.rect(inf, 1)))
+print(cmath.isclose(1 + 1j, 1 + 1.0000000001j), cmath.isclose(1, 1.1), cmath.isclose(1j, 1.05j, rel_tol=0.1), cmath.isclose(0, 1e-10j, abs_tol=1e-9))
+print(cmath.isnan(complex(0, nan)), cmath.isinf(complex(inf, nan)), cmath.isfinite(1j), cmath.e, cmath.tau, cmath.inf, cmath.infj, cmath.nanj)
+print(show(cmath.log(8, 2)), show(cmath.log(1j, 1 + 1j)), sqrt(-1), sqrt(-4), show(exp(1j * pi)))
+
+# The discrete Fourier transform
+def fft(x):
+    n = len(x)
+    if n == 1:
+        return x
+    even = fft(x[0::2])
+    odd = fft(x[1::2])
+    turned = [exp(-2j * pi * k / n) * odd[k] for k in range(n // 2)]
+    return [even[k] + turned[k] for k in range(n // 2)] + [even[k] - turned[k] for k in range(n // 2)]
+print(*[f"{abs(v):.6f}" for v in fft([1 + 0j, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0])])
+
+def roots(a, b, c):
+    d = cmath.sqrt(b * b - 4 * a * c)
+    return (-b + d) / (2 * a), (-b - d) / (2 * a)
+print(roots(1, 2, 5), roots(1, -3, 2))

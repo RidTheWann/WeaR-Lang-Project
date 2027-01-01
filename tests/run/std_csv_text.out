@@ -1,0 +1,30 @@
+[['name', 'age', 'note'], ['Ana', '30', 'likes, commas'], ['Bo', '41', 'say "hi"'], ['Cy', '', '']]
+[{'a': '1', 'b': '2'}, {'a': '3', 'b': ''}]
+a,"b,c"
+"d""e","f
+g"
+1,2
+3,4
+true [] [['a', '']] [['multi\nline', 'x']]
+the quote opened in line 2 is not closed
+|The quick
+|brown fox
+|jumps over the
+|lazy dog, and
+|extraordinaril
+|y long words
+|are cut.
+a b
+c
+> x
+
+> y
+def f():
+    return 1
+
+x
+abc... abc
+item       | qty | price
+-----------+-----+------
+apple      |   3 |  1.25
+kiwi fruit |  12 |   0.5

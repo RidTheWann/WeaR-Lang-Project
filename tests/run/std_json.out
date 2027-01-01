@@ -1,0 +1,43 @@
+WeaR 3 0.5 1000 true true
+fast -2 3 3.25
+tab	 quote" slash/ back\ é 😀 � end 日本
+true false true true object list
+{'name': 'WeaR', 'version': 2, 'ratio': 0.5, 'big': 1000.0, 'ok': true, 'nothing': none, 'tags': ['fast', 'easy', [1, -2, 3.25]], 'nested': {'a': {'b': []}}, 'empty': {}, 'escapes': 'tab\t quote" slash/ back\\ é 😀 � end', 'unicode': '日本'}
+[
+  "fast",
+  "easy",
+  [
+    1,
+    -2,
+    3.25
+  ]
+]
+{
+    "a": {
+        "b": []
+    }
+}
+{"n":[1,2],"m":[]} [1.5,2] "a\"b\n\u0001é" true {"x":{"y":1.0}}
+true
+[{"name":"Ana","age":30},{"name":"Bo","age":41}]
+a {'b': []}
+['null', 'bool', 'int', 'float', 'string', 'list', 'object', 'float', 'float']
+invalid JSON at line 1, column 1: expected a value, found the end of the text
+invalid JSON at line 1, column 2: expected a field name in double quotes, found the end of the text
+invalid JSON at line 1, column 4: expected a value, found ']'
+invalid JSON at line 1, column 6: expected ':', found '1'
+invalid JSON at line 1, column 4: expected ',' or ']', found '2'
+invalid JSON at line 1, column 4: expected 'true', found the end of the text
+invalid JSON at line 1, column 2: a number cannot start with 0
+invalid JSON at line 1, column 5: the string is not closed
+invalid JSON at line 1, column 4: expected the end of the text, found 'x'
+invalid JSON at line 2, column 3: expected a value, found '.'
+invalid JSON at line 1, column 3: expected an escape such as \n or \u0041, found 'q'
+invalid JSON at line 1, column 4: expected 'null', found the end of the text
+invalid JSON at line 1, column 2: expected a digit, found the end of the text
+invalid JSON at line 1, column 3: expected a digit, found the end of the text
+invalid JSON at line 1, column 6: expected four hexadecimal digits, found 'g'
+JSON int is not a string
+'nope'
+list index out of range
+invalid JSON at line 1, column 513: nested too deeply
