@@ -1104,9 +1104,13 @@ impl Parser<'_> {
         let mut out = vec![];
         while self.pair(b.0) != Some(self.pos) {
             if self.at(Op::StarStar) {
-                self.error(self.span(), "the rest of a dict cannot be taken by a pattern", "sisa sebuah dict tidak bisa diambil oleh pola");
-                self.help("the pattern ignores other keys anyway", "kunci lain memang diabaikan oleh polanya");
-                return Err(Reported);
+                let rest = self.rest_pattern(false)?;
+                out.push((Expr { kind: ExprKind::None, span: rest.span }, rest));
+                self.eat(Op::Comma);
+                if self.pair(b.0) != Some(self.pos) {
+                    return self.fail(self.span(), "`**name` must be the last part of the pattern", "`**nama` harus menjadi bagian terakhir pola");
+                }
+                break;
             }
             if !matches!(self.tok().kind, Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Op(Op::Minus)) && !matches!(self.tok().kw(), Some(Kw::True | Kw::False)) {
                 return self.expected("a key: a number or a text", "kunci: angka atau teks");

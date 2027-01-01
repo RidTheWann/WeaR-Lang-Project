@@ -1,0 +1,9 @@
+3 x y z q
+red a 3 b blue
+db x ['port', 'user'] {'port': 1, 'user': 'u'}
+type q
+number 3 {'a': 1, 'b': [2]}
+other {'type': 3}
+other {}
+{'c': 3, 'new': 5} {'a': 1, 'c': 3} {'b': 4, 'z': 1} {}
+(1, {'l': 2}) (0, {})

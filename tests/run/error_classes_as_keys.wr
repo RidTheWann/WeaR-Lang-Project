@@ -1,0 +1,24 @@
+# Dicts with classes of errors as keys.
+STATUS = {ValueError: 400, KeyError: 404, PermissionError: 403}
+class AppError(Exception): pass
+TEXT = {AppError: "app", ValueError: "value", type(None): "none"}
+def status(e):
+    return STATUS.get(type(e), 500)
+print(status(KeyError("x")), status(OSError("y")), status(ValueError()))
+def text(e):
+    if type(e) in TEXT: return TEXT[type(e)]
+    return "other"
+print(text(AppError("x")), text(ValueError("x")), text(KeyError("x")))
+class Api:
+    codes = {KeyError: 404, ZeroDivisionError: 500}
+    def run(self, f):
+        try: return f()
+        except Exception as e: return self.codes.get(type(e), 1), str(e)
+api = Api()
+print(api.run(lambda: {}["a"]), api.run(lambda: 1 // 0), api.run(lambda: int("z")))
+CODES = {ValueError: 400, KeyError: 404}
+def code_of(e):
+    for k, v in CODES.items():
+        if isinstance(e, k): return v
+    return 500
+print(code_of(KeyError("x")), code_of(OSError("y")))

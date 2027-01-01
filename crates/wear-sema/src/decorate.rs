@@ -2338,6 +2338,14 @@ impl Pass<'_> {
             }
         }
         c.fields.retain(|f| f.ty.as_ref().is_none_or(|t| !is_type(t, "KW_ONLY")));
+        // `case Token("num", n)`: fields that are no arguments by position have none here, those of any type do.
+        let positions = c.fields.iter().any(|f| &*f.name.name == "__match_args__") || c.consts.iter().any(|k| &*k.0.name == "__match_args__");
+        if !positions && all.iter().any(|f| f.named || !f.init || f.ty.is_none()) {
+            let names: Vec<_> = all.iter().filter(|f| f.init && !f.named).map(|f| Expr { kind: ExprKind::Str(f.name.name.clone()), span: at }).collect();
+            if !names.is_empty() {
+                c.consts.push((ident("__match_args__", at), None, Expr { kind: ExprKind::Tuple(names), span: at }));
+            }
+        }
         let has = |c: &ClassDef, n: &str| c.methods.iter().any(|m| &*m.name.name == n);
         let this = match c.generics.is_empty() {
             true => named_type(&c.name.name, at),
