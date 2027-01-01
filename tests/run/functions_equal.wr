@@ -1,0 +1,16 @@
+# Functions and classes are equal to themselves.
+class A: pass
+class B: pass
+def f(): return 1
+def g(): return 2
+k = A
+print(k is A, k == A, k is B, type(A()) is A)
+d = {f: 1, g: 2}
+print(d[f], d[g], f in d)
+def key(c): return c
+m = {}
+m[key(A)] = 1
+m[key(B)] = 2
+print(m[A], m[key(B)], len(m), key(A) in m)
+x = {"a": A, "n": 1}
+print(m[x["a"]])

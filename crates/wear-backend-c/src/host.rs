@@ -490,14 +490,15 @@ impl Host<'_> {
             );
         }
         let mut seen = crate::bits::BitSet::default();
-        let (mut compared, mut named, mut numbered) = (false, false, false);
+        let (mut compared, mut named, mut numbered, mut sorted) = (false, false, false, false);
         for f in &self.p().funcs {
             walk::each_expr(Node::Block(&f.body), &mut |e| match &e.kind {
                 ExprKind::FuncRef(g) => {
                     seen.insert(g.0 as usize);
                 }
-                ExprKind::Builtin(Builtin::SameFn, _) => compared = true,
+                ExprKind::Builtin(Builtin::SameFn | Builtin::HashFn, _) => compared = true,
                 ExprKind::Builtin(Builtin::FnName, _) => named = true,
+                ExprKind::Builtin(Builtin::FnIsClass, _) => sorted = true,
                 ExprKind::Builtin(Builtin::FnId | Builtin::FnOf, _) => numbered = true,
                 _ => {}
             });
@@ -522,6 +523,18 @@ impl Host<'_> {
                 if f.ret == TypeTable::UNIT { "" } else { "return " }
             );
         }
+        if compared || named || sorted {
+            self.wrapped_functions(out);
+        }
+        if sorted {
+            out.push_str("static bool wr_fn_is_class(const wr_closure *c) {\n  c = wr_fn_base(c);\n");
+            for (i, f) in self.p().funcs.iter().enumerate().filter(|(_, f)| f.origin.as_ref().is_some_and(|o| o.name.starts_with("class "))) {
+                if let Some(test) = Self::is_function(f, i, &seen) {
+                    let _ = writeln!(out, "  if ({test}) return true;");
+                }
+            }
+            out.push_str("  return false;\n}\n");
+        }
         if compared {
             self.same_function(&seen, out);
         }
@@ -543,7 +556,7 @@ impl Host<'_> {
 
     fn function_names(&self, named: &crate::bits::BitSet, out: &mut String) {
         let name = |s: &str| format!("(wr_str *)&{}_s", self.u.lits.borrow_mut().string(&Rc::from(s)));
-        out.push_str("static wr_str *wr_fn_name(const wr_closure *c) {\n");
+        out.push_str("static wr_str *wr_fn_name(const wr_closure *c) {\n  c = wr_fn_base(c);\n");
         for (i, f) in self.p().funcs.iter().enumerate() {
             if let (Some(called), Some(test)) = (&f.called, Self::is_function(f, i, named)) {
                 let _ = writeln!(out, "  if ({test}) return {};", name(called));
@@ -587,12 +600,21 @@ impl Host<'_> {
         found || inner.into_iter().any(|g| !seen.contains(&&*g.symbol) && self.reads_variables(g, seen))
     }
 
+    /// The function in a closure that only converts arguments and results
+    fn wrapped_functions(&self, out: &mut String) {
+        out.push_str("static const wr_closure *wr_fn_base(const wr_closure *c) {\n");
+        let wrappers = self.p().funcs.iter().filter(|f| f.is_closure && f.origin.as_ref().is_some_and(|o| o.name == wear_ir::WRAPPER));
+        let tests: Vec<String> = wrappers.map(|f| format!("  if (c->drop == V_{0}_drop) return wr_fn_base(((const V_{0} *)c)->c0);\n", f.symbol)).collect();
+        out.push_str(&tests.concat());
+        out.push_str("  return c;\n}\n");
+    }
+
     /// Compares two function values. Closures for the same function or method have the same number.
     fn same_function(&self, named: &crate::bits::BitSet, out: &mut String) {
         let mut origins: Vec<&Origin> = vec![];
         out.push_str("static int wr_fn_origin(const wr_closure *c, const void **object) {\n");
         for (i, f) in self.p().funcs.iter().enumerate() {
-            let Some(o) = &f.origin else { continue };
+            let Some(o) = f.origin.as_ref().filter(|o| o.name != wear_ir::WRAPPER) else { continue };
             let s = &f.symbol;
             let Some(test) = Self::is_function(f, i, named) else { continue };
             let n = origins.iter().position(|x| *x == o).unwrap_or_else(|| {
@@ -605,9 +627,17 @@ impl Host<'_> {
         out.push_str(
             "  return 0;\n}\nstatic bool wr_fn_same(const wr_closure *a, const wr_closure *b) {\n  \
              const void *x = NULL, *y = NULL;\n  \
+             a = wr_fn_base(a);\n  \
+             b = wr_fn_base(b);\n  \
              if (a == b) return true;\n  \
              int n = wr_fn_origin(a, &x);\n  \
-             return n && n == wr_fn_origin(b, &y) && x == y;\n}\n",
+             return n && n == wr_fn_origin(b, &y) && x == y;\n}\n\
+             static int64_t wr_fn_hash(const wr_closure *a) {\n  \
+             a = wr_fn_base(a);\n  \
+             const void *x = a;\n  \
+             int n = wr_fn_origin(a, &x);\n  \
+             if (n && x == a) x = NULL;\n  \
+             return wr_hash_combine(n, wr_hash_i64((int64_t)(uintptr_t)x));\n}\n",
         );
     }
 

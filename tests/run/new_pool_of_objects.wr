@@ -1,0 +1,17 @@
+# `__new__` with a pool, `__init__` runs every time.
+class Conn:
+    _pool = {}
+    def __new__(cls, host, port=80):
+        key = (host, port)
+        if key not in cls._pool:
+            obj = object.__new__(cls)
+            obj.calls = 0
+            cls._pool[key] = obj
+        return cls._pool[key]
+    def __init__(self, host, port=80):
+        self.host = host
+        self.port = port
+        self.calls += 1
+    def __repr__(self): return f"Conn({self.host}:{self.port} x{self.calls})"
+c = Conn("a"); d = Conn("a"); e = Conn("b", port=8080)
+print(c, d, e, c is d, c is e, len(Conn._pool))

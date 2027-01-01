@@ -1,0 +1,3 @@
+['idle', 'running', 'done']
+true true false
+['done', 'idle']

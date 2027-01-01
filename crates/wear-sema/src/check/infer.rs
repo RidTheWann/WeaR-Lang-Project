@@ -1470,7 +1470,7 @@ impl<'a> Checker<'a> {
             }
             TyK::NoneT => op != Op::Lt,
             TyK::Unit => matches!(op, Op::Str | Op::Repr),
-            TyK::Func(..) => matches!(op, Op::Str | Op::Repr | Op::Eq),
+            TyK::Func(..) => matches!(op, Op::Str | Op::Repr | Op::Eq | Op::Hash),
             TyK::Ptr | TyK::JsVal | TyK::Named(..) => matches!(op, Op::Str | Op::Repr),
             TyK::Weak(c) => {
                 let o = self.t.optional(c);

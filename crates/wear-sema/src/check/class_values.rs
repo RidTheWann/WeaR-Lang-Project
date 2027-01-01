@@ -50,8 +50,14 @@ impl<'a> Checker<'a> {
         std::iter::once(made).chain(below).filter_map(class).collect()
     }
 
+    /// A value of any kind can be the class `d`.
+    pub(super) fn any_class_value(&mut self, d: DeclId) -> bool {
+        self.asked_class_values = true;
+        self.class_values.contains(&d)
+    }
+
     /// `c` is the class `d`.
-    fn is_class_value(&mut self, c: &TExpr, d: DeclId, span: Span) -> TExpr {
+    pub(super) fn is_class_value(&mut self, c: &TExpr, d: DeclId, span: Span) -> TExpr {
         let name = str_lit(crate::inner_classes::last(&self.d.ty(d).name), span);
         if self.is_json(c.ty) {
             return self.method_call_typed(c.clone(), "__is_fn", vec![name], span);
@@ -114,6 +120,23 @@ impl<'a> Checker<'a> {
             None => self.lacks(&c, &name.name, span),
         };
         Some(self.choose(setup, reads, other, span))
+    }
+
+    /// `c.title = value` with a class in `c`: the program is read once more, and then the class does it, see `class_vars.rs`.
+    pub(super) fn sets_class_value(&mut self, c: &TExpr, name: &Ident, span: Span) -> bool {
+        if self.strict || self.cxr().env.is_std {
+            return false;
+        }
+        let all = self.classes_in(c);
+        let (have, rest): (Vec<DeclId>, Vec<DeclId>) = all.into_iter().partition(|d| self.source(*d, &name.name).is_some());
+        if have.is_empty() && rest.is_empty() {
+            return false;
+        }
+        let first = |d: &DeclId| !rest.iter().any(|b| b != d && self.d.is_a(*d, *b));
+        let new = rest.iter().filter(|d| first(d)).map(|d| self.d.ty(*d).name.clone());
+        let found = std::iter::once(name.name.clone()).chain(new).collect();
+        self.class_sets.insert(span, found);
+        true
     }
 
     /// `c.make(...)` with a class method or a static method. None: no class that `c` can be has one.

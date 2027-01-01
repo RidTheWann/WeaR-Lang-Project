@@ -312,8 +312,12 @@ impl<'a> Checker<'a> {
         let flow = std::mem::replace(self.flow(), now);
         let ty = self.t.func(params.clone(), ret);
         let origin = match &src {
+            // A closure that converts what the function gives
+            LamSrc::Method(v, n) if &**n == "__call__" && matches!(self.t.get(self.var_ty(*v)), TyK::Func(..)) => Some(wear_ir::WRAPPER.into()),
             LamSrc::Method(_, n) => Some(format!(".{n}")),
-            LamSrc::Name(e) => self.named_origin(e),
+            LamSrc::Name(e) | LamSrc::Any(super::things::AnyFn::Expr(e)) => self.named_origin(e),
+            LamSrc::Any(super::things::AnyFn::Value(_)) => Some(wear_ir::WRAPPER.into()),
+            LamSrc::Any(super::things::AnyFn::Method(_, n)) => Some(format!(".{n}")),
             _ => None,
         };
         let called = self.called_by(&src);

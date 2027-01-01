@@ -290,6 +290,12 @@ impl<'c, 'a> Fx<'c, 'a> {
             _ => f,
         };
         let origin = match &self.cx.p.funcs[func.0 as usize].origin {
+            Some(o) if &*o.name == wear_ir::WRAPPER => {
+                if !self.cx.compares_functions && !self.cx.names_functions {
+                    return f;
+                }
+                return Js::call(format!("{}({}, {object})", self.cx.rt("$wraps"), f.text), Kind::Pure);
+            }
             Some(o) if self.cx.compares_functions => o,
             _ => return f,
         };
@@ -1124,6 +1130,7 @@ impl<'c, 'a> Fx<'c, 'a> {
                 call(format!("{same}({}, {})", v[0].text, v[1].text), Kind::Pure)
             }
             FnName => rt!("$fnName", pure),
+            FnIsClass => rt!("$fnIsClass", pure),
             // Nothing here has other processes.
             FnId => Js::new("0", prec::ATOM, Kind::Pure),
             FnOf => Js::new("null", prec::ATOM, Kind::Pure),
@@ -1139,6 +1146,7 @@ impl<'c, 'a> Fx<'c, 'a> {
             HashFloat => rt!("$hashFloat", pure),
             HashStr => rt!("$hashText", pure),
             HashRef => rt!("$hashRef", pure),
+            HashFn => rt!("$hashFn", pure),
             RefId => rt!("$refId", pure),
             HashCombine => rt!("$hashCombine", pure),
 

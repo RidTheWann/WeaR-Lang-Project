@@ -580,6 +580,8 @@ pub struct Checker<'a> {
     pub error_values: bool,
     pub errors: errors::ErrorUse,
     pub loses_names: HashSet<Span>,
+    /// See [`crate::ClassSets`].
+    pub class_sets: crate::ClassSets,
     /// The types of functions with default values that are used as values, and those of the function values (parameters, or
     /// `None` for other places) that are called with a list of arguments.
     some_arity: Vec<Ty>,
@@ -831,6 +833,7 @@ impl<'a> Checker<'a> {
             error_values: false,
             errors: Default::default(),
             loses_names: HashSet::new(),
+            class_sets: HashMap::new(),
             some_arity: vec![],
             truths: HashSet::new(),
             unsure_counts: vec![],

@@ -1333,6 +1333,14 @@ class _Function(_Thing):
     def shown(self) -> str: return f"<function {self.name}>"
     def can_run(self) -> bool: return true
     def run(self, args: list[Json], names: dict[str, Json]) -> Json: return self.call(args, names)
+    # A class or a function is the same one wherever its name becomes a value.
+    def same(self, o: Json) -> bool:
+        match o:
+            case Other(x) if isinstance(x, _Function): return self.call == x.call
+            case Str(s): return __is_kind(self.call, s)
+            case _: return false
+    def is_same(self, o: Json) -> bool: return self.same(o)
+    def code(self) -> int: return hash(__fn_long_name(self.call)) if __fn_is_class(self.call) else hash(self.call)
 def __function(name: str, call: fn(list[Json], dict[str, Json]) -> Json) -> Json: return Json.Other(_Function(name, call))
 
 # The arguments of a call by the names of the parameters. `needed`: those without a default value, `named`: those that

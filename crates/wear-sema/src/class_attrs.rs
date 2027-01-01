@@ -9,6 +9,7 @@ use crate::scan::{child_blocks, each_child, mentions, pattern_names, stmt_exprs,
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::source::Span;
 
 /// `[]`, `{}`, `set()`, `deque()`
 pub fn is_place(e: &Expr) -> bool {
@@ -47,6 +48,12 @@ pub struct ClassAttrs {
     vars: HashMap<Name, Option<Name>>,
     /// `items = []`, `table = {}` without a type
     places: HashSet<(Name, Name)>,
+    /// `cls.title = name`, where `cls` is a class that is a value
+    sets: crate::ClassSets,
+    /// `hasattr(cls, "key")`: the name, the class if it is known, and the place
+    pub asked: Vec<(Name, Option<Name>, Span)>,
+    /// `hasattr(x, name)`
+    pub asks_any: bool,
 }
 
 /// `log = []` where a subclass has another `log`, or some method gives its object a list of its own: every
@@ -73,7 +80,7 @@ pub fn keep_places(l: &mut Loaded) {
 
 impl ClassAttrs {
     pub fn collect(l: &Loaded) -> Self {
-        let mut c = ClassAttrs::default();
+        let mut c = ClassAttrs { sets: l.class_sets.clone(), ..ClassAttrs::default() };
         let user = || l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body);
         for s in user() {
             if let StmtKind::Class(d) = &s.kind {
@@ -91,7 +98,7 @@ impl ClassAttrs {
                 c.places.extend(places.map(|f| (d.name.name.clone(), f.name.name.clone())));
             }
         }
-        if !c.has_any() {
+        if c.bases.is_empty() {
             return c;
         }
         for s in user() {
@@ -151,6 +158,20 @@ impl ClassAttrs {
     /// `Dog.count = 1`
     pub fn is_set_through(&self, class: &Name, attr: &Name) -> bool {
         self.assigned.contains(&(class.clone(), attr.clone()))
+    }
+
+    /// `cls.key = cls.__name__` in a method or `Dog.key = 1` where no class above says anything about `key`: the class and the
+    /// name, the class above first.
+    pub fn undeclared(&self) -> Vec<(Name, Name)> {
+        let related = |a: &Name, b: &Name| self.inherits(a, b) || self.inherits(b, a);
+        let known = |c: &Name, a: &Name| self.declared.iter().chain(&self.class_vars).any(|(d, n)| n == a && related(c, d));
+        let of_objects = |c: &Name, a: &Name| self.by_object.contains(a) || self.by_self.iter().any(|(d, n)| n == a && related(c, d));
+        let new = |(c, a): &&(Name, Name)| !a.starts_with("__") && !known(c, a) && !of_objects(c, a);
+        let all: Vec<&(Name, Name)> = self.assigned.iter().filter(new).collect();
+        let is_first = |c: &Name, a: &Name| !all.iter().any(|(d, n)| n == a && d != c && self.inherits(c, d));
+        let mut out: Vec<(Name, Name)> = all.iter().filter(|(c, a)| is_first(c, a)).map(|x| (*x).clone()).collect();
+        out.sort();
+        out
     }
 
     pub fn assigned_names(&self) -> HashSet<Name> {
@@ -293,7 +314,7 @@ impl ClassAttrs {
                     }
                     self.assigned.insert((c, name.name.clone()));
                 }
-                None if of_type(t).is_some() => {
+                None if of_type(t).is_some() || self.sets.contains_key(&t.span) => {
                     self.of_types.insert(name.name.clone());
                 }
                 None => {
@@ -315,6 +336,19 @@ impl ClassAttrs {
     }
 
     fn expr(&mut self, e: &Expr, class: Option<&Name>, cls: Option<&Name>) {
+        if let ExprKind::Call { callee, args } = &e.kind {
+            match (&callee.kind, &args[..]) {
+                (ExprKind::Name(f), [x, Arg { value: Expr { kind: ExprKind::Str(n), .. }, .. }]) if &**f == crate::reflect::HAS => {
+                    let of = match &x.value.kind {
+                        ExprKind::Name(n) if &**n == "self" => class.cloned(),
+                        _ => self.class_of(&x.value, class, cls),
+                    };
+                    self.asked.push((n.clone(), of, e.span));
+                }
+                (ExprKind::Name(f), _) => self.asks_any |= &**f == "hasattr",
+                _ => {}
+            }
+        }
         if let ExprKind::Attr { obj, name, .. } = &e.kind {
             if let Some(c) = self.class_of(obj, class, cls) {
                 self.used.insert((c, name.name.clone()));

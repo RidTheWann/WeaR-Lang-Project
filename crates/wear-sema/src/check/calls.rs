@@ -2548,6 +2548,15 @@ impl<'a> Checker<'a> {
             );
             return TExpr::error(span);
         }
+        let bare = args.iter().any(|a| a.name.is_some_and(|n| &*n.name == crate::own_new::BARE));
+        let args = match self.maker(d) {
+            Some(_) if bare => args.into_iter().filter(|a| a.name.is_none_or(|n| &*n.name != crate::own_new::BARE)).collect(),
+            Some(made) => match self.enum_lookup(ty, &made, args, span) {
+                Ok(x) => return x,
+                Err(args) => args,
+            },
+            None => args,
+        };
         // Even if the arguments are wrong the type is known.
         let failed = TExpr { ty, ..TExpr::error(span) };
         if let Some(f) = self.missing_method(d) {
@@ -2618,6 +2627,12 @@ impl<'a> Checker<'a> {
                 block(setup, TExpr::new(TK::Call(c, values), ty, span))
             }
         }
+    }
+
+    /// The method that makes the objects of this class, see `own_new.rs`.
+    fn maker(&self, d: DeclId) -> Option<String> {
+        let t = self.d.ty(d);
+        Some(crate::own_new::made_name(&t.name)).filter(|n| t.methods.contains_key(&**n))
     }
 
     /// Creates an object of a library class.

@@ -165,7 +165,7 @@ impl<'a> Cx<'a> {
             used: BTreeSet::new(),
             files: vec![p.funcs[p.main.0 as usize].span.file],
             bare_throws: p.funcs.iter().all(|f| f.export.is_none()),
-            compares_functions: uses(p, Builtin::SameFn),
+            compares_functions: uses(p, Builtin::SameFn) || uses(p, Builtin::HashFn) || uses(p, Builtin::FnIsClass),
             names_functions: uses(p, Builtin::FnName),
             prints: prints(p),
             class_names: false,

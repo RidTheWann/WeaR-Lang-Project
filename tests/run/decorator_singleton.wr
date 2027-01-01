@@ -1,0 +1,12 @@
+# A decorator that gives a function for the class.
+def singleton(cls):
+    instances = {}
+    def get(*args, **kw):
+        if cls not in instances:
+            instances[cls] = cls(*args, **kw)
+        return instances[cls]
+    return get
+@singleton
+class Db:
+    def __init__(self, url="x"): self.url = url
+print(Db("a") is Db("b"), Db().url)

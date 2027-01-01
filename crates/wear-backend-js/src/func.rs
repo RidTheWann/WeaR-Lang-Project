@@ -1599,7 +1599,7 @@ pub fn builtin_range(b: Builtin) -> Option<Range> {
         StrFind | StrRFind | DictNext | SetNext => (-1, COUNT),
         StrCmp => (-1, 1),
         StrOrd => (0, 0x10ffff),
-        HashInt | HashStr | HashFloat | HashRef | HashCombine => (0, u32::MAX as i128),
+        HashInt | HashStr | HashFloat | HashRef | HashFn | HashCombine => (0, u32::MAX as i128),
         Entropy => (-1, u32::MAX as i128),
         RefId => (1, 1 << 52),
         FnId => (0, 0),

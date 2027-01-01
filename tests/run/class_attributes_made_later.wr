@@ -1,0 +1,23 @@
+# Attributes that a class gets after its body.
+class Log:
+    lines: list
+    limit: int
+    @classmethod
+    def setup(cls, n):
+        cls.lines = []
+        cls.limit = n
+    @classmethod
+    def add(cls, s):
+        cls.lines.append(s)
+        if len(cls.lines) > cls.limit: cls.lines.pop(0)
+Log.setup(2)
+for s in "abc": Log.add(s)
+print(Log.lines, Log.limit)
+class Cfg: pass
+Cfg.width = 80
+Cfg.names = ["x"]
+Cfg.names.append("y")
+def area(h): return Cfg.width * h
+print(Cfg.width + 1, Cfg.names, area(2))
+cfg = Cfg()
+print(cfg.width)
