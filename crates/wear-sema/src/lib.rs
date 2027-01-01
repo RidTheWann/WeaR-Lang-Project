@@ -218,7 +218,7 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
         // Every round makes the program better or ends the search, as far as we know.
         rounds += 1;
         if rounds > MAX_ROUNDS {
-            break valid.take().ok_or(worst.unwrap_or_default());
+            break earlier(valid.take(), worst);
         }
         let mut wishes = Wishes { wrap_locals: wraps, grow, mix_variables, share, any_functions, named_params: named_params.clone(), any_parts: any_parts.clone(), error_values, ..Wishes::default() };
         wishes.placed = placed.clone();
@@ -294,8 +294,8 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
             if dropped.is_some() {
                 continue;
             }
-            if let Some(r) = valid.take() {
-                break Ok(r);
+            if valid.is_some() {
+                break earlier(valid.take(), worst);
             }
         }
         let failed = more.iter().any(Diag::is_error);
@@ -365,8 +365,13 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
                 plain_records = true;
                 continue;
             }
-            break valid.take().ok_or(worst.unwrap_or_default());
+            break earlier(valid.take(), worst);
         }
+    };
+    let result = match result {
+        // Not before: a program that is checked once more with what was learned may be half-done.
+        Ok((program, _)) if cfg!(debug_assertions) && wear_ir::verify::verify(&program).is_err() => Err(vec![inconsistent(&program)]),
+        r => r,
     };
     let shown = |mut ds: Vec<Diag>| {
         ds.iter_mut().for_each(rebind::plain_names);
@@ -385,6 +390,26 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
             Err(diags)
         }
     })
+}
+
+/// What an earlier round gave, if the later ones found nothing better. It was given up because something was missing.
+fn earlier(valid: Option<(Program, Vec<Diag>)>, worst: Option<Vec<Diag>>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+    match valid {
+        Some((program, _)) if wear_ir::verify::verify(&program).is_err() => {
+            Err(worst.filter(|w| w.iter().any(Diag::is_error)).unwrap_or_else(|| vec![inconsistent(&program)]))
+        }
+        Some(r) => Ok(r),
+        None => Err(worst.unwrap_or_default()),
+    }
+}
+
+fn inconsistent(program: &Program) -> Diag {
+    let list = wear_ir::verify::verify(program).err().unwrap_or_default().join("\n  ");
+    Diag::error(
+        Default::default(),
+        format!("internal compiler error: the generated code is inconsistent\n  {list}"),
+        format!("kesalahan internal kompilator: kode yang dihasilkan tidak konsisten\n  {list}"),
+    )
 }
 
 /// Reads the program once more with the `**kwargs` of functions inside others. The result: what there was before.
@@ -589,17 +614,6 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         diags.extend(late);
         if diags.iter().any(Diag::is_error) {
             return Err(diags);
-        }
-        if cfg!(debug_assertions) {
-            if let Err(errors) = wear_ir::verify::verify(&program) {
-                let list = errors.join("\n  ");
-                diags.push(Diag::error(
-                    Default::default(),
-                    format!("internal compiler error: the generated code is inconsistent\n  {list}"),
-                    format!("kesalahan internal kompilator: kode yang dihasilkan tidak konsisten\n  {list}"),
-                ));
-                return Err(diags);
-            }
         }
         c.judge_unsure_counts();
         wishes.loses_names.extend(&c.loses_names);
