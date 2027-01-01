@@ -303,7 +303,7 @@ impl<'a> Checker<'a> {
         }
         match self.t.get(to) {
             TyK::Func(..) => true,
-            TyK::Set(_) | TyK::Nom(..) => !self.is_json(to) && self.held_as(to).is_some(),
+            TyK::Set(_) | TyK::Nom(..) => !self.is_json(to) && self.readable_as(to).is_some(),
             _ => false,
         }
     }

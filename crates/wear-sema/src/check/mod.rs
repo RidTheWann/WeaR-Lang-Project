@@ -608,6 +608,8 @@ pub struct Checker<'a> {
     /// Places and types of `*args` and `**options` of local functions, see `is_rest`.
     rest_places: HashSet<Span>,
     rest_types: HashSet<Ty>,
+    /// Where the call in the body of a function as a value of any kind is being checked.
+    any_body_in: Option<usize>,
     /// A function inside another one needs the `**options` that the parser has dropped, see `ParseOptions::keep_names`.
     pub wants_names: bool,
     pub globals: Vec<GlobState>,
@@ -807,6 +809,7 @@ impl<'a> Checker<'a> {
             wants_callables: false,
             rest_places: HashSet::new(),
             rest_types: HashSet::new(),
+            any_body_in: None,
             wants_names: false,
             late_none: HashSet::new(),
             outside: vec![],

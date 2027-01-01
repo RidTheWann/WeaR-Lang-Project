@@ -147,9 +147,16 @@ impl<'a> Checker<'a> {
         all.into_iter().find(|h| self.is_class(*h) && (self.upcast_path(t, *h).is_some() || self.sideways(*h, t).is_some()))
     }
 
+    /// Like `held_as`. A function as a value of any kind may also take an object of a class that no such value has: that
+    /// fails only if somebody calls it.
+    pub(super) fn readable_as(&mut self, t: Ty) -> Option<Ty> {
+        let called = self.any_body_in == Some(self.cur) && self.is_class(t);
+        self.held_as(t).or_else(|| called.then(|| self.top(t)))
+    }
+
     /// The value in `j` as a `t`, or an error at run time.
     pub(super) fn thing_as(&mut self, j: TExpr, t: Ty, unfit: Unfit) -> Option<TExpr> {
-        let top = self.held_as(t)?;
+        let top = self.readable_as(t)?;
         let span = j.span;
         let owner = self.held_type(top)?;
         let get = self.static_method(owner, "__get__")?;
@@ -753,9 +760,22 @@ impl<'a> Checker<'a> {
         any
     }
 
+    /// The wrapper of a decorated function, or what makes it: `w`, `timer.add(add.raw)`
+    pub(super) fn keeps_type(&self, x: &TExpr) -> bool {
+        let keeps = |d: &wear_syntax::ast::FuncDef| crate::decls::has_mark(d, crate::decls::KEEPS_TYPES);
+        let var = |v: VarId| self.cxr().vars[v.ix()].def.is_some_and(keeps);
+        match &x.kind {
+            TK::Var(v) => var(*v),
+            TK::CallClosure(f, _) => matches!(f.kind, TK::Var(v) if var(v)),
+            TK::Call(i, _) => matches!(self.insts[i.ix()].kind, InstKind::Fn(f) if keeps(self.d.func(f).def)),
+            TK::Block(_, x) => self.keeps_type(x),
+            _ => false,
+        }
+    }
+
     /// `f = g = add`: the variable in between must not lose what only the function itself tells.
     pub(super) fn any_function_part(&mut self, x: TExpr) -> TExpr {
-        if !self.any_functions || self.cxr().env.is_std || !matches!(self.t.get(x.ty), TyK::Func(..)) {
+        if !self.any_functions || self.cxr().env.is_std || !matches!(self.t.get(x.ty), TyK::Func(..)) || self.keeps_type(&x) {
             return x;
         }
         let span = x.span;
@@ -895,7 +915,17 @@ impl<'a> Checker<'a> {
                 match (en.ty, &en.funcs[..]) {
                     (Some(d), _) => match self.d.find_method(d, "__init__") {
                         Some((_, fs)) => (fs[0], true),
-                        None => return self.d.ty(d).fields.is_empty().then(Vec::new),
+                        None => {
+                            // `ValueError("no")` fills a field of a class above.
+                            let mut at = Some(d);
+                            while let Some(c) = at {
+                                if !self.d.ty(c).fields.is_empty() {
+                                    return None;
+                                }
+                                at = self.d.ty(c).base_decl;
+                            }
+                            return Some(vec![]);
+                        }
                     },
                     (None, [f]) => (*f, false),
                     _ => return None,
@@ -912,6 +942,13 @@ impl<'a> Checker<'a> {
 
     /// The body of the closure: calls the function with the values in the list `args` and the dict `names`.
     pub(super) fn any_body(&mut self, f: &AnyFn<'a>, args: TExpr, names: TExpr, span: Span) -> TBlock {
+        let before = self.any_body_in.replace(self.cur);
+        let body = self.any_call(f, args, names, span);
+        self.any_body_in = before;
+        body
+    }
+
+    fn any_call(&mut self, f: &AnyFn<'a>, args: TExpr, names: TExpr, span: Span) -> TBlock {
         let Some(json) = self.json_type() else { return vec![] };
         let name = self.any_name(f);
         let params = self.any_params(f);

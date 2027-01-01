@@ -1,0 +1,27 @@
+# Decorated methods in programs with functions as values of any kind
+def show(f):
+    def w(*args):
+        print(len(args))
+        return f(*args)
+    return w
+class Base:
+    @show
+    def size(self, scale=1): return 2 * scale
+print(Base().size(2), Base().size())
+def call(f, *a, **k): return f(*a, **k)
+def p(x, y=1): return x + y
+def q(x, *r, z=2): return x + z
+print([call(f, 1) for f in (p, q)], call(p, 1, y=3), call(q, 1, z=5))
+def show2(f):
+    def w(*args, **kwargs):
+        print(len(args), kwargs)
+        return f(*args, **kwargs)
+    return w
+@show2
+def inner(a, b=1): return a + b
+print(inner(1) + inner(1, b=2))
+class Base2:
+    @show2
+    def size(self, scale=1): return 2 * scale
+class Sub2(Base2):
+    def size(self, scale=1): return super().size(scale=scale + 1)

@@ -228,6 +228,9 @@ pub fn setter_name(name: &str) -> String {
     format!("{name}=")
 }
 
+/// The mark of a function whose value keeps its type, see `decorate.rs::keep_types`.
+pub const KEEPS_TYPES: &str = "keeps_types";
+
 /// The function has the decorator `mark` (after `decorate.rs` has simplified them).
 pub fn has_mark(def: &FuncDef, mark: &str) -> bool {
     def.decorators.iter().any(|d| matches!(&d.expr.kind, ExprKind::Name(n) if &**n == mark))
