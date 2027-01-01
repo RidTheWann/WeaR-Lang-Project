@@ -297,7 +297,8 @@ pub enum ExprKind {
     Float(f64),
     Bool(bool),
     Str(Rc<str>),
-    /// `none` of an Optional type.
+    /// `none` of an Optional type. With a class type only as the value of an `Assign`: the variable
+    /// lets go of its object and is not read before the next assignment.
     None,
     /// Wraps a plain value into an Optional.
     Some(Box<Expr>),

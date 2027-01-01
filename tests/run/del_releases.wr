@@ -1,0 +1,41 @@
+# `del x` lets go of the object at once, and so does a new value
+class T:
+    def __init__(self, n): self.n = n
+    def __del__(self):
+        print("del", self.n)
+def f():
+    a = T(1)
+    a = None
+    print("after a")
+    b = T(2)
+    del b
+    print("after b")
+    c = T(3)
+    c = T(4)
+    print("after c")
+f()
+t = T(5)
+t = None
+print("after t")
+u = T(6)
+del u
+print("after u")
+def g(k):
+    for i in range(3):
+        b = T(i)
+        if i == k:
+            del b
+            print("gone", i)
+            continue
+        print("have", b.n)
+    try:
+        print(b.n)
+    except UnboundLocalError:
+        print("unset")
+    a = T(10)
+    def h(): return a.n
+    print(h())
+    del a
+    print("end")
+g(1)
+g(2)

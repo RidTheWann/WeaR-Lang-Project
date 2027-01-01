@@ -881,6 +881,33 @@ impl<'a> Checker<'a> {
         Some(self.lower_type_in(&te, module, &env))
     }
 
+    /// `rows = [tuple(xs)]` and then `rows.append([1, 2])`: where nobody has declared a tuple, a list stays one.
+    fn another_kind(&mut self, from: Ty, to: Ty) -> bool {
+        let collection = |s: &mut Self, t: Ty| match s.t.get(t) {
+            TyK::List(_) | TyK::Set(_) | TyK::Dict(..) | TyK::Str => true,
+            TyK::Nom(..) => s.long_tuple(t).is_none() && !s.is_named_tuple(t) && !s.is_json(t),
+            _ => false,
+        };
+        if self.long_tuple(to).is_some() { collection(self, from) } else { self.is_frozenset(to) && !self.is_frozenset(from) && collection(self, from) }
+    }
+
+    fn is_frozenset(&self, t: Ty) -> bool {
+        matches!(self.t.get(t), TyK::Nom(d, _) if &*self.d.ty(d).name == "frozenset" && self.is_std_mod(self.d.ty(d).module))
+    }
+
+    /// `need <= frozenset(have)`: a set beside a frozen one becomes one, too.
+    pub(super) fn both_frozen(&mut self, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
+        let sets = [a.ty, b.ty].map(|t| matches!(self.t.get(t), TyK::Set(_)));
+        let to = match sets {
+            [true, false] if self.is_frozenset(b.ty) => b.ty,
+            [false, true] if self.is_frozenset(a.ty) => a.ty,
+            _ => return (a, b),
+        };
+        let Some((f, owner)) = self.from_hook(to) else { return (a, b) };
+        let span = a.span;
+        if sets[0] { (self.call_static(f, owner, vec![a], span), b) } else { (a, self.call_static(f, owner, vec![b], span)) }
+    }
+
     fn try_coerce_known(&mut self, e: TExpr, to: Ty) -> Result<TExpr, TExpr> {
         // null as a `str?` is none.
         let opens = matches!(self.t.kind_ref(to), TyK::Optional(_)) && self.is_json(e.ty);
@@ -897,6 +924,9 @@ impl<'a> Checker<'a> {
             done => return done,
         };
         let Some((f, owner)) = self.from_hook(to) else { return self.from_json(e, to) };
+        if !self.cxr().env.is_std && self.is_inferred(to) && self.another_kind(e.ty, to) {
+            return Err(e);
+        }
         let span = e.span;
         if self.waits_for_keys(&e, to) {
             return Ok(TExpr::new(TK::Zero, to, span));
@@ -983,10 +1013,11 @@ impl<'a> Checker<'a> {
                     return Ok(e);
                 }
                 let (a, b) = (*a, *b);
-                if !matches!((self.t.get(a), self.t.get(b)), (TyK::Int(_), TyK::Int(_) | TyK::Float(_))) {
+                let json = self.is_json(b) && self.can_be_any(a) && !self.strict;
+                if !json && !matches!((self.t.get(a), self.t.get(b)), (TyK::Int(_), TyK::Int(_) | TyK::Float(_))) {
                     return Err(e);
                 }
-                // An `int?` as a `float?`
+                // An `int?` as a `float?` or as a `Json?`
                 let (st, r) = self.temp("o", e);
                 match self.try_coerce(unwrap(r.clone(), a, false), b) {
                     Ok(x) => {
@@ -1195,7 +1226,8 @@ impl<'a> Checker<'a> {
             };
             return fits.then_some(x);
         }
-        [(a, b), (b, a)].into_iter().find(|(x, y)| self.can_make(*x, *y)).map(|(x, _)| x)
+        let is_std = self.cxr().env.is_std;
+        [(a, b), (b, a)].into_iter().find(|(x, y)| self.can_make(*x, *y) && (is_std || !self.another_kind(*y, *x))).map(|(x, _)| x)
     }
 
     /// `to` has a `__from__` that may take a value of type `t`: that of `Decimal` declares that it wants an int.

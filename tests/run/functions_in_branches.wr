@@ -1,0 +1,63 @@
+# `def` inside `if`, loops and `try`, used after them
+fast = True
+if fast:
+    def step(x):
+        return x * 2
+else:
+    def step(x):
+        return x + 1
+print(step(5), step.__name__)
+def run(xs): return [step(x) for x in xs]
+print(run([1, 2]))
+def ident(x): return x
+def make(kind):
+    handler = ident
+    if kind == "double":
+        def handler(x): return x * 2
+    return handler
+print([make(k)(21) for k in ("double", "neg", "zzz")])
+def choose(c):
+    if c:
+        def h(x): return x + 1
+    else:
+        h = lambda x: x
+    return h
+print(choose(True)(1), choose(False)(1))
+def both(c):
+    if c:
+        def handler(a, b=2): return a + b
+    else:
+        def handler(a, b=3): return a * b
+    return handler(5) + handler(5, 1)
+print(both(True), both(False))
+def visit(n, cb=None):
+    if cb is None:
+        def cb(x): return f"<{x}>"
+    return cb(n)
+print(visit(1), visit(2, lambda x: f"[{x}]"))
+try:
+    limit = int("x")
+    def size(): return limit
+except ValueError:
+    def size(): return -1
+print(size())
+for k in range(3):
+    def last(): return "last"
+print(last())
+def rec(c):
+    if c:
+        def fact(n): return 1 if n < 2 else n * fact(n - 1)
+    else:
+        def fact(n): return 0
+    return fact(5)
+print(rec(True), rec(False))
+def local_only(c):
+    if c:
+        def g(x, *, up=False): return x.upper() if up else x
+        return g("a", up=True) + g("b")
+    return "-"
+print(local_only(True), local_only(False))
+def greet(): return "old"
+if fast:
+    def greet(): return "new"
+print(greet())

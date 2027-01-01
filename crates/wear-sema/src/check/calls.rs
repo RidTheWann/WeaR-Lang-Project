@@ -750,6 +750,13 @@ impl<'a> Checker<'a> {
         }
         // `max(a, b, c)` is `max(max(a, b), c)`.
         if decl.is_std && owner.is_none() && matches!(&**decl.name(), "min" | "max") {
+            if args.len() > 1 && !self.cxr().env.is_std {
+                // `max(counts["a"], 0.5)` does not turn the counts into floats.
+                for a in args.iter_mut().filter(|a| a.name.is_none()) {
+                    let x = self.av(&a.value, None);
+                    a.value = Av::T(self.only_read(x));
+                }
+            }
             let named = args.iter().filter(|a| a.name.is_some()).cloned().collect::<Vec<_>>();
             let mut plain = args.iter().filter(|a| a.name.is_none()).cloned();
             if args.len() - named.len() > 2 {

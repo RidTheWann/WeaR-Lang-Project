@@ -1,0 +1,56 @@
+# Variables that are none in some branch or only later
+parent = {"s": None, "a": "s", "b": "a"}
+path = []
+k = "b"
+while k:
+    path.append(k)
+    k = parent[k]
+print(path)
+xs = [1, 2]
+xs = n = None
+print(xs, n)
+a = "x"
+a, b = None, a
+print(a, b)
+acc = 0
+for c in [False, True]:
+    if c: acc = None
+print(acc)
+def f(x): return x if x > 2 else None
+k = 7
+k = f(5)
+print(k)
+k = f(1)
+print(k)
+def walk(tree, node):
+    names = []
+    while node:
+        names.append(node)
+        node = tree[node]
+    return names
+print(walk(parent, "b"))
+def count(n):
+    last = 0
+    for i in range(n):
+        if i == 2: last = None
+        elif last: last += i
+        else: last = i
+    return last
+print(count(2), count(3), count(5))
+class N:
+    def __init__(self, v, nx): self.v, self.nx = v, nx
+cur = N(1, N(2, None))
+total = 0
+while cur:
+    total += cur.v
+    cur = cur.nx
+print(total, cur)
+def total2(head):
+    t = 0
+    cur = N(0, head)
+    cur = cur.nx
+    while cur:
+        t += cur.v
+        cur = cur.nx
+    return t
+print(total2(N(3, N(4, None))))

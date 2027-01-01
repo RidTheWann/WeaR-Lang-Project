@@ -862,6 +862,8 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let value = if matches!(x.kind, TK::Zero) {
                     match self.zero(place.ty, span) {
                         Some(z) => z,
+                        // `del x` lets go of the object.
+                        None if matches!(self.types.get(place.ty), Type::Class(_)) => ex(ExprKind::None, place.ty, span),
                         None => return,
                     }
                 } else {

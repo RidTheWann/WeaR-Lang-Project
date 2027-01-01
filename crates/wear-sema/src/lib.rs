@@ -4,6 +4,7 @@ mod aliases;
 mod annotations;
 mod argparse;
 mod attr_hooks;
+mod branch_defs;
 mod callables;
 mod check;
 mod class_attrs;

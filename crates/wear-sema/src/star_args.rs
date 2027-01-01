@@ -105,10 +105,7 @@ impl Uses<'_> {
     }
 
     fn target(&mut self, t: &Expr) {
-        self.list |= match &t.kind {
-            ExprKind::Index { obj, .. } | ExprKind::Slice { obj, .. } => self.is(obj),
-            _ => self.is(t),
-        };
+        self.list |= matches!(&t.kind, ExprKind::Index { obj, .. } | ExprKind::Slice { obj, .. } if self.is(obj));
     }
 
     fn expr(&mut self, e: &Expr) {

@@ -27,6 +27,7 @@ pub fn module(body: &mut Block) {
         }
     }
     of_functions(body, &mut used);
+    read_inside(body, &mut vec![], &mut used);
     let mut globals = vec![];
     scan::declared_globals(body, &mut globals);
     used.extend(globals.into_iter().map(|g| g.name));
@@ -89,9 +90,20 @@ fn read_inside(b: &Block, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
             }
             _ => {}
         }
+        for e in scan::stmt_exprs(s) {
+            lambdas(e, loops, out);
+        }
         scan::child_blocks(s).into_iter().for_each(|b| read_inside(b, loops, out));
         loops.truncate(around);
     }
+}
+
+/// `read = lambda: now` in front of `for now in times:`
+fn lambdas(e: &Expr, loops: &[Name], out: &mut HashSet<Name>) {
+    if let ExprKind::Lambda { params, body } = &e.kind {
+        out.extend(scan::free_in_lambda(params, body).into_iter().filter(|n| !loops.contains(n)));
+    }
+    scan::each_child(e, &mut |c| lambdas(c, loops, out));
 }
 
 fn has_loop(b: &Block) -> bool {
@@ -220,7 +232,7 @@ impl Live {
                     None => live,
                 };
                 let own = self.binds(target);
-                if own && (head || (live && breaks(body))) {
+                if own && (head || self.error || (live && breaks(body))) {
                     self.found.insert(s.span);
                 }
                 if own {

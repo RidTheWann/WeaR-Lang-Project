@@ -583,6 +583,9 @@ def min(iterable, *, default, key=none):
 def max(iterable, *, default, key=none):
     return __greatest(iter(iterable), key, (default,))
 
+# The int that a float is equal to.
+def __equal_int(x: float) -> int?: return int(x) if x.is_integer() and -9223372036854775808.0 <= x < 9223372036854775808.0 else none
+
 # x as a float if `other` is one: the result of a function has one type.
 def __like(x, other):
     if x is int:

@@ -1328,8 +1328,12 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The function tests the variable for none somewhere.
+    /// A variable without a declared type can be none as soon as one of its values can; with `--strict` only if the
+    /// function tests it for none somewhere.
     pub(super) fn may_be_none(&self, name: &str, ty: Ty) -> bool {
+        if !self.strict && !self.cxr().env.is_std {
+            return true;
+        }
         let w = &self.cxr().writes;
         w.none_tests.contains(name) || w.conditions.contains(name) && self.is_class(ty)
     }
