@@ -286,6 +286,11 @@ impl<'a> Checker<'a> {
             return None;
         }
         let all = self.held_with(&name.name, false);
+        // `max(j["sizes"], key=j["sizes"].get)`: what `j` is counts when the function is called.
+        let has_field = |c: &mut Self, t: Ty| c.field(t, &name.name).is_some() || c.getter(t, &name.name).is_some();
+        if self.is_data_method(j, &name.name) && !all.iter().any(|t| has_field(self, *t)) {
+            return Some(self.method_value(j.clone(), name, span, want));
+        }
         if let [t] = all[..] {
             let o = self.thing_as(j.clone(), t, Unfit::Attr(&name.name))?;
             return Some(self.field_of(o, name, span, want));
@@ -294,6 +299,11 @@ impl<'a> Checker<'a> {
             let x = s.field_of(o, name, span, None);
             s.rvalue(x)
         })
+    }
+
+    /// A text, list, set or dict in a `Json` has this method.
+    fn is_data_method(&mut self, j: &TExpr, name: &str) -> bool {
+        self.find_method(j.ty, name, None).is_some() || self.json_inside(j, name).is_some()
     }
 
     /// `state["player"].hit(3)`, `j.items()`. None: it is a method of plain data, or nothing has it.
@@ -305,7 +315,7 @@ impl<'a> Checker<'a> {
         if all.is_empty() {
             return None;
         }
-        let plain = name != "__call__" && (self.find_method(j.ty, name, None).is_some() || self.json_inside(j, name).is_some());
+        let plain = name != "__call__" && self.is_data_method(j, name);
         if let ([t], false) = (&all[..], plain || name == "__call__") {
             let o = self.thing_as(j.clone(), *t, Unfit::Attr(name))?;
             return Some(self.method_call(o, name, at, std::mem::take(args), want, span));
@@ -396,12 +406,14 @@ impl<'a> Checker<'a> {
             self.json_type()?
         } else {
             let json = self.json_type()?;
+            // `j.get("a")` gives a `Json?`, that of a `Counter` an `int?`.
+            let any = |c: &Self, t: Ty| c.is_json(t) || matches!(c.t.get(t), TyK::Optional(t) if c.is_json(t));
             let mut ty = None;
             for (_, x) in &parts {
                 let t = if self.t.get(x.ty) == TyK::Unit { NONE_T } else { self.settle(x.ty) };
                 ty = Some(match ty {
                     None => t,
-                    Some(c) if self.is_json(c) || self.is_json(t) => json,
+                    Some(c) if any(self, c) || any(self, t) => json,
                     Some(c) => self.join_types(c, t).unwrap_or(json),
                 });
             }
