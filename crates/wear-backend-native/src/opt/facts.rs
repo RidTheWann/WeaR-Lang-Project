@@ -730,8 +730,12 @@ impl Pass<'_> {
                 out.push(Inst::Set { d, c });
                 let mut own = false;
                 c.uses(&mut |v| own |= v == d);
-                let touch = if let Cmp::Mem { a, k, mem, .. } = &c { touch::read(*mem, a, *k) } else { 0 };
-                if !own && touch & touch::ANY == 0 {
+                // Whoever asks for the bool may look at the memory again, so it ends before the object can.
+                let (any, touch) = match &c {
+                    Cmp::Mem { mem, a, k, .. } => (*mem == Mem::Any, touch::ANY | touch::read(*mem, a, *k)),
+                    _ => (false, 0),
+                };
+                if !own && !any {
                     self.learn(Key::Flag(d, c), YES, touch);
                 }
                 self.set_pos(d, true);

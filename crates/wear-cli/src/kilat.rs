@@ -2,6 +2,7 @@
 
 use crate::args::{Mode, Opts};
 use crate::build::Kind;
+use crate::clock;
 use wear_ir::Program;
 use wear_syntax::source::SourceMap;
 
@@ -14,7 +15,7 @@ pub fn wanted(kind: &Kind, mode: Mode, opts: &Opts) -> bool {
 
 /// The executable. `None` if the program calls C code that is not part of WeaR.
 pub fn build(program: &Program, map: &SourceMap) -> Option<Vec<u8>> {
-    wear_backend_native::compile(program, map)
+    wear_backend_native::compile(program, map, &mut clock::step)
 }
 
 /// Whether this compiler contains the runtime for such programs.

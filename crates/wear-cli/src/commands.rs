@@ -6,7 +6,7 @@ use crate::front::{self, DiskLoader, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::json::Json;
 use crate::support::Os;
 use crate::ui::{self, tr};
-use crate::{kilat, packages, wasm, web};
+use crate::{clock, kilat, packages, wasm, web};
 use std::path::{Path, PathBuf};
 use wear_backend_c::CTarget;
 use wear_syntax::diag::Diag;
@@ -36,6 +36,7 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
     let quick = opts.mode.is_none() && kilat::wanted(&kind, Mode::Quick, opts);
     let mode = opts.mode.unwrap_or(Mode::Release);
     let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    clock::step("check");
     let program = unit.program()?;
     let mut made = vec![out.clone()];
     let mut hint = None;
@@ -87,6 +88,7 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
             build::write_file(&out, html.as_bytes())?;
         }
     }
+    clock::step("write");
     if !opts.quiet {
         for path in made {
             let size = path.metadata().map(|m| m.len()).unwrap_or(0);
@@ -361,6 +363,7 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
         _ => Kind::Native,
     };
     let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    clock::step("check");
     let program = unit.program()?;
     match what {
         "js" => ui::out(&build::emit_js(program, &unit.map, opts.lib).code),
@@ -383,8 +386,10 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
                 ui::error("this program needs a C compiler");
                 return Err(EXIT_COMPILE_ERROR);
             };
+            clock::step("lower");
             if opts.mode != Some(Mode::Debug) {
                 module.funs = wear_backend_native::optimized(&module);
+                clock::step("optimise");
             }
             if what == "mir" {
                 module.funs.iter().for_each(|f| ui::out(&wear_backend_native::mir::dump(f)));

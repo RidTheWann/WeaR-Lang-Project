@@ -35,11 +35,16 @@ use wear_syntax::source::SourceMap;
 pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 
 /// The executable for a checked program. `None` if the program calls foreign functions that are not part of WeaR, or
-/// if this compiler was built without the runtime.
-pub fn compile(p: &Program, map: &SourceMap) -> Option<Vec<u8>> {
+/// if this compiler was built without the runtime. `step` is called with the name of every step that was done.
+pub fn compile(p: &Program, map: &SourceMap, step: &mut dyn FnMut(&'static str)) -> Option<Vec<u8>> {
     let stub = Stub::pick(&p.std_modules)?;
     let module = lower::program(p, map, &|name| stub.external(name))?;
-    Some(stub.link(&module, &encode(&module, &Options::default())))
+    step("lower");
+    let code = encode(&module, &Options::default());
+    step("code");
+    let program = stub.link(&module, &code);
+    step("link");
+    Some(program)
 }
 
 /// Functions per thread that are worth starting it.

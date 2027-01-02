@@ -5,7 +5,7 @@ use crate::build::{self, Kind};
 use crate::front::{self, Unit, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::toolchain::{self, JsEngine};
 use crate::ui::{self, tr};
-use crate::{again, cache, kilat, proc, wasm};
+use crate::{again, cache, clock, kilat, proc, wasm};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -216,6 +216,7 @@ pub fn run(opts: &Opts) -> Result<i32, i32> {
     let kind = run_kind(opts)?;
     let before = again::before();
     let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    clock::step("check");
     let front_time = start.elapsed();
     warn_about_misplaced_options(opts, &unit);
     let runnable = prepare(&unit, &kind, opts.mode.unwrap_or_default(), opts)?;
@@ -231,6 +232,8 @@ pub fn run(opts: &Opts) -> Result<i32, i32> {
 }
 
 fn start_program(runnable: Runnable, opts: &Opts) -> Result<i32, i32> {
+    clock::step("write");
+    clock::show();
     if opts.no_run {
         ui::outln(&runnable.file.display().to_string());
         return Ok(0);

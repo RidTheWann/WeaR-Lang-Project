@@ -5,6 +5,7 @@ mod args;
 mod build;
 mod builtins;
 mod cache;
+mod clock;
 mod commands;
 mod doc;
 mod front;
@@ -101,13 +102,14 @@ fn version() -> String {
 }
 
 fn main() {
+    let begin = std::time::Instant::now();
     ui::init_from_env();
     let words: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     install_panic_message();
     // Systems with little memory may refuse the large stack.
     let start = |size: usize| {
         let words = words.clone();
-        std::thread::Builder::new().stack_size(size).spawn(move || dispatch(&words))
+        std::thread::Builder::new().stack_size(size).spawn(move || dispatch(&words, begin))
     };
     let worker = start(STACK).or_else(|_| start(STACK / 8));
     let code = match worker.map(|w| w.join()) {
@@ -140,7 +142,7 @@ fn install_panic_message() {
     }));
 }
 
-fn dispatch(words: &[String]) -> Result<i32, i32> {
+fn dispatch(words: &[String], begin: std::time::Instant) -> Result<i32, i32> {
     // `wear --msg id help`: global options may also come before the command.
     let mut words = words.to_vec();
     let mut leading = vec![];
@@ -183,6 +185,9 @@ fn dispatch(words: &[String]) -> Result<i32, i32> {
         ui::out(&help());
         return Ok(0);
     }
+    if opts.time {
+        clock::start(begin);
+    }
     if let Some(name) = opts.files.first().filter(|f| first.starts_with('-') && COMMANDS.iter().any(|c| c.name == *f)) {
         return Err(usage_error(tr!(
             "options go after the command: wear {name} {first} ...",
@@ -193,7 +198,9 @@ fn dispatch(words: &[String]) -> Result<i32, i32> {
         let known = wear_syntax::dialect::codes();
         return Err(usage_error(tr!("unknown dialect '{name}'; known: {known}", "dialek '{name}' tidak dikenal; yang ada: {known}")));
     }
-    (command.run)(&opts)
+    let code = (command.run)(&opts);
+    clock::show();
+    code
 }
 
 fn usage_error(text: String) -> i32 {
@@ -255,6 +262,7 @@ everywhere
   --msg en|id              language of messages (also WEAR_LANG)
   --lang <code>            dialect of source files without a `#lang` line
   --strict                 a value that may be none must be tested before it is used (else a warning)
+  --time                   show how long each step took
 
 exit status: 0 success, 1 compile error, 2 wrong usage, 70 internal error; `run` returns the program's own status
 "#;
@@ -304,6 +312,7 @@ di mana saja
   --msg en|id              bahasa pesan (juga WEAR_LANG)
   --lang <kode>            dialek berkas tanpa baris `#lang`
   --strict                 nilai yang mungkin kosong wajib diperiksa sebelum dipakai (tanpa ini: peringatan)
+  --time                   tampilkan lama setiap langkah
 
 status keluar: 0 berhasil, 1 galat kompilasi, 2 salah pakai, 70 galat internal; `run` memakai status program
 "#;
