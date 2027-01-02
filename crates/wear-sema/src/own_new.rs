@@ -24,7 +24,7 @@ use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
 
 pub fn made_name(class: &str) -> String {
-    format!("made@{class}")
+    ["made@", class].concat()
 }
 /// The argument of a call that gives a new object without running any of the methods.
 pub const BARE: &str = "__bare";

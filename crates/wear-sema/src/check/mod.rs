@@ -1140,9 +1140,9 @@ impl<'a> Checker<'a> {
         let id = InstId(self.insts.len() as u32);
         let whole = Span::default();
         inst.trace = match &inst.kind {
-            InstKind::Fn(f) => self.trace_of_func(&self.told_apart(&inst.name, &inst.generics), self.d.func(*f).def, inst.at),
-            InstKind::Ctor { .. } => self.trace_of(&format!("new {}({})", inst.name, self.t.show_all(&inst.params)), whole, inst.at),
-            InstKind::Module(m) => self.trace_of(&format!("module {}", m.0), whole, inst.at),
+            InstKind::Fn(f) => self.trace_of_func(&inst.name, &inst.generics, self.d.func(*f).def, inst.at),
+            InstKind::Ctor { .. } => self.trace_of(&["new", &inst.name, &self.t.show_all(&inst.params)], whole, inst.at),
+            InstKind::Module(m) => self.trace_of(&["module", &m.0.to_string()], whole, inst.at),
         };
         if let Some(k) = &inst.key {
             self.keys.insert(k.clone(), id);

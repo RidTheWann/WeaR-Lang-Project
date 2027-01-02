@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
             None => vec![],
         };
         let own = self.t.mk(TyK::Nom(d, args.clone().into()));
-        let trace = self.trace_of(&self.show(own), self.d.ty(d).span, Span::default());
+        let trace = self.trace_of(&[&self.show(own)], self.d.ty(d).span, Span::default());
         for i in 0..self.d.ty(d).fields.len() {
             let f = &self.d.ty(d).fields[i];
             let (name, te, default, at, late) = (f.name.clone(), f.ty, f.default, f.span, f.late);
@@ -608,7 +608,7 @@ impl<'a> Checker<'a> {
         // `f.raw` and other names made by `decorate.rs` are shown as `f`.
         let own_name = def.name.name.split(['.', '@', '~']).next().unwrap_or_default();
         let base_name = match self_ty {
-            Some(t) if decl.owner != FnOwner::None => format!("{}.{own_name}", self.show(t)),
+            Some(t) if decl.owner != FnOwner::None => [&self.show(t), ".", own_name].concat(),
             _ => own_name.to_string(),
         };
         let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
@@ -617,13 +617,13 @@ impl<'a> Checker<'a> {
         // `Proxy.__getattr__ size`; the name of a type may have a space, too.
         let (generic, name) = match base_name.rsplit_once(' ').filter(|_| own_name.contains(' ')) {
             Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown)),
-            None if generic => (true, format!("{base_name}({shown})")),
+            None if generic => (true, [&base_name, "(", &shown, ")"].concat()),
             None => (false, base_name),
         };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
         let yields = scan::yields(&def.body) && !is_struct_init;
         let returns = yields || scan::returns_value(&def.body);
-        let trace = self.trace_of_func(&self.told_apart(&name, &env), def, at);
+        let trace = self.trace_of_func(&name, &env, def, at);
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
         } else if yields {

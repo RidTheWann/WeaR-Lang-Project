@@ -12,6 +12,7 @@ use wear_ir::verify::is_subclass;
 use wear_ir::walk::{each_expr, each_stmt, Node};
 use wear_ir::*;
 use wear_syntax::diag::Diag;
+use wear_syntax::name::push_number;
 use wear_syntax::source::Span;
 
 /// The value of a literal, as a default that hosts can show and use.
@@ -888,7 +889,7 @@ fn mutations(p: &mut Program) {
 fn symbols(p: &mut Program) {
     let mut n = 0;
     let mut name = |s: &str| {
-        let mut out = String::new();
+        let mut out = String::with_capacity(s.len().min(48) + 8);
         for c in s.chars() {
             if c.is_ascii_alphanumeric() {
                 out.push(c);
@@ -899,9 +900,14 @@ fn symbols(p: &mut Program) {
                 break;
             }
         }
-        let out = out.trim_end_matches('_');
+        out.truncate(out.trim_end_matches('_').len());
+        if !out.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            out.insert(0, 'v');
+        }
         n += 1;
-        if out.starts_with(|c: char| c.is_ascii_alphabetic()) { format!("{out}_{n}") } else { format!("v{out}_{n}") }
+        out.push('_');
+        push_number(&mut out, n);
+        out
     };
     p.classes.iter_mut().for_each(|c| c.symbol = name(&c.name));
     p.structs.iter_mut().for_each(|c| c.symbol = name(&c.name));

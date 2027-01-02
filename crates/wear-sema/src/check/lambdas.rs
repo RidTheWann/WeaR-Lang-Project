@@ -10,6 +10,7 @@ use super::things::AnyFn;
 use super::*;
 use crate::decls::FnOwner;
 use wear_syntax::ast::LambdaBody;
+use wear_syntax::name::numbered;
 
 /// Parameters without a default value.
 fn least_count(params: &[ast::Param]) -> usize {
@@ -18,7 +19,7 @@ fn least_count(params: &[ast::Param]) -> usize {
 
 /// Name of a declared function that no other one has.
 pub fn origin_of(f: FnId) -> String {
-    format!("def {}", f.0)
+    numbered("def ", f.0 as usize)
 }
 
 /// Nobody wrote the call of a function that is given away by its name: an error about its arguments must say what they are.
@@ -202,8 +203,8 @@ impl<'a> Checker<'a> {
         let name = crate::star_lambdas::shown(decl.name().split(['.', '@']).next().unwrap_or_default());
         match decl.owner {
             FnOwner::None => name.to_string(),
-            FnOwner::Type(d) => format!("{}.{name}", self.d.ty(d).name),
-            FnOwner::Extend(e) => format!("{}.{name}", super::calls::show_te(self.d.extends[e.ix()].ty).split('[').next().unwrap_or_default()),
+            FnOwner::Type(d) => [&self.d.ty(d).name, ".", name].concat(),
+            FnOwner::Extend(e) => [super::calls::show_te(self.d.extends[e.ix()].ty).split('[').next().unwrap_or_default(), ".", name].concat(),
         }
     }
 

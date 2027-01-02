@@ -244,9 +244,11 @@ pub struct Token {
 }
 
 impl Token {
+    #[inline]
     pub fn is(&self, op: Op) -> bool {
-        self.kind == Tok::Op(op)
+        matches!(self.kind, Tok::Op(o) if o == op)
     }
+    #[inline]
     pub fn op(&self) -> Option<Op> {
         match self.kind {
             Tok::Op(op) => Some(op),
@@ -254,6 +256,7 @@ impl Token {
         }
     }
     /// The keyword this word may stand for, hard or soft.
+    #[inline]
     pub fn kw(&self) -> Option<Kw> {
         match self.kind {
             Tok::Word { kw, .. } => kw,
@@ -261,12 +264,14 @@ impl Token {
         }
     }
     /// The keyword if the word can never be an identifier.
+    #[inline]
     pub fn hard_kw(&self) -> Option<Kw> {
         match self.kind {
             Tok::Word { kw, soft: false, .. } => kw,
             _ => None,
         }
     }
+    #[inline]
     pub fn word(&self) -> Option<&Name> {
         match &self.kind {
             Tok::Word { text, .. } => Some(text),
@@ -274,14 +279,16 @@ impl Token {
         }
     }
     /// A word that can be used as a name here.
+    #[inline]
     pub fn name(&self) -> Option<&Name> {
         match &self.kind {
             Tok::Word { text, kw, soft } if kw.is_none() || *soft => Some(text),
             _ => None,
         }
     }
+    #[inline]
     pub fn is_eof(&self) -> bool {
-        self.kind == Tok::Eof
+        matches!(self.kind, Tok::Eof)
     }
 }
 

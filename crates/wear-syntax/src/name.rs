@@ -110,6 +110,21 @@ impl Table {
     }
 }
 
+/// Writes a number. Names with a number at the end are made so often that `format!` would show in the running time.
+pub fn push_number(out: &mut String, n: usize) {
+    if n >= 10 {
+        push_number(out, n / 10);
+    }
+    out.push((b'0' + (n % 10) as u8) as char);
+}
+
+pub fn numbered(start: &str, n: usize) -> String {
+    let mut out = String::with_capacity(start.len() + 8);
+    out.push_str(start);
+    push_number(&mut out, n);
+    out
+}
+
 impl Deref for Name {
     type Target = str;
     #[inline]
@@ -223,6 +238,13 @@ mod tests {
         assert!(["a", "", "a_long_name_of_a_function", "ü"].iter().all(|n| map.get(*n) == Some(&n.len())));
         let pairs: HashSet<(usize, Name)> = [(1, "x".into())].into_iter().collect();
         assert!(pairs.contains(&(1, Name::new("x"))) && !pairs.contains(&(2, Name::new("x"))));
+    }
+
+    #[test]
+    fn numbers_are_written_as_usual() {
+        for n in [0, 7, 10, 99, 100, 1234567890, usize::MAX] {
+            assert_eq!(numbered("x", n), format!("x{n}"));
+        }
     }
 
     #[test]

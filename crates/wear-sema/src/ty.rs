@@ -852,53 +852,82 @@ impl Types {
 
     /// Source form of a type, for messages and display names.
     pub fn show(&self, t: Ty) -> String {
-        match self.kind_ref(t) {
-            TyK::Error => "?".into(),
-            TyK::Never => "never".into(),
-            TyK::NoneT => "none".into(),
-            TyK::Var(v) => {
-                if self.vars[*v as usize].origins.is_empty() { "?".into() } else { "int".into() }
-            }
-            TyK::Unit => "none".into(),
-            TyK::Bool => "bool".into(),
-            TyK::Int(k) => k.name().into(),
-            TyK::Float(FloatKind::F64) => "float".into(),
-            TyK::Float(FloatKind::F32) => "f32".into(),
-            TyK::Str => "str".into(),
-            TyK::List(a) => format!("list[{}]", self.show(*a)),
-            TyK::Set(a) => format!("set[{}]", self.show(*a)),
-            TyK::Dict(k, v) => format!("dict[{}, {}]", self.show(*k), self.show(*v)),
-            TyK::Tuple(ts) if ts.len() == 1 => format!("({},)", self.show(ts[0])),
-            TyK::Tuple(ts) => format!("({})", self.show_all(ts)),
-            TyK::Named(ns, ts) => {
-                let one = |(n, t): (&Name, &Ty)| format!("{n}: {}", self.show(*t));
-                format!("**({})", ns.iter().zip(ts.iter()).map(one).collect::<Vec<_>>().join(", "))
-            }
-            TyK::Optional(a) => match self.kind_ref(*a) {
-                TyK::Nom(d, _) if &*self.decl_names[d.0 as usize] == "__Nothing" => "none".into(),
-                TyK::Func(..) => format!("({})?", self.show(*a)),
-                // Only `none` is known so far; `??` would say nothing.
-                TyK::Var(v) if self.vars[*v as usize].origins.is_empty() => "none".into(),
-                _ => format!("{}?", self.show(*a)),
-            },
-            TyK::Func(ps, r) => match self.kind_ref(*r) {
-                TyK::Unit => format!("fn({})", self.show_all(ps)),
-                _ => format!("fn({}) -> {}", self.show_all(ps), self.show(*r)),
-            },
-            TyK::Nom(d, _) if &*self.decl_names[d.0 as usize] == "__Lost" => "?".into(),
-            TyK::Nom(d, ts) if ts.is_empty() => self.decl_names[d.0 as usize].to_string(),
-            TyK::Nom(d, ts) if &*self.decl_names[d.0 as usize] == "__Tuple" => format!("tuple[{}, ...]", self.show_all(ts)),
-            TyK::Nom(d, ts) if &*self.decl_names[d.0 as usize] == "__Outcome" => format!("{} | Exception", self.show_all(ts)),
-            TyK::Nom(d, ts) => format!("{}[{}]", self.decl_names[d.0 as usize], self.show_all(ts)),
-            TyK::Weak(a) => format!("weak {}", self.show(*a)),
-            TyK::Step(a) => format!("step of {}", self.show(*a)),
-            TyK::Ptr => "ptr".into(),
-            TyK::JsVal => "jsval".into(),
-        }
+        let mut out = String::new();
+        self.write(t, &mut out);
+        out
     }
 
     pub fn show_all(&self, ts: &[Ty]) -> String {
-        ts.iter().map(|t| self.show(*t)).collect::<Vec<_>>().join(", ")
+        let mut out = String::new();
+        self.write_all(ts, &mut out);
+        out
+    }
+
+    fn write_all(&self, ts: &[Ty], out: &mut String) {
+        for (i, t) in ts.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            self.write(*t, out);
+        }
+    }
+
+    fn write(&self, t: Ty, out: &mut String) {
+        /// The parts one after the other: texts, types and lists of types.
+        macro_rules! put {
+            (@ [$ts:expr]) => { self.write_all($ts, out) };
+            (@ ($t:expr)) => { self.write($t, out) };
+            (@ $text:expr) => { out.push_str($text) };
+            ($($part:tt)*) => {{ $(put!(@ $part);)* }};
+        }
+        match self.kind_ref(t) {
+            TyK::Error => put!("?"),
+            TyK::Never => put!("never"),
+            TyK::NoneT => put!("none"),
+            TyK::Var(v) if self.vars[*v as usize].origins.is_empty() => put!("?"),
+            TyK::Var(_) => put!("int"),
+            TyK::Unit => put!("none"),
+            TyK::Bool => put!("bool"),
+            TyK::Int(k) => out.push_str(k.name()),
+            TyK::Float(FloatKind::F64) => put!("float"),
+            TyK::Float(FloatKind::F32) => put!("f32"),
+            TyK::Str => put!("str"),
+            TyK::List(a) => put!("list[" (*a) "]"),
+            TyK::Set(a) => put!("set[" (*a) "]"),
+            TyK::Dict(k, v) => put!("dict[" (*k) ", " (*v) "]"),
+            TyK::Tuple(ts) if ts.len() == 1 => put!("(" (ts[0]) ",)"),
+            TyK::Tuple(ts) => put!("(" [ts] ")"),
+            TyK::Named(ns, ts) => {
+                put!("**(");
+                for (i, (n, t)) in ns.iter().zip(ts.iter()).enumerate() {
+                    out.push_str(if i > 0 { ", " } else { "" });
+                    put!(n ": " (*t));
+                }
+                put!(")");
+            }
+            TyK::Optional(a) => match self.kind_ref(*a) {
+                TyK::Nom(d, _) if &*self.decl_names[d.0 as usize] == "__Nothing" => put!("none"),
+                TyK::Func(..) => put!("(" (*a) ")?"),
+                // Only `none` is known so far; `??` would say nothing.
+                TyK::Var(v) if self.vars[*v as usize].origins.is_empty() => put!("none"),
+                _ => put!((*a) "?"),
+            },
+            TyK::Func(ps, r) => match self.kind_ref(*r) {
+                TyK::Unit => put!("fn(" [ps] ")"),
+                _ => put!("fn(" [ps] ") -> " (*r)),
+            },
+            TyK::Nom(d, ts) => match &*self.decl_names[d.0 as usize] {
+                "__Lost" => put!("?"),
+                name if ts.is_empty() => put!(name),
+                "__Tuple" => put!("tuple[" [ts] ", ...]"),
+                "__Outcome" => put!([ts] " | Exception"),
+                name => put!(name "[" [ts] "]"),
+            },
+            TyK::Weak(a) => put!("weak " (*a)),
+            TyK::Step(a) => put!("step of " (*a)),
+            TyK::Ptr => put!("ptr"),
+            TyK::JsVal => put!("jsval"),
+        }
     }
 }
 

@@ -1293,7 +1293,7 @@ impl<'a> Decls<'a> {
 
     fn own_inner(&self, d: DeclId, name: &str) -> Option<&Entry> {
         let t = self.ty(d);
-        self.scopes[t.module.0 as usize].get(&*format!("{}.{name}", t.name))
+        self.scopes[t.module.0 as usize].get(&*[&t.name, ".", name].concat())
     }
 
     /// A class below `d` with a class `name` of its own.

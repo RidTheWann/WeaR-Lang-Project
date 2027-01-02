@@ -80,7 +80,10 @@ pub fn show_te(t: &TypeExpr) -> String {
     let all = |ts: &[TypeExpr]| ts.iter().map(show_te).collect::<Vec<_>>().join(", ");
     match &t.kind {
         TypeExprKind::Name { path, args } => {
-            let name = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+            let name = match &path[..] {
+                [one] => one.name.to_string(),
+                _ => path.iter().map(|p| &*p.name).collect::<Vec<_>>().join("."),
+            };
             match &*name {
                 "__Tuple" => format!("tuple[{}, ...]", all(args)),
                 _ if args.is_empty() => name,
@@ -96,6 +99,9 @@ pub fn show_te(t: &TypeExpr) -> String {
         TypeExprKind::Weak(t) => format!("weak {}", show_te(t)),
     }
 }
+
+/// Makes the text that shows the parameters of a function. Only messages need it.
+type Sig<'s, 'a> = &'s dyn Fn(&Checker<'a>) -> String;
 
 /// An expression without a value that does nothing.
 pub fn nothing(span: Span) -> TExpr {
@@ -919,7 +925,7 @@ impl<'a> Checker<'a> {
         setup: &mut TBlock,
         defaults: bool,
         span: Span,
-        sig: &str,
+        sig: Sig<'_, 'a>,
         def: Option<Span>,
     ) -> Option<Vec<Option<usize>>> {
         // `def f(*args, **options)` inside a function: the parser may have dropped the second one.
@@ -1038,11 +1044,12 @@ impl<'a> Checker<'a> {
         args: &[CallArg<'a>],
         given: usize,
         span: Span,
-        sig: &str,
+        sig: Sig<'_, 'a>,
         def: Option<Span>,
     ) -> Option<Vec<Option<usize>>> {
         let mut slots: Vec<Option<usize>> = vec![None; params.len()];
-        let finish = |d: Diag| {
+        let finish = |s: &Self, d: Diag| {
+            let sig = sig(s);
             let d = d.help(format!("the signature is `{sig}`"), format!("bentuknya adalah `{sig}`"));
             match def {
                 Some(at) => d.note(at, "defined here", "didefinisikan di sini"),
@@ -1061,7 +1068,7 @@ impl<'a> Checker<'a> {
                 (false, _) => (format!("{need} to {n} arguments"), format!("menerima {need} sampai {n} argumen")),
             };
             let at = args.iter().filter(|a| a.name.is_none()).nth(n).map_or(span, |a| a.span());
-            let d = finish(Diag::error(
+            let d = finish(self, Diag::error(
                 at,
                 format!("`{name}` takes {en}, found {given}"),
                 format!("`{name}` {id}, ditemukan {given}"),
@@ -1082,11 +1089,12 @@ impl<'a> Checker<'a> {
                 Some(p) if slots[p].is_none() => slots[p] = Some(i),
                 Some(_) => {
                     ok = false;
-                    self.diag(finish(Diag::error(
+                    let d = Diag::error(
                         n.span,
                         format!("argument `{}` of `{name}` is given twice", n.name),
                         format!("argumen `{}` dari `{name}` diberikan dua kali", n.name),
-                    )));
+                    );
+                    self.diag(finish(self, d));
                 }
                 None => {
                     ok = false;
@@ -1095,7 +1103,7 @@ impl<'a> Checker<'a> {
                         format!("`{name}` has no parameter `{}`", n.name),
                         format!("`{name}` tidak punya parameter `{}`", n.name),
                     );
-                    d = finish(d);
+                    d = finish(self, d);
                     if let Some(b) = scan::best_match(&n.name, params.iter().map(|p| &*p.name)) {
                         d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                     }
@@ -1117,7 +1125,7 @@ impl<'a> Checker<'a> {
                 (format!("`{name}` is missing the arguments {list}"), format!("`{name}` kekurangan argumen {list}"))
             };
             let text = self.missing_text(name, missing.iter().map(|m| m.trim_matches('`')).collect());
-            self.wrong_call(text, finish(Diag::error(span, en, id)), span);
+            self.wrong_call(text, finish(self, Diag::error(span, en, id)), span);
             return None;
         }
         Some(slots)
@@ -1236,7 +1244,6 @@ impl<'a> Checker<'a> {
         }
         let mut full = nested;
         full.extend(env.iter().cloned());
-        let sig = self.signature(f);
         let mut first = vec![];
         if is_std {
             self.pack_named(params, module, &full, &mut args, span);
@@ -1250,7 +1257,7 @@ impl<'a> Checker<'a> {
         }
         let at = (!is_std).then_some(def.name.span);
         self.cx().called = Some(f);
-        let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at);
+        let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &|s| s.signature(f), at);
         self.cx().called = None;
         let slots = slots?;
         let mut types: Vec<Option<Ty>> = vec![];
@@ -1772,14 +1779,14 @@ impl<'a> Checker<'a> {
 
     pub(super) fn call_local(&mut self, f: TExpr, v: VarId, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let name = def.name.name.to_string();
-        let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
+        let sig: Sig<'_, 'a> = &|s| s.signature_of(&name, &def.params, def.ret.as_ref());
         let mut first = vec![];
         let shape = Shape::of(&def.params);
         let TyK::Func(ps, _) = self.t.get(f.ty) else { return TExpr::error(span) };
         let typed = |s: &Self, v: Ty| s.t.open_var(v).is_none() && (s.is_json(v) || !def.params.last().is_some_and(any_values));
         let known = ps.last().copied().filter(|t| matches!(self.t.get(*t), TyK::Dict(_, v) if typed(self, v)));
         self.pack_options(&def.params, known, &mut args, &mut first, span);
-        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, Some(def.name.span)) else {
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
         let (w, order) = self.version_args(v, def, &args, &slots, span);
@@ -2603,22 +2610,27 @@ impl<'a> Checker<'a> {
         };
         let mut given = vec![];
         let mut shape = vec![];
-        let mut shown = vec![];
-        for (i, (n, t)) in fields.iter().enumerate() {
+        for (i, (n, _)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
             if !unread[i] && !super::errors::HIDDEN_FIELDS.contains(&&**n) {
                 given.push(i);
                 shape.push(Shape::plain(n.clone(), default));
-                shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
             }
         }
-        let sig = format!("{name}({})", shown.join(", "));
+        let sig: Sig<'_, 'a> = &|s| {
+            let show = |(i, p): (&usize, &Shape)| {
+                let (n, t) = &fields[*i];
+                format!("{n}: {}{}", s.show(*t), if p.optional { " = ..." } else { "" })
+            };
+            let shown: Vec<String> = given.iter().zip(&shape).map(show).collect();
+            format!("{name}({})", shown.join(", "))
+        };
         let def = match self.t.get(ty) {
             TyK::Nom(d, _) if !self.is_std_mod(self.d.ty(d).module) => Some(self.d.ty(d).span),
             _ => None,
         };
         let mut first = vec![];
-        let found = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, def)?;
+        let found = self.match_args(&name, &shape, &mut args, &mut first, true, span, sig, def)?;
         let mut slots = vec![None; fields.len()];
         given.into_iter().zip(found).for_each(|(i, s)| slots[i] = s);
         let mut order = vec![];
@@ -2800,18 +2812,16 @@ impl<'a> Checker<'a> {
             .enumerate()
             .map(|(i, f)| Shape::plain(f.0.as_ref().map_or_else(|| (i + 1).to_string().into(), |n| n.name.clone()), false))
             .collect();
-        let shown: Vec<String> = decl
-            .fields
-            .iter()
-            .map(|f| match &f.0 {
+        let sig: Sig<'_, 'a> = &|_| {
+            let show = |f: &(Option<ast::Ident>, TypeExpr)| match &f.0 {
                 Some(n) => format!("{}: {}", n.name, show_te(&f.1)),
                 None => show_te(&f.1),
-            })
-            .collect();
-        let sig = format!("{name}({})", shown.join(", "));
+            };
+            format!("{name}({})", decl.fields.iter().map(show).collect::<Vec<_>>().join(", "))
+        };
         let def = decl.name.span;
         let mut first = vec![];
-        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, &sig, Some(def)) else {
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, sig, Some(def)) else {
             return TExpr { ty, ..TExpr::error(span) };
         };
         let types = self.variant_fields(ty, v);
@@ -2860,9 +2870,9 @@ impl<'a> Checker<'a> {
             self.diag(d);
         }
         let shape = Shape::of(&def.params);
-        let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
+        let sig: Sig<'_, 'a> = &|s| s.signature_of(&name, &def.params, def.ret.as_ref());
         let mut first = vec![];
-        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, &sig, Some(def.name.span)) else {
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
         let mut types = vec![];
@@ -2991,8 +3001,9 @@ impl<'a> Checker<'a> {
             }
             args[0].value = Av::T(data);
         }
-        let (params, sig): (&[(&str, bool)], String) = match b {
-            Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], format!("{name}(x)")),
+        // The names of the parameters, and how they are shown in a message behind the name of the function.
+        let (params, shown): (&[(&str, bool)], &str) = match b {
+            Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], "(x)"),
             Bi::Range => {
                 let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
                 let n = args.len();
@@ -3030,13 +3041,13 @@ impl<'a> Checker<'a> {
                 let mut src = self.range_iter(bounds, span);
                 return self.collect_list(&mut src, span);
             }
-            Bi::Args => (&[], format!("{name}() -> list[str]")),
-            Bi::Raises(_) => (&[], format!("{name}() -> bool")),
-            Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
-            Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
-            Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::DataFields | Bi::IsData | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody | Bi::Ask => (&[], String::new()),
-            Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
+            Bi::Args => (&[], "() -> list[str]"),
+            Bi::Raises(_) => (&[], "() -> bool"),
+            Bi::Exit => (&[("code", true)], "(code: int = 0)"),
+            Bi::Panic | Bi::Stop(_) => (&[("message", false)], "(message: str)"),
+            Bi::IsInstance => (&[("x", false), ("type", false)], "(x, type)"),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::DataFields | Bi::IsData | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody | Bi::Ask => (&[], ""),
+            Bi::Sendable | Bi::Send | Bi::Receive => (&[], ""),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.
@@ -3057,7 +3068,7 @@ impl<'a> Checker<'a> {
         }
         let shape: Vec<Shape> = params.iter().map(|p| Shape::plain(p.0.into(), p.1)).collect();
         let mut first = vec![];
-        let Some(slots) = self.match_args(name, &shape, &mut args, &mut first, false, span, &sig, None) else {
+        let Some(slots) = self.match_args(name, &shape, &mut args, &mut first, false, span, &|_| if shown.is_empty() { String::new() } else { format!("{name}{shown}") }, None) else {
             return TExpr::error(span);
         };
         if !first.is_empty() {

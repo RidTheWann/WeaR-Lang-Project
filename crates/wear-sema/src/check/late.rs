@@ -8,9 +8,8 @@
 //! the very end is an error, which the last round reports as if nothing had been put off.
 
 use super::*;
-use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write;
-use std::hash::{Hash, Hasher};
+use wear_syntax::map::hash_of;
 
 /// A place that creates a type variable: the instance (`Inst::trace`), the place in the source
 /// text, and a number for places that create several.
@@ -117,8 +116,8 @@ impl<'a> Checker<'a> {
 
     /// The name of an instance does not show the types that stand for its type parameters. Classes of two modules
     /// may have the same name.
-    pub(super) fn told_apart(&self, name: &str, generics: &[(Name, Ty)]) -> String {
-        let mut out = name.to_string();
+    fn told_apart(&self, generics: &[(Name, Ty)]) -> String {
+        let mut out = String::new();
         for (_, t) in generics {
             let mut decls = vec![];
             self.t.decls(*t, &mut decls);
@@ -129,18 +128,15 @@ impl<'a> Checker<'a> {
 
     /// Identifies an instance in the same way in every round. Types that are not known yet do not
     /// tell instances apart, so then the call does.
-    pub(super) fn trace_of(&self, name: &str, def: Span, at: Span) -> u64 {
-        let mut h = DefaultHasher::new();
-        (name, def).hash(&mut h);
-        if name.contains('?') {
-            (at, self.trace()).hash(&mut h);
-        }
-        h.finish()
+    /// `name`: one or more parts.
+    pub(super) fn trace_of(&self, name: &[&str], def: Span, at: Span) -> u64 {
+        let open = name.iter().any(|n| n.contains('?'));
+        hash_of(&(name, def, open.then(|| (at, self.trace()))))
     }
 
     /// The names made by `decorate.rs`, such as `f.raw`, stand at the same place as `f` and are shown like it.
-    pub(super) fn trace_of_func(&self, name: &str, def: &ast::FuncDef, at: Span) -> u64 {
-        self.trace_of(&format!("{name} {}", def.name.name), def.name.span, at)
+    pub(super) fn trace_of_func(&self, name: &str, generics: &[(Name, Ty)], def: &ast::FuncDef, at: Span) -> u64 {
+        self.trace_of(&[name, &self.told_apart(generics), &def.name.name], def.name.span, at)
     }
 
     /// A type that is not known at this place, unless an earlier round has found it out.
