@@ -219,9 +219,20 @@ impl Parser<'_> {
             })
     }
 
+    /// A word or a number with `,`, `:` or a closing bracket behind it: no operator has to be looked for.
+    fn stands_alone(&self) -> bool {
+        matches!(self.tok().kind, Tok::Word { kw: None, .. } | Tok::Int(_))
+            && matches!(self.ahead(1).kind, Tok::Op(Op::Comma | Op::RParen | Op::RBracket | Op::RBrace | Op::Colon))
+    }
+
     /// `lambda`, `a if c else b` and everything that binds tighter.
     pub(super) fn expr(&mut self) -> P<Expr> {
         self.enter()?;
+        if self.stands_alone() {
+            let e = self.primary()?;
+            self.leave();
+            return Ok(e);
+        }
         let start = self.pos;
         let e = if self.at_lambda() { self.lambda()? } else { self.conditional(start)? };
         if self.here(Op::Arrow) {
@@ -1159,7 +1170,7 @@ impl Parser<'_> {
 
     fn primary(&mut self) -> P<Expr> {
         let start = self.pos;
-        let kind = match self.tok().kind.clone() {
+        let kind = match self.tok().kind {
             Tok::Int(v) => {
                 self.bump();
                 ExprKind::Int(v)
@@ -1233,7 +1244,7 @@ impl Parser<'_> {
             }
             Some(Kw::SelfKw) if self.in_method => {
                 self.bump_kw();
-                return lit(ExprKind::Name("self".into()));
+                return lit(ExprKind::Name(self.own_name));
             }
             Some(Kw::Not) => {
                 self.error(span, "`not` needs parentheses here", "`not` (`bukan`) memerlukan tanda kurung di sini");

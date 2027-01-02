@@ -292,6 +292,8 @@ pub(crate) struct Parser<'a> {
     diags: Vec<Diag>,
     opener: u32,
     in_method: bool,
+    /// `self`
+    own_name: Name,
     in_func: bool,
     /// The innermost function is a lambda.
     in_lambda: bool,
@@ -358,6 +360,7 @@ impl<'a> Parser<'a> {
             diags,
             opener: TOP,
             in_method: false,
+            own_name: "self".into(),
             in_func: false,
             in_lambda: false,
             in_async: false,
@@ -636,7 +639,9 @@ impl<'a> Parser<'a> {
             ExprKind::Name(_) => {
                 let text = self.src.get(e.span.lo as usize..e.span.hi as usize).unwrap_or("");
                 let name = text.trim_matches(|c: char| c == '(' || c == ')' || c.is_whitespace());
-                self.bind(&name.into());
+                if self.track || self.words.library(name).is_some() {
+                    self.bind(&name.into());
+                }
             }
             ExprKind::Tuple(items) | ExprKind::List(items) => {
                 for i in items {
