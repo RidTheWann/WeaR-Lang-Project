@@ -30,8 +30,8 @@ pub enum Slow {
     Div { op: DivOp, k: IntKind, w: W, b: Rm, zero: Label },
     /// Count outside of the width. `a` is given when its sign is the result.
     Shift { to: Reg, a: Option<V>, n: V, negative: Option<Label> },
-    /// Counted from the end, or wrong.
-    Index { to: Reg, i: Reg, len: M, loc: u32 },
+    /// Counted from the end, or wrong. With a view, what follows is part of the rare path.
+    Index { to: Reg, i: Reg, len: M, loc: u32, view: Option<usize> },
     /// A wrong constant. The length is in memory, or it is `sum` minus the index.
     BadIndex { i: i32, len: Option<M>, sum: Reg, loc: u32 },
     /// From a number with the top bit set.
@@ -58,12 +58,15 @@ impl Enc<'_> {
 
     /// Everything behind the blocks.
     pub fn rare_paths(&mut self) {
-        for i in 0..self.stubs.len() {
+        // Writing them can make new ones.
+        let mut i = 0;
+        while i < self.stubs.len() {
             let Stub { enter, back, at, .. } = self.stubs[i];
             self.a.bind(enter);
             self.at = at;
             let slow = std::mem::replace(&mut self.stubs[i].slow, Slow::Refill { to: 0, class: 0 });
             self.slow(slow, back);
+            i += 1;
         }
         for i in 0..self.panics.len() {
             let (m, loc, l) = self.panics[i];
@@ -122,7 +125,7 @@ impl Enc<'_> {
                     None => self.a.clear_reg(to),
                 }
             }
-            Slow::Index { to, i, len, loc } => {
+            Slow::Index { to, i, len, loc, view } => {
                 let bad = self.a.label();
                 self.a.load(Kind::I64, R10, &Rm::M(len));
                 if i == R11 {
@@ -133,7 +136,9 @@ impl Enc<'_> {
                 self.a.alu(Alu::Cmp, W::W64, R11, &Rm::R(R10));
                 self.a.jcc(C::Ae, bad);
                 self.a.mov(W::W64, to, R11);
-                self.a.jmp(back);
+                if view.is_none_or(|n| self.copy_view(n)) {
+                    self.a.jmp(back);
+                }
                 self.a.bind(bad);
                 if i == R11 {
                     self.a.alu(Alu::Sub, W::W64, R11, &Rm::R(R10));

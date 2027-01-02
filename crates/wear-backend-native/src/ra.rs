@@ -5,8 +5,8 @@
 //! can be written twice. The steps:
 //!
 //! 1. [`scan`]: the order of the blocks, how often each one runs, and what every instruction reads and writes as
-//!    flat lists, so that the later steps do not look at the instructions again. Finds loads that the
-//!    only user can do itself (`add rax, [rbx]`).
+//!    flat lists, so that the later steps do not look at the instructions again. Finds work that the only user of a
+//!    result can do itself, mostly loads (`add rax, [rbx]`).
 //! 2. [`live`]: which registers are live where, as lists of intervals with holes. Results that nobody reads disappear.
 //!    Copies whose two sides never live at the same time become one register.
 //! 3. [`assign`]: one after the other takes the cheapest free register, or a place in the frame. Long lives choose
@@ -32,6 +32,7 @@ mod live;
 mod scan;
 
 use crate::mir::*;
+use std::cell::Cell;
 
 /// A set of registers: bit `r` for an integer register, bit `16 + x` for a float register.
 pub type Set = u32;
@@ -75,7 +76,7 @@ pub enum Loc {
     Spill(u32),
     /// Computed again at every use, see [`Ra::known`].
     Const,
-    /// The only user reads it from memory: index in [`Ra::folds`].
+    /// The only user does the work of the instruction that writes it: index in [`Ra::folds`].
     Fold(u32),
 }
 
@@ -120,10 +121,13 @@ pub struct Ra {
     ops: Vec<u32>,
     vars: Vec<scan::Var>,
     loads: Vec<scan::LoadAt>,
+    /// Stores of registers, and registers that are compared with 0: the number of the instruction, its block.
+    stores: Vec<(V, u32, u32)>,
+    tests: Vec<(V, u32, u32)>,
     moves: Vec<(V, V, u32)>,
     hints: Vec<Hint>,
     consts: Vec<(V, Const)>,
-    /// Loads that became part of another instruction: block and index in it.
+    /// Instructions that became part of another one: block and index in it.
     pub folds: Vec<(u32, u32)>,
     /// Calls on the usual way through the function.
     pub calls: Vec<HotCall>,
@@ -152,7 +156,7 @@ pub struct Ra {
     queue: Vec<u64>,
     regs: assign::Busy,
     slots: assign::Busy,
-    locs: Vec<Loc>,
+    locs: Vec<Cell<Loc>>,
     /// Registers of the caller that the function changes.
     pub callee_saved: Set,
     /// Places in the frame.
@@ -204,7 +208,12 @@ impl Ra {
 
     #[inline]
     pub fn loc(&self, v: V) -> Loc {
-        self.locs[v.0 as usize]
+        self.locs[v.0 as usize].get()
+    }
+
+    /// For the encoder, which knows better for some instructions.
+    pub fn set_loc(&self, v: V, l: Loc) {
+        self.locs[v.0 as usize].set(l);
     }
 
     /// The value of a register that is a constant, whether it has a place or not.
@@ -220,6 +229,28 @@ impl Ra {
     #[inline]
     pub fn is_gone(&self, inst: u32) -> bool {
         self.info[inst as usize] & scan::GONE != 0
+    }
+
+    /// The last instruction that reads `v`, if `v` is written once and only read in the same block.
+    pub fn last_read(&self, v: V) -> Option<u32> {
+        let var = &self.vars[v.0 as usize];
+        if var.defs != 1 || var.global != 0 {
+            return None;
+        }
+        let (mut i, mut last) = (var.def_at, var.use_at);
+        while i < last {
+            i += 1;
+            let ops = self.ops(i);
+            if self.is_gone(i) && ops.iter().any(|op| op & scan::NUMBER == v.0) {
+                // It may have become part of a later one.
+                let result = ops[ops.len() - 1] & scan::NUMBER;
+                let var = &self.vars[result as usize];
+                if var.fold != 0 {
+                    last = last.max(self.last_read(V(result))?);
+                }
+            }
+        }
+        Some(last)
     }
 
     /// Registers whose values are needed before and after an instruction. Results of the instruction can be among

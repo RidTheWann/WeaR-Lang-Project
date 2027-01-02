@@ -20,11 +20,11 @@ pub enum From {
     Frame(i32),
     /// An address that depends on registers.
     Sum(Sum),
-    /// What lies there.
-    Load(Sum),
+    /// What lies at an address.
+    Load(Sum, Kind),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Sum {
     base: Part,
     index: Part,
@@ -48,7 +48,7 @@ impl From {
     fn reads(&self, r: Reg) -> bool {
         match self {
             From::Reg(s) => *s == r,
-            From::Sum(s) | From::Load(s) => s.base == Part::Reg(r) || s.index == Part::Reg(r),
+            From::Sum(s) | From::Load(s, _) => s.base == Part::Reg(r) || s.index == Part::Reg(r),
             _ => false,
         }
     }
@@ -59,6 +59,7 @@ impl From {
 pub enum FloatFrom {
     Reg(Reg),
     Stack(i32),
+    Load(Sum, F),
     Constant(V),
 }
 
@@ -83,6 +84,9 @@ impl Enc<'_> {
     // -------------------------------------------------------------- sources
 
     fn int_source(&self, v: V) -> From {
+        if let Some(Inst::Load { a, k, .. }) = self.folded(v) {
+            return From::Load(self.sum(a), *k);
+        }
         match (self.ra.loc(v), self.ra.known(v)) {
             (Loc::Reg(r), _) => From::Reg(r),
             (Loc::Spill(n), _) => From::Stack(self.spill_at(n)),
@@ -93,6 +97,9 @@ impl Enc<'_> {
     }
 
     fn float_source(&self, v: V) -> FloatFrom {
+        if let Some(Inst::Load { a, .. }) = self.folded(v) {
+            return FloatFrom::Load(self.sum(a), self.stored_width(v));
+        }
         match self.ra.loc(v) {
             Loc::Reg(r) => FloatFrom::Reg(r),
             Loc::Spill(n) => FloatFrom::Stack(self.spill_at(n)),
@@ -111,7 +118,17 @@ impl Enc<'_> {
         }
     }
 
+    /// The address as a value.
     fn address_source(&self, a: &Addr) -> From {
+        match self.sum(a) {
+            Sum { base: Part::None, index: Part::None, sym: Some(s), disp, .. } => From::Sym(s, disp),
+            Sum { base: Part::None, index: Part::None, sym: None, disp, .. } => From::Int(disp as i64),
+            Sum { base: Part::Reg(RSP), index: Part::None, disp, .. } => From::Frame(disp),
+            s => From::Sum(s),
+        }
+    }
+
+    fn sum(&self, a: &Addr) -> Sum {
         let mut base = match a.base {
             Base::None => Part::None,
             Base::Slot(s) => Part::Frame(self.slots[s.0 as usize]),
@@ -146,13 +163,7 @@ impl Enc<'_> {
                 (index, scale, disp) = (Part::None, 0, n);
             }
         }
-        let disp = disp as i32;
-        match (base, index, sym) {
-            (Part::None, Part::None, Some(s)) => From::Sym(s, disp),
-            (Part::None, Part::None, None) => From::Int(disp as i64),
-            (Part::Reg(RSP), Part::None, _) => From::Frame(disp),
-            _ => From::Sum(Sum { base, index, scale, disp, sym }),
-        }
+        Sum { base, index, scale, disp: disp as i32, sym }
     }
 
     // --------------------------------------------------------------- copies
@@ -203,13 +214,13 @@ impl Enc<'_> {
                 let m = self.local(at);
                 self.a.lea(W::W64, r, &m);
             }
-            From::Sum(ref s) => match self.operand(s, r, tmp) {
-                M { base, index: NONE, disp: 0, fix: Fix::None, .. } if base != NONE => self.a.mov(W::W64, r, base),
-                m => self.a.lea(W::W64, r, &m),
-            },
-            From::Load(ref s) => {
+            From::Sum(ref s) => {
                 let m = self.operand(s, r, tmp);
-                self.a.load(Kind::I64, r, &Rm::M(m));
+                self.a.lea(W::W64, r, &m);
+            }
+            From::Load(ref s, k) => {
+                let m = self.operand(s, r, tmp);
+                self.a.load(k, r, &Rm::M(m));
             }
         }
     }
@@ -227,14 +238,18 @@ impl Enc<'_> {
                 self.put(r, &from, R11);
                 continue;
             }
-            // The old value of every register is still needed. Addresses are computed in advance ...
-            if let Some(c) = copies.iter_mut().find(|c| matches!(c.1, From::Sum(_) | From::Load(_))) {
+            // The old value of every register is still needed. Addresses that depend on one are computed in advance ...
+            let depends = |f: &From| match f {
+                From::Sum(s) | From::Load(s, _) => matches!((s.base, s.index), (Part::Reg(_), _) | (_, Part::Reg(_))),
+                _ => false,
+            };
+            if let Some(c) = copies.iter_mut().find(|c| depends(&c.1)) {
                 if r10_is_free {
                     r10_is_free = false;
                     self.put(R10, &c.1, R11);
                     c.1 = From::Reg(R10);
                 } else {
-                    // It depends on a register, so at most one part of it lies in the frame and r11 is enough.
+                    // Only one part of it has no register, so r11 is enough.
                     self.put(R11, &c.1, R11);
                     self.a.push(R11);
                     self.moved += 8;
@@ -243,9 +258,9 @@ impl Enc<'_> {
                 }
                 continue;
             }
-            // ... and then the registers are exchanged.
+            // ... and when all depend on one register each, they exchange their values.
             let (r, from) = copies.swap_remove(0);
-            let From::Reg(s) = from else { unreachable!("only registers depend on registers") };
+            let From::Reg(s) = from else { unreachable!("somebody reads two registers then") };
             self.a.xchg(r, s);
             for c in copies.iter_mut() {
                 match &mut c.1 {
@@ -281,6 +296,10 @@ impl Enc<'_> {
                 FloatFrom::Stack(at) => {
                     let m = self.local(at);
                     self.a.load_f(F::F64, x, &m);
+                }
+                FloatFrom::Load(ref s, w) => {
+                    let m = self.operand(s, R10, R11);
+                    self.a.load_f(w, x, &m);
                 }
                 FloatFrom::Constant(v) => self.load_float(x, v),
             }
@@ -448,7 +467,7 @@ impl Enc<'_> {
                     if free(s.base) && free(s.index) {
                         return Callee2::Rm(Rm::M(self.operand(&s, R11, R11)));
                     }
-                    From::Load(s)
+                    From::Load(s, Kind::I64)
                 }
                 other => unreachable!("{other:?} is no address"),
             },
@@ -505,14 +524,7 @@ impl Enc<'_> {
                 }
             },
             Callee::Mem(ref a) => {
-                let sum = match self.address_source(a) {
-                    From::Sum(s) => s,
-                    From::Sym(s, disp) => Sum { base: Part::None, index: Part::None, scale: 0, disp, sym: Some(s) },
-                    From::Int(n) => Sum { base: Part::None, index: Part::None, scale: 0, disp: n as i32, sym: None },
-                    From::Frame(at) => Sum { base: Part::Reg(RSP), index: Part::None, scale: 0, disp: at, sym: None },
-                    other => unreachable!("{other:?} is no address"),
-                };
-                copies.ints.push((RAX, From::Load(sum)));
+                copies.ints.push((RAX, From::Load(self.sum(a), Kind::I64)));
                 None
             }
         };

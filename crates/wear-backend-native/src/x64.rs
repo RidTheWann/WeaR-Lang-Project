@@ -24,6 +24,7 @@ mod cold;
 mod emit;
 mod frame;
 mod number;
+mod view;
 
 #[cfg(all(test, target_arch = "x86_64", target_os = "linux"))]
 mod tests;
@@ -42,6 +43,7 @@ struct Space {
     asm: Asm,
     stubs: Vec<cold::Stub>,
     panics: Vec<(cold::Message, u32, Label)>,
+    views: Vec<view::View>,
     slots: Vec<i32>,
     heads: Vec<bool>,
     copies: call::Copies,
@@ -76,6 +78,7 @@ fn encode<'a>(f: &'a Fun, o: &'a Options, s: &'a mut Space, marks: Option<&'a mu
     s.asm.clear();
     s.stubs.clear();
     s.panics.clear();
+    s.views.clear();
     let mut e = Enc {
         f,
         o,
@@ -83,6 +86,8 @@ fn encode<'a>(f: &'a Fun, o: &'a Options, s: &'a mut Space, marks: Option<&'a mu
         a: &mut s.asm,
         stubs: &mut s.stubs,
         panics: &mut s.panics,
+        views: &mut s.views,
+        view: None,
         slots: &mut s.slots,
         heads: &mut s.heads,
         copies: &mut s.copies,
@@ -107,6 +112,9 @@ struct Enc<'a> {
     stubs: &'a mut Vec<cold::Stub>,
     /// The ones that end the program, which can be shared: message, position in the source.
     panics: &'a mut Vec<(cold::Message, u32, Label)>,
+    views: &'a mut Vec<view::View>,
+    /// The innermost one that holds now.
+    view: Option<usize>,
     /// Offsets of the slots.
     slots: &'a mut Vec<i32>,
     /// Blocks where a loop starts again.

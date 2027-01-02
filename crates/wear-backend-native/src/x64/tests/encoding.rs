@@ -172,10 +172,17 @@ fn all_cases() -> Cases {
             for scale in 0..if index == NONE { 1 } else { 4 } {
                 for disp in [0, 1, 127, -128, 128, 0x7654_3210] {
                     let m = M { base, index, scale, disp, fix: Fix::None };
-                    c.add(format!("lea rdx,{}", memory(&m, 0)), |a| a.lea(W::W64, RDX, &m));
+                    c.add(format!("mov rdx,{}", memory(&m, 8)), |a| a.load(Kind::I64, RDX, &Rm::M(m)));
                 }
             }
         }
+    }
+    for m in some_memory() {
+        let text = match m {
+            M { index: NONE, disp: 0, fix: Fix::None, .. } => format!("mov r10,{}", R64[m.base as usize]),
+            _ => format!("lea r10,{}", memory(&m, 0)),
+        };
+        c.add(text, |a| a.lea(W::W64, R10, &m));
     }
     // Two integer operands: registers, and the left or the right one in memory.
     for r in regs.clone() {

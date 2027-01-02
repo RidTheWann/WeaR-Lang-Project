@@ -23,6 +23,8 @@ const BARRIER: u16 = 64;
 const STORES: u16 = 128;
 /// Contains a load already.
 const FOLDED: u16 = 256;
+/// Loads some of its operands before it does anything else, as many as there are.
+pub const LOADS: u16 = 512;
 const CLASS_SHIFT: u32 = 12;
 
 // An operand is the number of a virtual register and some of these bits.
@@ -46,17 +48,19 @@ const LOW32: u32 = 3 << FOLD_SHIFT;
 const ALL64: u32 = 4 << FOLD_SHIFT;
 const AS_F32: u32 = 5 << FOLD_SHIFT;
 const AS_F64: u32 = 6 << FOLD_SHIFT;
+/// Of any size, and extended.
+const ANY: u32 = 7 << FOLD_SHIFT;
 
 /// A load moves over at most so many instructions.
 const FAR: u32 = 12;
 
 #[derive(Clone, Copy, Default)]
 pub struct Var {
-    defs: u32,
+    pub defs: u32,
     pub uses: u32,
     /// Last instruction that writes it, and the last one that reads it.
     pub def_at: u32,
-    use_at: u32,
+    pub use_at: u32,
     /// Segment and block of the last write seen, and segment of the last read, counted from 1.
     def_seg: u32,
     use_seg: u32,
@@ -69,11 +73,11 @@ pub struct Var {
     pub fold: u32,
 }
 
+#[derive(Clone, Copy)]
 pub struct LoadAt {
     v: V,
     at: u32,
     block: u32,
-    index: u32,
     kind: Kind,
     mem: Mem,
 }
@@ -87,6 +91,9 @@ fn fold_float(w: F) -> u32 {
 }
 
 fn fits(load: Kind, want: u32) -> bool {
+    if want == ANY {
+        return true;
+    }
     match load {
         Kind::F32 => want == AS_F32,
         Kind::F64 => want == AS_F64,
@@ -112,6 +119,8 @@ impl Ra {
         self.lives.clear();
         self.lives.resize(f.regs.len(), live::Life::default());
         self.loads.clear();
+        self.stores.clear();
+        self.tests.clear();
         self.moves.clear();
         self.hints.clear();
         self.consts.clear();
@@ -125,7 +134,7 @@ impl Ra {
         self.succs.clear();
 
         self.segs.push(Seg { exit: NOWHERE });
-        let mut s = Scan { ra: self, f, block: 0, serial: 0, index: 0, freq: ONCE };
+        let mut s = Scan { ra: self, f, block: 0, serial: 0, freq: ONCE };
         s.params();
         for i in 0..s.ra.order.len() {
             let b = s.ra.order[i];
@@ -135,8 +144,7 @@ impl Ra {
             s.ra.seg_at.push(s.ra.segs.len() as u32);
             s.ra.segs.push(Seg { exit: NOWHERE });
             let block = &f.blocks[b as usize];
-            for (k, inst) in block.insts.iter().enumerate() {
-                s.index = k as u32;
+            for inst in &block.insts {
                 let at = s.ra.ops.len() as u32;
                 s.ra.ops_at.push(at);
                 let info = s.inst(inst);
@@ -144,14 +152,14 @@ impl Ra {
             }
             let at = s.ra.ops.len() as u32;
             s.ra.ops_at.push(at);
-            s.term(&block.term);
+            let info = s.term(&block.term);
             let (mut next, mut n) = ([NOWHERE; 2], 0);
             block.term.targets(&mut |t| {
                 next[n] = s.goes_to(t);
                 n += 1;
             });
             s.ra.succs.push(next);
-            s.ra.info.push(0);
+            s.ra.info.push(info);
         }
         self.seg_at.push(self.segs.len() as u32);
         self.ops_at.push(self.ops.len() as u32);
@@ -161,6 +169,8 @@ impl Ra {
                 var.known = i as u32 + 1;
             }
         }
+        self.fold_tests(f);
+        self.fold_changes(f);
         self.fold_loads(f);
     }
 
@@ -255,36 +265,98 @@ impl Ra {
         }
     }
 
+    /// The register if it is written once and read once, both in the same block.
+    fn once(&self, v: V) -> Option<Var> {
+        let var = self.vars[v.0 as usize];
+        (var.defs == 1 && var.uses == 1 && var.global == 0).then_some(var)
+    }
+
+    /// The instruction with this number becomes part of `user`.
+    fn fold(&mut self, v: V, at: u32, block: u32, user: u32) {
+        self.folds.push((block, at - self.first[block as usize]));
+        self.vars[v.0 as usize].fold = self.folds.len() as u32;
+        self.info[at as usize] |= GONE;
+        self.info[user as usize] |= FOLDED;
+    }
+
+    pub(super) fn ops(&self, i: u32) -> &[u32] {
+        &self.ops[self.ops_at[i as usize] as usize..self.ops_at[i as usize + 1] as usize]
+    }
+
+    /// Something between `from` and `to` changes an operand of instruction `from`, or memory of the class `mem`. What
+    /// never changes may still go away with its object.
+    fn changes(&self, from: u32, to: u32, mem: Mem) -> bool {
+        (from + 1..to).any(|i| {
+            let info = self.info[i as usize];
+            let class = info >> CLASS_SHIFT;
+            let same = mem == Mem::Any || class == Mem::Any as u16 || class == mem as u16;
+            info & BARRIER != 0
+                || info & STORES != 0 && mem != Mem::Const && same
+                || self.ops(i).iter().any(|d| {
+                    d & DEF != 0 && self.ops(from).iter().any(|a| a & NUMBER == d & NUMBER)
+                })
+        })
+    }
+
+    /// `and` in front of a comparison of the result with 0: one `test` does both.
+    fn fold_tests(&mut self, f: &Fun) {
+        for i in 0..self.tests.len() {
+            let (v, at, block) = self.tests[i];
+            let Some(var) = self.once(v) else { continue };
+            let k = var.def_at - self.first[block as usize];
+            let is_and = matches!(f.blocks[block as usize].insts[k as usize], Inst::Bin { op: IntOp::And, .. });
+            if is_and && var.def_at + 1 == at {
+                self.fold(v, var.def_at, block, at);
+            }
+        }
+    }
+
+    /// Load, operation and store at one address become one instruction.
+    fn fold_changes(&mut self, f: &Fun) {
+        for i in 0..self.stores.len() {
+            let (v, at, block) = self.stores[i];
+            let Some(var) = self.once(v) else { continue };
+            let first = self.first[block as usize];
+            let inst = |i: u32| &f.blocks[block as usize].insts[(i - first) as usize];
+            let Inst::Store { k, ref a, mem, .. } = *inst(at) else { continue };
+            let Inst::Bin { op, w, a: x, b, .. } = *inst(var.def_at) else { continue };
+            let simple = matches!(op, IntOp::Add | IntOp::Sub | IntOp::And | IntOp::Or | IntOp::Xor);
+            if !simple || !matches!((k.size(), w), (1 | 4, _) | (8, W::W64)) {
+                continue;
+            }
+            let loaded = |x: V| {
+                let load = self.once(x)?.def_at;
+                let same = matches!(inst(load), Inst::Load { k: from, a: b, .. } if from.size() == k.size() && a == b);
+                (same && at - load <= FAR).then_some((x, load))
+            };
+            let other = if let (Opnd::V(b), true) = (b, op != IntOp::Sub) { loaded(b) } else { None };
+            let Some((x, load)) = loaded(x).or(other) else { continue };
+            if self.changes(load, at, mem) || self.changes(var.def_at, at, Mem::Const) {
+                continue;
+            }
+            self.fold(x, load, block, var.def_at);
+            self.fold(v, var.def_at, block, at);
+        }
+    }
+
     /// Finds loads whose only reader comes soon and can read the memory itself.
     fn fold_loads(&mut self, f: &Fun) {
-        for l in &self.loads {
-            let var = self.vars[l.v.0 as usize];
+        for i in 0..self.loads.len() {
+            let LoadAt { v, at, block, kind, mem } = self.loads[i];
+            let var = self.vars[v.0 as usize];
             let user = var.use_at;
-            let end = self.first[l.block as usize] + f.blocks[l.block as usize].insts.len() as u32;
-            if var.defs != 1 || var.uses != 1 || user <= l.at || user > end.min(l.at + FAR) {
+            let end = self.first[block as usize] + f.blocks[block as usize].insts.len() as u32;
+            if var.defs != 1 || var.uses != 1 || var.fold != 0 || user <= at || user > end.min(at + FAR) {
                 continue;
             }
-            let ops = |i: u32| &self.ops[self.ops_at[i as usize] as usize..self.ops_at[i as usize + 1] as usize];
-            let fit = |op: &u32| op & NUMBER == l.v.0 && fits(l.kind, op & FOLD);
-            if self.info[user as usize] & FOLDED != 0 || !ops(user).iter().any(fit) {
+            let fit = |op: &u32| op & NUMBER == v.0 && fits(kind, op & FOLD);
+            if self.info[user as usize] & (FOLDED | LOADS) == FOLDED
+                || !self.ops(user).iter().any(fit)
+                || self.changes(at, user, mem)
+            {
                 continue;
             }
-            let in_the_way = |i: u32| {
-                let info = self.info[i as usize];
-                let class = info >> CLASS_SHIFT;
-                info & BARRIER != 0
-                    || info & STORES != 0
-                        && l.mem != Mem::Const
-                        && (l.mem == Mem::Any || class == Mem::Any as u16 || class == l.mem as u16)
-                    || ops(i).iter().any(|d| d & DEF != 0 && ops(l.at).iter().any(|a| a & NUMBER == d & NUMBER))
-            };
-            if (l.at + 1..user).any(in_the_way) {
-                continue;
-            }
-            self.folds.push((l.block, l.index));
-            self.vars[l.v.0 as usize].fold = self.folds.len() as u32;
-            self.info[l.at as usize] |= GONE;
-            self.info[user as usize] |= FOLDED;
+            self.fold(v, at, block, user);
         }
     }
 }
@@ -295,8 +367,6 @@ struct Scan<'a> {
     block: u32,
     /// Place of the block in the order, from 1.
     serial: u32,
-    /// Index of the instruction in the block.
-    index: u32,
     freq: u32,
 }
 
@@ -416,6 +486,9 @@ impl Scan<'_> {
     fn cmp(&mut self, c: &Cmp) {
         match c {
             Cmp::Int { w, a, b, .. } | Cmp::Test { w, a, b, .. } => {
+                if let Cmp::Int { cc: Cc::Eq | Cc::Ne, b: Opnd::I(0), .. } = c {
+                    self.ra.tests.push((*a, self.ra.info.len() as u32, self.block));
+                }
                 let any = MEM | IMM | fold_int(*w);
                 self.read(*a, any);
                 self.opnd(b, any);
@@ -447,7 +520,7 @@ impl Scan<'_> {
         }
         for a in &c.args {
             match a {
-                Arg::V(v) => self.read(*v, MEM | IMM),
+                Arg::V(v) => self.read(*v, MEM | IMM | ANY),
                 Arg::Int(_) => {}
                 Arg::Lea(a) => self.addr(a),
             }
@@ -507,12 +580,15 @@ impl Scan<'_> {
             }
             Load { d, k, a, mem } => {
                 let at = self.ra.info.len() as u32;
-                self.ra.loads.push(LoadAt { v: *d, at, block: self.block, index: self.index, kind: *k, mem: *mem });
+                self.ra.loads.push(LoadAt { v: *d, at, block: self.block, kind: *k, mem: *mem });
                 self.addr(a);
                 self.write(*d);
                 PURE
             }
             Store { a, s, mem, .. } => {
+                if let Opnd::V(v) = s {
+                    self.ra.stores.push((*v, self.ra.info.len() as u32, self.block));
+                }
                 self.addr(a);
                 self.opnd(s, IMM);
                 STORES | (*mem as u16) << CLASS_SHIFT
@@ -649,13 +725,13 @@ impl Scan<'_> {
                 c.rets.iter().for_each(|v| self.write(*v));
                 self.passed(c.rets.iter().copied(), &INT_RETS);
                 if c.cold {
-                    return BARRIER;
+                    return BARRIER | LOADS;
                 }
                 if !self.f.blocks[self.block as usize].cold {
                     let at = self.ra.info.len() as u32;
                     self.ra.calls.push(HotCall { at, stack });
                 }
-                BARRIER | CALL
+                BARRIER | LOADS | CALL
             }
         }
     }
@@ -698,18 +774,22 @@ impl Scan<'_> {
         info
     }
 
-    fn term(&mut self, t: &Term) {
+    /// The same for the end of a block.
+    fn term(&mut self, t: &Term) -> u16 {
         match t {
             Term::Jump(_) | Term::Never => {}
             Term::If { c, .. } => self.cmp(c),
             Term::Ret(vs) => {
-                vs.iter().for_each(|v| self.read(*v, MEM | IMM));
+                vs.iter().for_each(|v| self.read(*v, MEM | IMM | ANY));
                 self.passed(vs.iter().copied(), &INT_RETS);
+                return LOADS;
             }
             Term::TailCall(c) => {
                 self.call(c);
                 self.ra.tail_call = true;
+                return LOADS;
             }
         }
+        0
     }
 }

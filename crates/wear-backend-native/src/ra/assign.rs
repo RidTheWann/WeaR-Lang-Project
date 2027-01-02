@@ -77,9 +77,9 @@ impl Ra {
         for v in 0..f.regs.len() as u32 {
             let top = self.find(v);
             if top != v {
-                self.locs[v as usize] = self.locs[top as usize];
+                self.set_loc(V(v), self.loc(V(top)));
             } else if self.vars[v as usize].fold != 0 {
-                self.locs[v as usize] = Loc::Fold(self.vars[v as usize].fold - 1);
+                self.set_loc(V(v), Loc::Fold(self.vars[v as usize].fold - 1));
             }
         }
     }
@@ -92,7 +92,7 @@ impl Ra {
         self.callee_saved = 0;
         self.spills = 0;
         self.locs.clear();
-        self.locs.resize(f.regs.len(), Loc::None);
+        self.locs.resize(f.regs.len(), Cell::default());
         // A sorted number contains the importance and the register.
         self.queue.clear();
         for (v, life) in self.lives.iter().enumerate() {
@@ -100,7 +100,7 @@ impl Ra {
                 continue;
             }
             if life.weight <= 0 && self.vars[v].known != 0 {
-                self.locs[v] = Loc::Const;
+                self.locs[v].set(Loc::Const);
                 continue;
             }
             let key = if crowded {
@@ -117,7 +117,7 @@ impl Ra {
             let v = if crowded { v } else { !v };
             let life = self.lives[v as usize];
             let class = f.regs[v as usize];
-            self.locs[v as usize] = match self.choose(&life, class, crowded) {
+            let loc = match self.choose(&life, class, crowded) {
                 Choice::Reg(r) => {
                     self.occupy(&life, 1 << r);
                     self.callee_saved |= 1 << r & !CALLER_SAVED;
@@ -127,6 +127,7 @@ impl Ra {
                 _ if self.vars[v as usize].known != 0 => Loc::Const,
                 _ => Loc::Spill(self.place(&life, positions)),
             };
+            self.set_loc(V(v), loc);
         }
         true
     }
@@ -157,17 +158,18 @@ impl Ra {
         if free == 0 || !crowded && life.calls != 0 && class == Class::Int && free & !CALLER_SAVED == 0 {
             return Choice::Full;
         }
-        // What the copies save that a register makes unnecessary.
+        // What the copies cost that a register makes unnecessary. Memory needs no copy from or to a real register.
         let mut saves = [0u32; 32];
-        let mut wanted = 0;
+        let (mut wanted, mut copies) = (0, 0);
         let mut h = life.hint;
         while let Some(hint) = self.hints.get(h as usize).copied() {
             h = hint.next;
             let r = if hint.to & REAL != 0 {
+                copies += hint.weight as i64;
                 hint.to & 31
             } else {
-                let to = self.find(hint.to) as usize;
-                match self.locs[to] {
+                let to = self.find(hint.to);
+                match self.loc(V(to)) {
                     Loc::Reg(r) => r as u32 + if class == Class::Float { 16 } else { 0 },
                     _ => continue,
                 }
@@ -175,7 +177,7 @@ impl Ra {
             saves[r as usize] = saves[r as usize].saturating_add(hint.weight);
             wanted |= 1 << r;
         }
-        let mut best = (life.weight, Choice::None);
+        let mut best = (life.weight - copies, Choice::None);
         let used = self.callee_saved;
         let mut try_one = |from: Set| {
             if from == 0 {

@@ -521,7 +521,19 @@ impl Gen<'_> {
     fn cmp(&mut self) -> Cmp {
         let cc = self.rng.pick(&ALL_CC);
         match self.rng.below(10) {
-            0..=3 => {
+            0 => {
+                // Bits that are looked at once.
+                let (a, b) = (self.int(), self.opnd());
+                let t = self.reg(Ty::Int(IntKind::I64));
+                let (w, first) = (self.rng.pick(&[W::W32, W::W64]), self.rng.pick(&[W::W32, W::W64]));
+                self.push(Inst::Bin { op: IntOp::And, w: first, d: t, a, b });
+                if self.rng.chance(15) {
+                    self.disturb(Mem::Any, Addr::sym((self.places.data)(area(Mem::Any)), 0), b);
+                }
+                let cc = if self.rng.chance(80) { self.rng.pick(&[Cc::Eq, Cc::Ne]) } else { cc };
+                Cmp::Int { cc, w, a: t, b: Opnd::I(0) }
+            }
+            1..=3 => {
                 let a = self.int();
                 let b = if self.rng.chance(30) { Opnd::I(0) } else { self.opnd() };
                 Cmp::Int { cc, w: self.rng.pick(&[W::W32, W::W64]), a, b }
@@ -633,8 +645,9 @@ impl Gen<'_> {
             30..=33 => self.select(),
             34..=36 => self.copy(),
             37..=45 => self.float_stmt(),
-            46..=52 => self.memory(),
-            53..=55 => self.old_value(),
+            46..=51 => self.memory(),
+            52..=54 if self.depth > 0 => self.element(None),
+            52..=55 => self.old_value(),
             56..=63 => self.checked_number(),
             64 => {
                 let c = self.rare();
@@ -789,17 +802,7 @@ impl Gen<'_> {
                 let a = self.addr(place, 0, k.size());
                 self.push(Inst::Store { k, a, s, mem });
             }
-            5 if place != Mem::Const => {
-                // Reads, changes and writes the same place.
-                let (k, w) = self.rng.pick(&[(Kind::I64, W::W64), (Kind::U32, W::W32), (Kind::U8, W::W32)]);
-                let a = self.addr(place, 0, k.size());
-                let (x, y) = (self.reg(Ty::Int(IntKind::I64)), self.reg(Ty::Int(IntKind::I64)));
-                let b = self.opnd();
-                let op = self.rng.pick(&[IntOp::Add, IntOp::Sub, IntOp::Or, IntOp::And, IntOp::Xor]);
-                self.push(Inst::Load { d: x, k, a, mem });
-                self.push(Inst::Bin { op, w, d: y, a: x, b });
-                self.push(Inst::Store { k, a, s: Opnd::V(y), mem });
-            }
+            5 if place != Mem::Const => self.change(place, mem),
             6 | 7 => {
                 let w = self.width();
                 let (part, k) = if w == F::F64 { (1, Kind::F64) } else { (2, Kind::F32) };
@@ -824,6 +827,86 @@ impl Gen<'_> {
                     self.known(d, Ty::Int(IntKind::I64));
                 }
             }
+        }
+    }
+
+    /// Reads, changes and writes the same place, mostly in a way that one instruction can do.
+    fn change(&mut self, place: Mem, mem: Mem) {
+        let (from, to, w) = self.rng.pick(&[
+            (Kind::I64, Kind::I64, W::W64),
+            (Kind::I64, Kind::I64, W::W64),
+            (Kind::I64, Kind::I64, W::W32),
+            (Kind::U32, Kind::I32, W::W32),
+            (Kind::I32, Kind::U32, W::W64),
+            (Kind::U8, Kind::U8, W::W32),
+            (Kind::I8, Kind::U8, W::W64),
+            (Kind::I16, Kind::I16, W::W64),
+            // These are no change of one place.
+            (Kind::U8, Kind::I64, W::W64),
+            (Kind::I64, Kind::I32, W::W32),
+        ]);
+        let a = self.addr(place, 0, from.size().max(to.size()));
+        let t = Ty::Int(IntKind::I64);
+        let (x, y) = (self.reg(t), self.reg(t));
+        let b = if self.rng.chance(20) { Opnd::V(self.loaded(t)) } else { self.opnd() };
+        let op = self.rng.pick(&[IntOp::Add, IntOp::Sub, IntOp::Or, IntOp::And, IntOp::Xor, IntOp::Mul]);
+        self.push(Inst::Load { d: x, k: from, a, mem });
+        if self.rng.chance(15) {
+            self.disturb(place, a, b);
+        }
+        let (l, r) = match b {
+            Opnd::V(b) if self.rng.chance(40) => (b, Opnd::V(x)),
+            b => (x, b),
+        };
+        self.push(Inst::Bin { op, w, d: y, a: l, b: r });
+        if self.rng.chance(15) {
+            self.disturb(place, a, b);
+        }
+        self.push(Inst::Store { k: to, a, s: Opnd::V(y), mem });
+    }
+
+    /// Changes something that the instructions around it depend on: the operand, the index of the address, the memory.
+    fn disturb(&mut self, place: Mem, a: Addr, b: Opnd) {
+        let free = |g: &Self, v: V| !g.vars.iter().any(|x| x.v == v && (x.fixed || x.ty != Ty::Int(IntKind::I64)));
+        match (self.rng.below(3), a.index, b) {
+            (0, _, Opnd::V(b)) if free(self, b) => {
+                let v = self.constant();
+                self.push(Inst::Int { d: b, v });
+            }
+            (1, Some((v, _)), _) if !self.vars.iter().any(|x| x.v == v) => {
+                let number = self.int();
+                self.push(Inst::Bin { op: IntOp::And, w: W::W64, d: v, a: number, b: Opnd::I(7) });
+            }
+            _ => {
+                let s = self.opnd();
+                let mem = self.rng.pick(&[place, Mem::Any]);
+                self.push(Inst::Store { k: Kind::I64, a: Addr { disp: a.disp & !7, ..a }, s, mem });
+            }
+        }
+    }
+
+    /// A value from memory that the caller uses once.
+    fn loaded(&mut self, t: Ty) -> V {
+        let (part, k) = match t {
+            Ty::F64 => (1, Kind::F64),
+            Ty::F32 => (2, Kind::F32),
+            Ty::Int(k) => (0, super::super::number::kind_of(k)),
+            t => unreachable!("{t:?} is not loaded"),
+        };
+        let mem = self.class();
+        let a = self.addr(mem, part, k.size());
+        let d = self.reg(t);
+        self.push(Inst::Load { d, k, a, mem });
+        d
+    }
+
+    /// A value for an argument or a result.
+    fn passed(&mut self, t: Ty) -> V {
+        match t {
+            _ if self.rng.chance(25) => self.loaded(t),
+            Ty::Int(k) => self.int_of(k),
+            Ty::F32 => self.float(F::F32),
+            _ => self.float(F::F64),
         }
     }
 
@@ -867,6 +950,93 @@ impl Gen<'_> {
             }
         });
         self.known(d, t);
+    }
+
+    /// A position that is checked and then used in an address, with other instructions around it. `outer`: a position
+    /// that is still in use.
+    fn element(&mut self, outer: Option<V>) {
+        let t = Ty::Int(IntKind::I64);
+        let i = if self.rng.chance(50) {
+            let (i, x) = (self.reg(t), self.index());
+            let b = Opnd::I(self.rng.pick(&[0, -4, -8, -1]));
+            self.push(Inst::Bin { op: IntOp::Add, w: W::W64, d: i, a: x, b });
+            i
+        } else {
+            self.index()
+        };
+        // It lives longer, so it cannot share its register.
+        self.known(i, t);
+        let len = Addr::sym((self.places.data)(LENS), 8 * (2 * self.rng.below(8) as i32 + 1));
+        let d = self.reg(t);
+        let loc = self.rng.below(1 << 24) as u32;
+        self.push(Inst::Index { d, i, len, loc });
+        for _ in 0..1 + self.rng.below(3) {
+            let mem = self.class();
+            let (float, place) = (self.rng.chance(30), (self.places.data)(area(mem)));
+            let a = Addr { base: Base::Sym(place), index: Some((d, 8)), disp: if float { 0x200 } else { 8 } };
+            let (k, t) = if float { (Kind::F64, Ty::F64) } else { (Kind::I64, t) };
+            match self.rng.below(if mem == Mem::Const { 2 } else { 5 }) {
+                0 | 1 => {
+                    let x = self.reg(t);
+                    self.push(Inst::Load { d: x, k, a, mem });
+                    if self.rng.chance(50) {
+                        self.known(x, t);
+                    } else if float {
+                        let (y, b) = (self.dest(t), self.float(F::F64));
+                        self.push(Inst::FloatBin { op: FloatOp::Mul, w: F::F64, d: y, a: x, b });
+                        self.known(y, t);
+                    } else {
+                        let (y, a) = (self.dest(t), self.int());
+                        self.push(Inst::Bin { op: IntOp::Sub, w: W::W64, d: y, a, b: Opnd::V(x) });
+                        self.known(y, t);
+                    }
+                }
+                2 => {
+                    let s = Opnd::V(if float { self.float(F::F64) } else { self.int() });
+                    self.push(Inst::Store { k, a, s, mem });
+                }
+                3 if !float => {
+                    let (x, y) = (self.reg(t), self.reg(t));
+                    self.push(Inst::Load { d: x, k, a, mem });
+                    let b = self.opnd();
+                    self.push(Inst::Bin { op: IntOp::Add, w: W::W64, d: y, a: x, b });
+                    self.push(Inst::Store { k, a, s: Opnd::V(y), mem });
+                }
+                _ => {
+                    // The result may be used in any way.
+                    let t = Ty::Int(IntKind::I64);
+                    let y = self.dest(t);
+                    let b = match outer {
+                        Some(v) if self.rng.chance(60) => Opnd::V(v),
+                        _ => self.opnd(),
+                    };
+                    self.push(Inst::Bin { op: IntOp::Add, w: W::W64, d: y, a: d, b });
+                    self.known(y, t);
+                }
+            }
+            if self.rng.chance(25) {
+                self.element(Some(d));
+            } else if self.rng.chance(25) {
+                self.copy();
+            } else if self.rng.chance(25) {
+                // The count needs a certain register.
+                let (a, b) = (self.int(), self.count(W::W64));
+                let y = self.dest(Ty::Int(IntKind::I64));
+                self.push(Inst::Bin { op: IntOp::Shr, w: W::W64, d: y, a, b });
+                self.known(y, Ty::Int(IntKind::I64));
+            }
+        }
+        if self.rng.chance(15) {
+            self.known(d, t);
+        } else if self.rng.chance(30) {
+            // The last reader ends the block.
+            let c = Cmp::Int { cc: Cc::Eq, w: W::W64, a: d, b: Opnd::I(1) };
+            let (yes, no) = (self.block(), self.block());
+            self.end(Term::If { c, yes, no });
+            self.cur = yes.0 as usize;
+            self.end(Term::Jump(no));
+            self.cur = no.0 as usize;
+        }
     }
 
     /// Division, shifts and positions, which may panic.
@@ -974,7 +1144,39 @@ impl Gen<'_> {
         self.push(Inst::Release { p, null, fixed, drop });
     }
 
+    /// Reads a part of an object that never changes, ends the life of the object, and uses the value only then.
+    fn last_look(&mut self) {
+        let t = Ty::Int(IntKind::I64);
+        let p = self.reg(Ty::Int(IntKind::U64));
+        self.push(Inst::Alloc { d: p, size: 32 });
+        let counted = self.rng.chance(50);
+        if counted {
+            self.push(Inst::Store { k: Kind::I64, a: Addr::v(p, 0), s: Opnd::I(1), mem: Mem::Field });
+        }
+        let a = Addr::v(p, if counted { 8 } else { 0 });
+        let s = self.opnd();
+        self.push(Inst::Store { k: Kind::I64, a, s, mem: Mem::Const });
+        let (x, y) = (self.int(), self.reg(t));
+        self.push(Inst::Load { d: y, k: Kind::I64, a, mem: Mem::Const });
+        let (null, fixed) = (self.rng.chance(50), self.rng.chance(50));
+        self.push(if counted {
+            Inst::Release { p, null, fixed, drop: Drop::Fun(Sym::Rt(DROP)) }
+        } else {
+            Inst::Free { p, size: 32 }
+        });
+        if self.rng.chance(30) {
+            self.known(y, t);
+            return;
+        }
+        let d = self.dest(t);
+        self.push(Inst::Bin { op: IntOp::Sub, w: W::W64, d, a: x, b: Opnd::V(y) });
+        self.known(d, t);
+    }
+
     fn block_of_memory(&mut self) {
+        if self.rng.chance(30) {
+            return self.last_look();
+        }
         let t = Ty::Int(IntKind::U64);
         let p = self.reg(t);
         let size = self.rng.pick(&[8, 16, 24, 32, 40, 100, 130, 257, 600, 1024]);
@@ -1005,9 +1207,7 @@ impl Gen<'_> {
     fn arg(&mut self, t: Ty) -> Arg {
         match t {
             Ty::Int(IntKind::I64) if self.rng.chance(25) => Arg::Int(self.constant()),
-            Ty::Int(k) => Arg::V(self.int_of(k)),
-            Ty::F32 => Arg::V(self.float(F::F32)),
-            Ty::F64 => Arg::V(self.float(F::F64)),
+            Ty::Int(_) | Ty::F32 | Ty::F64 => Arg::V(self.passed(t)),
             Ty::Area(c) => {
                 if let (Some(v), true) = (self.some(|x| x == t), self.rng.chance(50)) {
                     return Arg::V(v);
@@ -1289,15 +1489,7 @@ impl Gen<'_> {
             self.push(Inst::Call(Box::new(Call { to, args, rets: vec![], cold: true })));
             return self.end(Term::Never);
         }
-        let vs = sig
-            .rets
-            .iter()
-            .map(|t| match t {
-                Ty::Int(k) => self.int_of(*k),
-                Ty::F32 => self.float(F::F32),
-                _ => self.float(F::F64),
-            })
-            .collect();
+        let vs = sig.rets.iter().map(|t| self.passed(*t)).collect();
         self.end(Term::Ret(vs));
     }
 }

@@ -16,7 +16,8 @@ pub const TABLE: u32 = 0x280;
 pub const TABLE_SIZE: u32 = 16;
 /// Lengths for `Index`.
 pub const LENS: u32 = 0x300;
-/// Objects of 32 bytes: count, class, eight bytes, address of the function that ends their life.
+/// Objects of 32 bytes: count, class, eight bytes that do not change while they live, address of the function that
+/// ends their life.
 pub const OBJECTS: u32 = 0x400;
 pub const OBJECT_COUNT: u32 = 16;
 /// Memory per class: integers, then `f64`, then `f32`.
@@ -200,7 +201,8 @@ impl<'a> World<'a> {
             poke(self.base + TABLE as u64 + 8 * i as u64, *a);
         }
         for i in 0..16 {
-            poke(self.base + LENS as u64 + 8 * i, next() % 10);
+            // Positions are numbers from 0 to 7, which fit in the addresses of `Gen::addr`.
+            poke(self.base + LENS as u64 + 8 * i, if i % 2 == 0 { next() % 9 } else { 8 - next() % 3 });
         }
         for i in 0..OBJECT_COUNT as u64 {
             let p = self.base + OBJECTS as u64 + 32 * i;
@@ -344,6 +346,7 @@ impl<'a> World<'a> {
         self.log.push(Event::Call(n, h));
         if n == DROP {
             poke(args[0], (h >> 7) as u32 % 3 + 1);
+            poke(args[0] + 8, h);
             return Ok(vec![]);
         }
         // Changes memory, which a load must not miss.

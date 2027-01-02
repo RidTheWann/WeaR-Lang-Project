@@ -481,7 +481,10 @@ impl Asm {
     }
 
     pub fn lea(&mut self, w: W, d: Reg, m: &M) {
-        self.rm(wide(w) | 0x8d, d, m, 0);
+        match *m {
+            M { base, index: NONE, disp: 0, fix: Fix::None, .. } if base != NONE => self.mov(w, d, base),
+            _ => self.rm(wide(w) | 0x8d, d, m, 0),
+        }
     }
 
     /// Loads an integer and extends it. The source may also be a register.

@@ -87,6 +87,10 @@ impl Enc<'_> {
 
     fn cmp_const(&mut self, cc: Cc, w: W, a: V, n: i32) -> When {
         let when = When::If(condition(cc));
+        if let Some(&Inst::Bin { w: first, a, b, .. }) = self.folded(a) {
+            self.test(if first == W::W64 { w } else { first }, a, b);
+            return when;
+        }
         let r = match self.int_rm(a, R10) {
             Rm::R(r) => r,
             Rm::M(m) => {
@@ -207,18 +211,16 @@ impl Enc<'_> {
 
     fn compares(&self, c: &Cmp, r: Reg) -> bool {
         let mut found = false;
-        c.uses(&mut |v| {
-            found |= match self.ra.loc(v) {
-                Loc::Reg(x) => x == r && self.f.regs[v.0 as usize] == Class::Int,
-                Loc::Fold(n) => {
-                    let (b, k) = self.ra.folds[n as usize];
-                    let mut inside = false;
-                    self.f.blocks[b as usize].insts[k as usize].uses(&mut |v| inside |= self.reg(v) == Some(r));
-                    inside
-                }
-                _ => false,
-            };
-        });
+        c.uses(&mut |v| found |= self.reads(v, r));
+        found
+    }
+
+    /// The value of `v` needs the register `r`.
+    fn reads(&self, v: V, r: Reg) -> bool {
+        let mut found = self.f.regs[v.0 as usize] == Class::Int && self.reg(v) == Some(r);
+        if let Some(i) = self.folded(v) {
+            i.uses(&mut |v| found |= self.reads(v, r));
+        }
         found
     }
 

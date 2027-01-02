@@ -301,17 +301,13 @@ impl Ra {
         for n in from..to {
             let op = self.ops[n];
             let v = op & NUMBER;
-            let var = &self.vars[v as usize];
-            if var.fold != 0 {
-                // The memory may be read after the result was written.
-                let load = var.def_at as usize;
-                for n in self.ops_at[load] as usize..self.ops_at[load + 1] as usize - 1 {
-                    let op = self.ops[n];
-                    let v = op & NUMBER;
-                    self.open(v, at + 2);
-                    if only == 0 {
-                        self.lives[v as usize].weight += self.cost(v, op) * freq as i64;
-                    }
+            if self.vars[v as usize].fold != 0 {
+                let first = self.info[at as usize / 2] & LOADS != 0;
+                if !first {
+                    // The memory may be read after the result was written.
+                    self.inside(v, at + 2, freq, only == 0);
+                } else if only == 0 {
+                    self.inside(v, at + 1, freq, true);
                 }
                 continue;
             }
@@ -324,14 +320,31 @@ impl Ra {
         }
     }
 
+    /// The operands of the instruction that writes `v` and became part of another one. They are live up to `end`.
+    fn inside(&mut self, v: u32, end: u32, freq: u32, count: bool) {
+        let inst = self.vars[v as usize].def_at as usize;
+        for n in self.ops_at[inst] as usize..self.ops_at[inst + 1] as usize - 1 {
+            let op = self.ops[n];
+            let v = op & NUMBER;
+            if self.vars[v as usize].fold != 0 {
+                self.inside(v, end, freq, count);
+                continue;
+            }
+            self.open(v, end);
+            if count {
+                self.lives[v as usize].weight += self.cost(v, op) * freq as i64;
+            }
+        }
+    }
+
     /// The operands of an instruction that is left out. Globals stay live, as `live_in` says.
     fn forget(&mut self, from: usize, to: usize, at: u32) {
         for n in from..to {
             let v = self.ops[n] & NUMBER;
             let var = self.vars[v as usize];
             if var.fold != 0 {
-                let load = var.def_at as usize;
-                self.forget(self.ops_at[load] as usize, self.ops_at[load + 1] as usize - 1, at);
+                let inst = var.def_at as usize;
+                self.forget(self.ops_at[inst] as usize, self.ops_at[inst + 1] as usize - 1, at);
             } else if var.global != 0 {
                 self.open(v, at + 1);
             }

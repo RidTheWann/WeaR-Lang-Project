@@ -301,7 +301,7 @@ impl Enc<'_> {
         self.a.mov(W::W64, r, i);
         self.a.bind(done);
         self.done(d, r);
-        self.stub(slow, done, Slow::Index { to: r, i, len: m, loc });
+        self.stub(slow, done, Slow::Index { to: r, i, len: m, loc, view: None });
     }
 
     // --------------------------------------------------------------- floats
@@ -418,7 +418,7 @@ impl Enc<'_> {
     }
 }
 
-fn alu(op: IntOp) -> Option<Alu> {
+pub fn alu(op: IntOp) -> Option<Alu> {
     match op {
         IntOp::Add => Some(Alu::Add),
         IntOp::Sub => Some(Alu::Sub),

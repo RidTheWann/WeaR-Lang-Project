@@ -1,6 +1,7 @@
 //! Single instructions: where the operands are, memory, counting references.
 
 use super::cold::{Message, Slow};
+use super::number::alu;
 use super::*;
 use crate::rt::Rt;
 
@@ -77,19 +78,20 @@ impl Enc<'_> {
         }
     }
 
+    /// The instruction that writes the register, when it became a part of the only one that reads it.
+    pub fn folded(&self, v: V) -> Option<&'_ Inst> {
+        let Loc::Fold(n) = self.ra.loc(v) else { return None };
+        let (b, k) = self.ra.folds[n as usize];
+        Some(&self.f.blocks[b as usize].insts[k as usize])
+    }
+
     /// Memory that holds the register: its place in the frame, or what a folded load reads. That one may need `tmp` for
     /// its address.
     fn in_memory(&mut self, v: V, tmp: Reg) -> M {
-        match self.ra.loc(v) {
-            Loc::Spill(n) => self.local(self.spill_at(n)),
-            Loc::Fold(n) => {
-                let (b, k) = self.ra.folds[n as usize];
-                let Inst::Load { a, .. } = &self.f.blocks[b as usize].insts[k as usize] else {
-                    unreachable!("only loads are folded")
-                };
-                self.addr_with(a, tmp)
-            }
-            l => unreachable!("{v:?} is at {l:?}"),
+        match (self.ra.loc(v), self.folded(v)) {
+            (Loc::Spill(n), _) => self.local(self.spill_at(n)),
+            (_, Some(&Inst::Load { a, .. })) => self.addr_with(&a, tmp),
+            (l, i) => unreachable!("{v:?} is at {l:?}: {i:?}"),
         }
     }
 
@@ -138,16 +140,10 @@ impl Enc<'_> {
     }
 
     /// How many bytes of a float in memory count.
-    fn stored_width(&self, v: V) -> F {
-        match (self.ra.loc(v), self.ra.known(v)) {
-            (Loc::Const, Some(Const::Float(_, w))) => w,
-            (Loc::Fold(n), _) => {
-                let (b, k) = self.ra.folds[n as usize];
-                match &self.f.blocks[b as usize].insts[k as usize] {
-                    Inst::Load { k: Kind::F32, .. } => F::F32,
-                    _ => F::F64,
-                }
-            }
+    pub fn stored_width(&self, v: V) -> F {
+        match (self.ra.loc(v), self.ra.known(v), self.folded(v)) {
+            (Loc::Const, Some(Const::Float(_, w)), _) => w,
+            (_, _, Some(Inst::Load { k: Kind::F32, .. })) => F::F32,
             // The frame has room for both, whatever it is.
             _ => F::F64,
         }
@@ -249,6 +245,26 @@ impl Enc<'_> {
     // --------------------------------------------------------- instructions
 
     pub fn inst(&mut self, i: &Inst) {
+        let flags = self.flags.filter(|f| f.0 == self.a.here());
+        self.write(i);
+        if let Some((_, r, w, logic)) = flags.filter(|f| self.leaves_flags(i, f.1)) {
+            self.flags = Some((self.a.here(), r, w, logic));
+        }
+    }
+
+    /// The instruction changes neither the flags nor the register `r`.
+    fn leaves_flags(&self, i: &Inst, r: Reg) -> bool {
+        let other = |d: V| self.f.regs[d.0 as usize] == Class::Float || self.reg(d) != Some(r);
+        match *i {
+            Inst::Store { s: Opnd::V(v), .. } => self.folded(v).is_none(),
+            Inst::Store { .. } => true,
+            Inst::Load { d, .. } | Inst::Lea { d, .. } => other(d),
+            Inst::Mov { d, s } => self.ra.loc(s) != Loc::Const && other(d),
+            _ => false,
+        }
+    }
+
+    fn write(&mut self, i: &Inst) {
         use Inst::*;
         match *i {
             Int { d, v } => {
@@ -387,7 +403,6 @@ impl Enc<'_> {
                 (Fix::Sym(s), _) => self.a.mov_sym(r, s, m.disp),
                 _ => self.a.mov_i(r, m.disp as i64),
             },
-            M { index: NONE, disp: 0, fix: Fix::None, .. } => self.a.mov(W::W64, r, m.base),
             m => self.a.lea(W::W64, r, &m),
         }
         self.done(d, r);
@@ -414,6 +429,10 @@ impl Enc<'_> {
             return self.a.store_i(size, &m, n);
         }
         let Opnd::V(v) = s else { unreachable!("constants are small") };
+        if let Some(&Inst::Bin { op, a: x, b, .. }) = self.folded(v) {
+            let first = matches!(self.folded(x), Some(Inst::Load { a: from, .. }) if from == a);
+            return self.change(size, a, op, if first { b } else { Opnd::V(x) });
+        }
         if let (Loc::Const, Some(Const::Addr(Addr { base: Base::Sym(s), disp, .. })), 8) =
             (self.ra.loc(v), self.ra.known(v), size)
         {
@@ -427,6 +446,20 @@ impl Enc<'_> {
         let m = self.addr_with(a, R10);
         self.load_int(R11, v);
         self.a.store(size, &m, R11);
+    }
+
+    /// Load, operation and store at one address.
+    fn change(&mut self, size: u32, a: &Addr, op: IntOp, x: Opnd) {
+        let op = alu(op).expect("only simple operations become part of a store");
+        let m = self.addr_with(a, R10);
+        match (self.imm(x, if size == 8 { W::W64 } else { W::W32 }), x) {
+            (Some(n), _) => self.a.alu_mi(op, size, &m, n),
+            (None, Opnd::V(x)) => {
+                let x = self.int(x, R11);
+                self.a.alu_m(op, size, &m, x);
+            }
+            (None, Opnd::I(_)) => unreachable!("constants are small"),
+        }
     }
 
     /// A float in a register while an address is in use: does not touch r10 and r11.

@@ -198,12 +198,17 @@ impl Enc<'_> {
         for (k, inst) in block.insts.iter().enumerate() {
             if !self.ra.is_gone(self.at) {
                 self.mark(b, k);
-                self.inst(inst);
+                match inst {
+                    Inst::Index { d, i, len, loc } if self.look(b, *d, *i, len, *loc) => {}
+                    inst => self.inst(inst),
+                }
             }
+            self.end_views();
             self.at += 1;
         }
         self.mark(b, block.insts.len());
         self.term(&block.term, next);
+        self.end_views();
         (self.at, self.cold) = (at, cold);
     }
 
@@ -219,7 +224,7 @@ impl Enc<'_> {
         b
     }
 
-    fn term(&mut self, t: &Term, next: Option<u32>) {
+    pub fn term(&mut self, t: &Term, next: Option<u32>) {
         match t {
             Term::Jump(b) => {
                 let b = self.target(*b);
