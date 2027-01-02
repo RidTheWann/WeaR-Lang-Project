@@ -1,6 +1,6 @@
 //! Compiles snippets and the test corpus; every program also passes through the IR verifier.
 
-use crate::{compile, Home, Loader, Options, Target};
+use crate::{compile, Home, Loader, Options, Target, Tests};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -57,7 +57,9 @@ fn messages(map: &SourceMap, diags: &[Diag]) -> Vec<Message> {
 fn run(path: &str, text: &str, loader: &dyn Loader, target: Target) -> (Option<Program>, Vec<Message>) {
     let mut map = SourceMap::default();
     let main = map.add(path, text);
-    let options = Options { target, dialect: None, strict: text.starts_with("# strict"), tests: Default::default() };
+    // The runner gives the programs that must not compile to `wear check`.
+    let tests = if path.starts_with("tests/fail/") { Tests::Check } else { Tests::LeaveOut };
+    let options = Options { target, dialect: None, strict: text.starts_with("# strict"), tests };
     match compile(&mut map, main, loader, &options) {
         Ok(out) => {
             if let Err(e) = wear_ir::verify::verify(&out.program) {
