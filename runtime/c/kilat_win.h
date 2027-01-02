@@ -58,8 +58,8 @@
     X(FreeEnvironmentStringsW) X(GetCommandLineW) X(GetComputerNameExW) X(GetConsoleMode) \
     X(GetConsoleScreenBufferInfo) X(GetCurrentDirectoryW) X(GetCurrentProcess) X(GetCurrentProcessId) \
     X(GetEnvironmentStringsW) X(GetEnvironmentVariableW) X(GetExitCodeProcess) X(GetFileAttributesW) \
-    X(GetFileInformationByHandle) X(GetFileSizeEx) X(GetFinalPathNameByHandleW) X(GetLastError) \
-    X(GetModuleHandleW) X(GetNativeSystemInfo) X(GetProcAddress) X(GetProcessTimes) X(GetStdHandle) \
+    X(GetFileInformationByHandle) X(GetFileInformationByHandleEx) X(GetFileSizeEx) X(GetFinalPathNameByHandleW) \
+    X(GetLastError) X(GetModuleHandleW) X(GetNativeSystemInfo) X(GetProcAddress) X(GetProcessTimes) X(GetStdHandle) \
     X(GetSystemTimeAsFileTime) X(LoadLibraryExA) X(MoveFileExW) X(MultiByteToWideChar) X(QueryPerformanceCounter) \
     X(QueryPerformanceFrequency) X(ReadConsoleW) X(ReadFile) X(RemoveDirectoryW) X(SetCurrentDirectoryW) \
     X(SetEnvironmentVariableW) X(SetFileAttributesW) X(SetFileTime) X(SetHandleInformation) X(SetLastError) \

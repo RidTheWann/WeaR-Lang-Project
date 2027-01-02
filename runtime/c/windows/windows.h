@@ -149,6 +149,7 @@ typedef struct {
     DWORD dwVolumeSerialNumber, nFileSizeHigh, nFileSizeLow, nNumberOfLinks, nFileIndexHigh, nFileIndexLow;
 } BY_HANDLE_FILE_INFORMATION;
 WRK_SIZE(BY_HANDLE_FILE_INFORMATION, 52);
+typedef struct { DWORD FileAttributes, ReparseTag; } FILE_ATTRIBUTE_TAG_INFO;
 
 #define INVALID_HANDLE_VALUE ((HANDLE)(LONG_PTR)-1)
 #define STD_INPUT_HANDLE ((DWORD)-10)
@@ -173,6 +174,8 @@ WRK_SIZE(BY_HANDLE_FILE_INFORMATION, 52);
 #define FILE_ATTRIBUTE_NORMAL 0x80
 #define FILE_ATTRIBUTE_REPARSE_POINT 0x400
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
+#define IO_REPARSE_TAG_MOUNT_POINT 0xA0000003
+#define IO_REPARSE_TAG_SYMLINK 0xA000000C
 #define MOVEFILE_REPLACE_EXISTING 1
 HANDLE WINAPI GetStdHandle(DWORD which);
 HANDLE WINAPI CreateFileW(LPCWSTR path, DWORD access, DWORD share, SECURITY_ATTRIBUTES *s, DWORD how, DWORD flags,
@@ -182,6 +185,8 @@ BOOL WINAPI ReadFile(HANDLE h, LPVOID data, DWORD n, LPDWORD done, LPVOID later)
 BOOL WINAPI WriteFile(HANDLE h, LPCVOID data, DWORD n, LPDWORD done, LPVOID later);
 BOOL WINAPI GetFileSizeEx(HANDLE h, LARGE_INTEGER *size);
 BOOL WINAPI GetFileInformationByHandle(HANDLE h, BY_HANDLE_FILE_INFORMATION *info);
+#define FileAttributeTagInfo 9
+BOOL WINAPI GetFileInformationByHandleEx(HANDLE h, int what, LPVOID info, DWORD room);
 BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *made, const FILETIME *access, const FILETIME *change);
 DWORD WINAPI GetFinalPathNameByHandleW(HANDLE h, LPWSTR path, DWORD room, DWORD flags);
 BOOL WINAPI DeviceIoControl(HANDLE h, DWORD what, LPVOID in, DWORD n, LPVOID out, DWORD room, LPDWORD done,

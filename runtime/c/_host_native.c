@@ -80,7 +80,13 @@ inline wr_str *wr_os_uname(int64_t part) {
     return wr_str_from_cstr(text);
 }
 
-static bool wo_info(const wr_str *path, bool follow, BY_HANDLE_FILE_INFORMATION *info) {
+/* Links and junctions. OneDrive and others mark files and folders in the same way, which are none. */
+static bool wo_is_link(HANDLE h) {
+    FILE_ATTRIBUTE_TAG_INFO t;
+    return GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t) &&
+           (t.ReparseTag == IO_REPARSE_TAG_SYMLINK || t.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT);
+}
+static bool wo_info(const wr_str *path, bool follow, BY_HANDLE_FILE_INFORMATION *info, bool *link) {
     wchar_t *w = wr_wide(path);
     if (!w) return wr_file_failed();
     HANDLE h = CreateFileW(w, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
@@ -88,13 +94,15 @@ static bool wo_info(const wr_str *path, bool follow, BY_HANDLE_FILE_INFORMATION 
     free(w);
     if (h == INVALID_HANDLE_VALUE) return wr_file_failed();
     bool ok = GetFileInformationByHandle(h, info) || wr_file_failed();
+    *link = ok && !follow && (info->dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && wo_is_link(h);
     CloseHandle(h);
     return ok;
 }
 inline int64_t wr_os_kind(const wr_str *path, bool follow) {
     BY_HANDLE_FILE_INFORMATION i;
-    if (!path->len || !wo_info(path, follow, &i)) return 0;
-    if (!follow && (i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return 3;
+    bool link;
+    if (!path->len || !wo_info(path, follow, &i, &link)) return 0;
+    if (link) return 3;
     return i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? 2 : 1;
 }
 static double wo_seconds(FILETIME t) {
@@ -102,8 +110,8 @@ static double wo_seconds(FILETIME t) {
 }
 inline wr_str *wr_os_stat(const wr_str *path, bool follow) {
     BY_HANDLE_FILE_INFORMATION i;
-    if (!wo_info(path, follow, &i)) return wr_empty;
-    bool link = !follow && (i.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+    bool link;
+    if (!wo_info(path, follow, &i, &link)) return wr_empty;
     int mode = link ? 0120000 : i.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? 0040111 : 0100000;
     mode |= i.dwFileAttributes & FILE_ATTRIBUTE_READONLY ? 0444 : 0666;
     char text[256];

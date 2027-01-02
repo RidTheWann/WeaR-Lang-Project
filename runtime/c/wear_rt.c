@@ -2874,7 +2874,7 @@ static bool wr_is_folder_link(const wchar_t *w) {
     HANDLE h = FindFirstFileW(w, &data);
     if (h == INVALID_HANDLE_VALUE) return false;
     FindClose(h);
-    return data.dwReserved0 == 0xA000000C || data.dwReserved0 == 0xA0000003;
+    return data.dwReserved0 == IO_REPARSE_TAG_SYMLINK || data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT;
 }
 /* Windows removes a link to a folder only as a folder. What it leads to stays. */
 static bool wr_remove_file(const wr_str *path) {
