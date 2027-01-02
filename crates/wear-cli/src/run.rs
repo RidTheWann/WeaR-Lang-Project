@@ -305,9 +305,12 @@ pub fn bench(opts: &Opts) -> Result<i32, i32> {
     let path = main_file(opts)?;
     let kind = run_kind(opts)?;
     let count = opts.count.unwrap_or(10).max(1);
+    // Optimised, unless only the built-in code generator is there.
+    let quick = kind == Kind::Native && kilat::wanted(&kind, Mode::Quick, opts) && toolchain::native_cc(None).is_none();
+    let mode = opts.mode.unwrap_or(if quick { Mode::Quick } else { Mode::Release });
     let start = Instant::now();
     let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
-    let runnable = prepare(&unit, &kind, opts.mode.unwrap_or(Mode::Release), opts)?;
+    let runnable = prepare(&unit, &kind, mode, opts)?;
     let built = start.elapsed();
     let mut times = vec![];
     for _ in 0..count {

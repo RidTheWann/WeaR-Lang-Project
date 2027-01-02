@@ -22,8 +22,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          # Programs need a C library that is at least as new as the one they were built with: not the newest system.
+          - os: ubuntu-latest
+            runner: ubuntu-24.04
+          - os: macos-latest
+            runner: macos-latest
+          - os: windows-latest
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --locked --release -p wear-cli
@@ -85,6 +92,9 @@ jobs:
       - name: Restore executable permission
         if: runner.os != 'Windows'
         run: chmod +x target/release/wear
+      - name: The compiler has its own code generator
+        if: runner.os != 'macOS'
+        run: ./target/release/wear selftest tests/run/example_hello.wr --target kilat
       - name: Language tests on every available target
         if: ${{ !matrix.msvc }}
         run: ./target/release/wear selftest tests --shard "${{ matrix.shard }}"

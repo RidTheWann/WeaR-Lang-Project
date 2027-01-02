@@ -45,7 +45,9 @@ Selamat pagi, Siti
 
 - **Easy syntax.** Indentation or braces, inferred types, f-strings, comprehensions, `match`, operator overloading,
   generators, decorators, `async`/`await`. Many everyday Python programs run unchanged.
-- **Native programs.** WeaR compiles through C with your system's `clang` or `gcc`. The result is one executable without a runtime to install.
+- **Programs in milliseconds.** WeaR writes machine code itself on Linux and Windows (x86-64), with a code generator and a linker of its own. `wear run` and `wear build`
+  need no C compiler and are [many times faster than Go](#compile-time).
+- **Native programs.** The result is one executable without a runtime to install. `--release` goes through C and your system's `clang` or `gcc` for the fastest program.
 - **Memory without a collector.** The compiler inserts the releases. Structs are stored inline, unshared values are updated in place,
   and there are no pauses. Reference cycles need one `weak` link; `wear run --debug` reports leaks.
 - **Errors before running.** Every value has a type, found by the compiler if you do not write it. What Python would only notice while running, such as a value that
@@ -60,7 +62,8 @@ Selamat pagi, Siti
 
 ## Get started
 
-You need [Rust](https://rustup.rs) to build the compiler, and `clang` or `gcc` for native programs. JavaScript output needs neither.
+You need [Rust](https://rustup.rs) and `clang` or `gcc` to build the compiler (on Windows `clang`: `winget install LLVM.LLVM`). The finished compiler needs nothing else on
+Linux and Windows with x86-64; `--release`, WebAssembly and native programs on other machines use `clang` or `gcc`.
 
 ```sh
 cargo build --release -p wear-cli      # the compiler is target/release/wear
@@ -71,7 +74,8 @@ cargo build --release -p wear-cli      # the compiler is target/release/wear
 |---|---|
 | `wear run app.wr` | compile and run |
 | `wear run --target js app.wr` | run it with Node; options go before the file, what follows it is for the program |
-| `wear build app.wr` | native executable |
+| `wear build app.wr` | native executable, in milliseconds |
+| `wear build app.wr --release` | optimised with `clang` or `gcc` |
 | `wear build app.wr --target windows` | native executable for another system |
 | `wear build app.wr --target web` | one HTML file |
 | `wear build app.wr --target js` | JavaScript module with TypeScript declarations |
@@ -114,8 +118,9 @@ languages are in [`bench/`](bench), written the same way without tricks for one 
 ## How it works
 
 ```
-*.wr ─ lexer, parser ─ types, monomorphization ─ typed IR ─┬─ C ─ clang/gcc ─ native, wasm
-      (keywords are data)                                  └─ JavaScript
+*.wr ─ lexer, parser ─ types, monomorphization ─ typed IR ─┬─ machine code ─ native (Linux and Windows, x86-64)
+      (keywords are data)                                  ├─ C ─ clang/gcc ─ native (optimised, every system), wasm
+                                                           └─ JavaScript
 ```
 
 The compiler is a Rust workspace without external dependencies, and the standard library is written in WeaR. See

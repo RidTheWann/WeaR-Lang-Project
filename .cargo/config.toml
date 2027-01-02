@@ -1,0 +1,6 @@
+# The compiler for Windows needs no runtime library of Visual C++ on the user's computer, and starts faster without.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
