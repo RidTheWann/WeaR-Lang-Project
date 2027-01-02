@@ -388,6 +388,9 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
             };
             clock::step("lower");
             if opts.mode != Some(Mode::Debug) {
+                let code = wear_backend_native::encode(&module, &Default::default());
+                clock::step("code");
+                ui::note(&format!("{} bytes of code", code.iter().map(|c| c.bytes.len()).sum::<usize>()));
                 module.funs = wear_backend_native::optimized(&module);
                 clock::step("optimise");
             }

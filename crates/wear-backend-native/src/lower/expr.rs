@@ -884,6 +884,7 @@ fn magic(n: u64) -> (u64, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lower::emit::{fits, float_width};
 
     #[test]
     fn division_by_multiplication() {

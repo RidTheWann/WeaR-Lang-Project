@@ -38,6 +38,12 @@ impl<'a> Context<'a> {
     }
 }
 
+impl Context<'_> {
+    pub fn fun(&self, i: usize) -> &Fun {
+        &self.funs[i]
+    }
+}
+
 /// The function with number `me`, optimised.
 pub fn run(me: usize, cx: &Context) -> Fun {
     let mut f = cx.funs[me].clone();

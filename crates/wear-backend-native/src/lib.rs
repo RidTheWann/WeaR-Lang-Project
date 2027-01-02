@@ -5,7 +5,7 @@
 //! ```
 //!
 //! * [`lower`]: decides where references are counted and turns every function into MIR
-//! * [`mir`]: code with virtual registers; the contract between the parts
+//! * [`mir`]: code with virtual registers; the contract between the parts. [`verify`] finds mistakes in it
 //! * [`opt`]: makes it faster
 //! * [`ra`]: gives the virtual registers real ones
 //! * [`x64`]: writes the instructions
@@ -22,6 +22,7 @@ pub mod opt;
 pub mod ra;
 pub mod rt;
 pub mod stub;
+pub mod verify;
 pub mod x64;
 
 use mir::{Fun, Sym};
@@ -50,17 +51,33 @@ pub fn compile(p: &Program, map: &SourceMap, step: &mut dyn FnMut(&'static str))
 /// Functions per thread that are worth starting it.
 const WORTH_A_THREAD: usize = 200;
 
+fn optimise(i: usize, cx: &opt::Context) -> Fun {
+    let check = |f: &Fun| {
+        if let Err(why) = verify::check(f) {
+            panic!("{why}\n{}", mir::dump(f));
+        }
+    };
+    if cfg!(debug_assertions) {
+        check(cx.fun(i));
+    }
+    let f = opt::run(i, cx);
+    if cfg!(debug_assertions) {
+        check(&f);
+    }
+    f
+}
+
 /// The functions of the module, optimised. Only for looking at them: [`encode`] does it itself.
 pub fn optimized(module: &Module) -> Vec<Fun> {
     let cx = opt::Context::new(&module.funs, module.quiet);
-    (0..module.funs.len()).map(|i| opt::run(i, &cx)).collect()
+    (0..module.funs.len()).map(|i| optimise(i, &cx)).collect()
 }
 
 /// Machine code of all functions, made by all processors.
 pub fn encode(module: &Module, options: &Options) -> Vec<Code> {
     let funs = &module.funs[..];
     let cx = opt::Context::new(funs, module.quiet);
-    let compile = |i: usize| x64::compile(&opt::run(i, &cx), options);
+    let compile = |i: usize| x64::compile(&optimise(i, &cx), options);
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
     let threads = processors.min(funs.len() / WORTH_A_THREAD + 1);
     if threads == 1 {
