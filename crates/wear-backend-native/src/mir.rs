@@ -460,6 +460,9 @@ pub struct Fun {
     pub params: Vec<V>,
     /// Class of every virtual register.
     pub regs: Vec<Class>,
+    /// Registers that hold a pointer to an object and never null, unless the object was moved away. Only a hint
+    /// for the optimiser.
+    pub objects: Vec<V>,
     pub slots: Vec<SlotInfo>,
     pub blocks: Vec<Block>,
 }
@@ -543,7 +546,80 @@ impl Inst {
     }
 }
 
+impl Inst {
+    /// Calls `f` for every register, first for those the instruction reads, then with `true` for those it writes.
+    pub fn each_mut(&mut self, f: &mut impl FnMut(&mut V, bool)) {
+        use Inst::*;
+        match self {
+            Int { d, .. } | Float { d, .. } | Alloc { d, .. } => f(d, true),
+            Mov { d, s } => {
+                f(s, false);
+                f(d, true);
+            }
+            Lea { d, a } | Load { d, a, .. } => {
+                a.each_mut(&mut |v| f(v, false));
+                f(d, true);
+            }
+            Store { a, s, .. } => {
+                a.each_mut(&mut |v| f(v, false));
+                s.each_mut(&mut |v| f(v, false));
+            }
+            Bin { d, a, b, .. } => {
+                f(a, false);
+                b.each_mut(&mut |v| f(v, false));
+                f(d, true);
+            }
+            MulHigh { d, a, b, .. } | FloatBin { d, a, b, .. } | Div { d, a, b, .. } | Shift { d, a, n: b, .. } => {
+                f(a, false);
+                f(b, false);
+                f(d, true);
+            }
+            Neg { d, a, .. }
+            | Not { d, a, .. }
+            | Ext { d, a, .. }
+            | FloatFn { d, a, .. }
+            | IntToFloat { d, a, .. }
+            | FloatToFloat { d, a, .. }
+            | FloatToInt { d, a, .. }
+            | Bits { d, a } => {
+                f(a, false);
+                f(d, true);
+            }
+            Set { d, c } => {
+                c.each_mut(&mut |v| f(v, false));
+                f(d, true);
+            }
+            Check { c, .. } | Exit { c, .. } => c.each_mut(&mut |v| f(v, false)),
+            Select { d, c, a, b } => {
+                c.each_mut(&mut |v| f(v, false));
+                f(a, false);
+                f(b, false);
+                f(d, true);
+            }
+            Index { d, i, len, .. } => {
+                f(i, false);
+                len.each_mut(&mut |v| f(v, false));
+                f(d, true);
+            }
+            Retain { p, .. } | Release { p, .. } | Free { p, .. } => f(p, false),
+            Call(c) => {
+                c.each_mut(&mut |v| f(v, false));
+                c.rets.iter_mut().for_each(|v| f(v, true));
+            }
+        }
+    }
+}
+
 impl Addr {
+    pub fn each_mut(&mut self, f: &mut impl FnMut(&mut V)) {
+        if let Base::V(v) = &mut self.base {
+            f(v);
+        }
+        if let Some((v, _)) = &mut self.index {
+            f(v);
+        }
+    }
+
     pub fn uses(&self, f: &mut impl FnMut(V)) {
         if let Base::V(v) = self.base {
             f(v);
@@ -555,6 +631,12 @@ impl Addr {
 }
 
 impl Opnd {
+    pub fn each_mut(&mut self, f: &mut impl FnMut(&mut V)) {
+        if let Opnd::V(v) = self {
+            f(v);
+        }
+    }
+
     pub fn uses(&self, f: &mut impl FnMut(V)) {
         if let Opnd::V(v) = self {
             f(*v);
@@ -563,6 +645,23 @@ impl Opnd {
 }
 
 impl Cmp {
+    pub fn each_mut(&mut self, f: &mut impl FnMut(&mut V)) {
+        match self {
+            Cmp::Int { a, b, .. } | Cmp::Test { a, b, .. } => {
+                f(a);
+                b.each_mut(f);
+            }
+            Cmp::Mem { a, b, .. } => {
+                a.each_mut(f);
+                b.each_mut(f);
+            }
+            Cmp::Float { a, b, .. } => {
+                f(a);
+                f(b);
+            }
+        }
+    }
+
     pub fn uses(&self, f: &mut impl FnMut(V)) {
         match self {
             Cmp::Int { a, b, .. } | Cmp::Test { a, b, .. } => {
@@ -582,6 +681,22 @@ impl Cmp {
 }
 
 impl Call {
+    /// Without the results.
+    pub fn each_mut(&mut self, f: &mut impl FnMut(&mut V)) {
+        match &mut self.to {
+            Callee::Sym(_) => {}
+            Callee::V(v) => f(v),
+            Callee::Mem(a) => a.each_mut(f),
+        }
+        for a in &mut self.args {
+            match a {
+                Arg::V(v) => f(v),
+                Arg::Int(_) => {}
+                Arg::Lea(a) => a.each_mut(f),
+            }
+        }
+    }
+
     pub fn uses(&self, f: &mut impl FnMut(V)) {
         match &self.to {
             Callee::Sym(_) => {}
@@ -598,7 +713,41 @@ impl Call {
     }
 }
 
+impl Block {
+    /// The block, leaving an empty one behind.
+    pub fn take(&mut self) -> Block {
+        let Block { cold, depth, .. } = *self;
+        std::mem::replace(self, Block { insts: vec![], term: Term::Never, cold, depth })
+    }
+
+    /// Calls `f` for every target of a jump.
+    pub fn retarget(&mut self, f: &mut impl FnMut(&mut B)) {
+        for i in &mut self.insts {
+            if let Inst::Exit { to, .. } = i {
+                f(to);
+            }
+        }
+        match &mut self.term {
+            Term::Jump(t) => f(t),
+            Term::If { yes, no, .. } => {
+                f(yes);
+                f(no);
+            }
+            Term::Ret(_) | Term::TailCall(_) | Term::Never => {}
+        }
+    }
+}
+
 impl Term {
+    pub fn each_mut(&mut self, f: &mut impl FnMut(&mut V)) {
+        match self {
+            Term::Jump(_) | Term::Never => {}
+            Term::If { c, .. } => c.each_mut(f),
+            Term::Ret(vs) => vs.iter_mut().for_each(f),
+            Term::TailCall(c) => c.each_mut(f),
+        }
+    }
+
     pub fn uses(&self, f: &mut impl FnMut(V)) {
         match self {
             Term::Jump(_) | Term::Never => {}

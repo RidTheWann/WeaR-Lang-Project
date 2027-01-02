@@ -1,11 +1,12 @@
 //! "Kilat": machine code for x86-64 Linux without a C compiler, an assembler or a linker.
 //!
 //! ```text
-//! typed IR ──lower──▶ MIR ──ra, x64──▶ code of each function ──stub──▶ executable
+//! typed IR ──lower──▶ MIR ──opt──▶ MIR ──ra, x64──▶ code of each function ──stub──▶ executable
 //! ```
 //!
 //! * [`lower`]: decides where references are counted and turns every function into MIR
 //! * [`mir`]: code with virtual registers; the contract between the parts
+//! * [`opt`]: makes it faster
 //! * [`ra`]: gives the virtual registers real ones
 //! * [`x64`]: writes the instructions
 //! * [`stub`]: the compiled runtime, an executable with room for a program, and the "linker" that fills it
@@ -17,6 +18,7 @@ pub mod layout;
 pub mod lower;
 pub mod mir;
 pub mod mirc;
+pub mod opt;
 pub mod ra;
 pub mod rt;
 pub mod stub;
@@ -37,29 +39,41 @@ pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"
 pub fn compile(p: &Program, map: &SourceMap) -> Option<Vec<u8>> {
     let stub = Stub::pick(&p.std_modules)?;
     let module = lower::program(p, map, &|name| stub.external(name))?;
-    Some(stub.link(&module, &encode(&module.funs, &Options::default())))
+    Some(stub.link(&module, &encode(&module, &Options::default())))
 }
 
 /// Functions per thread that are worth starting it.
 const WORTH_A_THREAD: usize = 200;
 
+/// The functions of the module, optimised. Only for looking at them: [`encode`] does it itself.
+pub fn optimized(module: &Module) -> Vec<Fun> {
+    let cx = opt::Context::new(&module.funs, module.quiet);
+    (0..module.funs.len()).map(|i| opt::run(i, &cx)).collect()
+}
+
 /// Machine code of all functions, made by all processors.
-pub fn encode(funs: &[Fun], options: &Options) -> Vec<Code> {
+pub fn encode(module: &Module, options: &Options) -> Vec<Code> {
+    let funs = &module.funs[..];
+    let cx = opt::Context::new(funs, module.quiet);
+    let compile = |i: usize| x64::compile(&opt::run(i, &cx), options);
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
     let threads = processors.min(funs.len() / WORTH_A_THREAD + 1);
     if threads == 1 {
-        return funs.iter().map(|f| x64::compile(f, options)).collect();
+        return (0..funs.len()).map(compile).collect();
     }
     let next = AtomicUsize::new(0);
     let (send, receive) = mpsc::channel();
     std::thread::scope(|scope| {
         for _ in 0..threads {
-            let (send, next) = (send.clone(), &next);
+            let (send, next, compile) = (send.clone(), &next, &compile);
             scope.spawn(move || loop {
                 // Not one by one: most functions are tiny.
                 let from = next.fetch_add(16, Ordering::Relaxed);
-                let Some(part) = funs.get(from..funs.len().min(from + 16)).filter(|p| !p.is_empty()) else { return };
-                let code: Vec<Code> = part.iter().map(|f| x64::compile(f, options)).collect();
+                let part = from..funs.len().min(from + 16);
+                if part.is_empty() {
+                    return;
+                }
+                let code: Vec<Code> = part.map(compile).collect();
                 if send.send((from, code)).is_err() {
                     return;
                 }
@@ -84,6 +98,8 @@ pub struct Module {
     pub data: Vec<u8>,
     /// Places in `data` (byte offsets) that get the address of a symbol as 64-bit number.
     pub pointers: Vec<(u32, Sym)>,
+    /// No class has a `__del__`.
+    pub quiet: bool,
 }
 
 /// Machine code of one function. It can be placed at any address that is a multiple of 16.

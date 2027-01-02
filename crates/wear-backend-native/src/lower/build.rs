@@ -1,6 +1,8 @@
 //! Puts a function together, block by block.
 
+use crate::layout::{Count, Leaf};
 use crate::mir::*;
+use crate::opt::tidy::tidy;
 
 /// Blocks are numbered when they are made and get their place in the code when they are begun.
 pub struct Build {
@@ -51,6 +53,15 @@ impl Build {
 
     pub fn float(&mut self) -> V {
         self.v(Class::Float)
+    }
+
+    /// The register for a part of a value.
+    pub fn leaf(&mut self, l: &Leaf) -> V {
+        let v = self.v(l.kind.class());
+        if l.count != Count::No && !l.null {
+            self.f.objects.push(v);
+        }
+        v
     }
 
     pub fn param(&mut self, class: Class) -> V {
@@ -195,95 +206,9 @@ impl Build {
 
     // -------------------------------------------------------------- finish
 
-    /// Drops what cannot be reached, skips empty blocks, joins blocks that follow each other.
+    /// The function, with its blocks in the order in which they were begun.
     pub fn finish(mut self) -> Fun {
-        let n = self.blocks.len();
-        // Where a jump to each block ends up.
-        let goal: Vec<u32> = (0..n as u32)
-            .map(|b| {
-                let mut at = b;
-                for _ in 0..16 {
-                    match &self.blocks[at as usize] {
-                        Block { insts, term: Term::Jump(t), .. } if insts.is_empty() && t.0 != at => at = t.0,
-                        _ => break,
-                    }
-                }
-                at
-            })
-            .collect();
-        let mut entries = vec![0u32; n];
-        let mut todo = vec![0u32];
-        entries[0] = 1;
-        while let Some(b) = todo.pop() {
-            let block = &mut self.blocks[b as usize];
-            let mut reach = |t: &mut B| {
-                t.0 = goal[t.0 as usize];
-                entries[t.0 as usize] += 1;
-                if entries[t.0 as usize] == 1 {
-                    todo.push(t.0);
-                }
-            };
-            for i in &mut block.insts {
-                if let Inst::Exit { to, .. } = i {
-                    reach(to);
-                }
-            }
-            match &mut block.term {
-                Term::Jump(t) => reach(t),
-                Term::If { yes, no, .. } if goal[yes.0 as usize] == goal[no.0 as usize] => {
-                    reach(yes);
-                    block.term = Term::Jump(*yes);
-                }
-                Term::If { yes, no, .. } => {
-                    reach(yes);
-                    reach(no);
-                }
-                _ => {}
-            }
-        }
-        let mut number = vec![u32::MAX; n];
-        let mut out: Vec<Block> = Vec::with_capacity(self.order.len());
-        let mut kept = vec![];
-        for &B(b) in &self.order {
-            let b = b as usize;
-            if entries[b] == 0 {
-                continue;
-            }
-            let mut block = std::mem::replace(
-                &mut self.blocks[b],
-                Block { insts: vec![], term: Term::Never, cold: false, depth: 0 },
-            );
-            entries[b] = 0;
-            while let Term::Jump(B(t)) = block.term {
-                let next = &mut self.blocks[t as usize];
-                if entries[t as usize] != 1 || t == 0 || next.cold != block.cold || next.depth != block.depth {
-                    break;
-                }
-                entries[t as usize] = 0;
-                block.insts.append(&mut next.insts);
-                block.term = std::mem::replace(&mut next.term, Term::Never);
-            }
-            number[b] = kept.len() as u32;
-            kept.push(b);
-            out.push(block);
-        }
-        for block in &mut out {
-            let fix = |t: &mut B| t.0 = number[t.0 as usize];
-            for i in &mut block.insts {
-                if let Inst::Exit { to, .. } = i {
-                    fix(to);
-                }
-            }
-            match &mut block.term {
-                Term::Jump(t) => fix(t),
-                Term::If { yes, no, .. } => {
-                    fix(yes);
-                    fix(no);
-                }
-                _ => {}
-            }
-        }
-        self.f.blocks = out;
+        self.f.blocks = tidy(self.blocks, &self.order);
         self.f
     }
 }

@@ -152,7 +152,8 @@ pub fn program(p: &Program, map: &SourceMap, external: &dyn Fn(&str) -> Option<u
         next += 1;
     }
     let data = u.data.into_inner();
-    Some(Module { funs, data: data.bytes, pointers: data.pointers })
+    let quiet = p.classes.iter().all(|c| c.del.is_none());
+    Some(Module { funs, data: data.bytes, pointers: data.pointers, quiet })
 }
 
 /// Results that do not fit in registers are written to memory of the caller, whose address is the first argument.

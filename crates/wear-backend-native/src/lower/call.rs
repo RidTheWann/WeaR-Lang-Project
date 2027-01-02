@@ -47,7 +47,7 @@ impl<'a> Lower<'a> {
             self.o.b.call(to, args, vec![], false);
             return Got::Mem(s);
         }
-        let rets: Vec<V> = l.leaves.iter().map(|l| self.o.b.v(l.kind.class())).collect();
+        let rets: Vec<V> = l.leaves.iter().map(|l| self.o.b.leaf(l)).collect();
         self.o.b.call(to, args, rets.clone(), false);
         Got::Regs(rets.into_iter().map(X::V).collect())
     }

@@ -19,7 +19,7 @@ def runtime_source():
     rt = (ROOT / "crates/wear-backend-native/src/rt.rs").read_text()
     listed = re.sub(r"//.*", "", rt[rt.index("names! {") + 8:rt.index("impl Rt")])
     names = re.findall(r"wrk?_\w+", listed)
-    externals = sorted({n for f in (ROOT / "std").glob("*.wr") for n in re.findall(r'\bc "(wr_\w+)"', f.read_text())})
+    externals = sorted({n for f in (ROOT / "std").glob("*.wr") for n in re.findall(r'"(wr_\w+)"', f.read_text())})
     line = lambda n: f"    (U)(uintptr_t)&{n},\n"
     return f"""#define _GNU_SOURCE
 #include <signal.h>

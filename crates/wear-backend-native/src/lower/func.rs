@@ -236,7 +236,9 @@ impl<'a> Lower<'a> {
                     return Xs::one(X::V(self.o.b.param(Class::Int)));
                 }
                 let l = self.layout(self.local_type(*p));
-                l.leaves.iter().map(|l| X::V(self.o.b.param(l.kind.class()))).collect()
+                let regs: Vec<V> = l.leaves.iter().map(|l| self.o.b.leaf(l)).collect();
+                self.o.b.f.params.extend(&regs);
+                regs.into_iter().map(X::V).collect()
             })
             .collect();
         let root = self.o.b.cold_block();

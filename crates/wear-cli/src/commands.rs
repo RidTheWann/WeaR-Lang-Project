@@ -379,10 +379,13 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
                 }
                 Some(at as u32)
             };
-            let Some(module) = wear_backend_native::lower::program(program, &unit.map, &external) else {
+            let Some(mut module) = wear_backend_native::lower::program(program, &unit.map, &external) else {
                 ui::error("this program needs a C compiler");
                 return Err(EXIT_COMPILE_ERROR);
             };
+            if opts.mode != Some(Mode::Debug) {
+                module.funs = wear_backend_native::optimized(&module);
+            }
             if what == "mir" {
                 module.funs.iter().for_each(|f| ui::out(&wear_backend_native::mir::dump(f)));
             } else {

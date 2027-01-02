@@ -108,7 +108,9 @@ impl<'a> Emit<'a> {
     // --------------------------------------------------------------- memory
 
     pub fn load_leaf(&mut self, l: &Leaf, a: Addr, mem: Mem) -> X {
-        X::V(self.b.load(l.kind, a.plus(l.off as i32), mem))
+        let d = self.b.leaf(l);
+        self.b.inst(Inst::Load { d, k: l.kind, a: a.plus(l.off as i32), mem });
+        X::V(d)
     }
 
     pub fn load(&mut self, l: &Layout, a: Addr, mem: Mem) -> Xs {
