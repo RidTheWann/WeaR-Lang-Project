@@ -226,11 +226,14 @@ fn help() -> String {
 const HELP_EN: &str = r#"
 usage: wear <command> [options]        wear [options] file.wr [args...]
 
+run, build, check, watch, serve and bench use main.wr in the current directory
+when you omit the file. Pass a directory to use its main.wr instead.
+
 commands
-  run [file] [args...]     compile and run; without a file: main.wr
+  run [file] [args...]     compile and run
       --target native|js|wasm   --release   --debug   --no-run
                            before the file: everything after it belongs to the program
-  build file               make a program or library
+  build [file]             make a program or library
       -o <path>            output path
       --target native      native program for this machine (default); needs no C compiler
       --target js          ES module for Node, Deno, Bun and browsers
@@ -244,7 +247,7 @@ commands
       --debug              checks and debug info   --minimal     smallest size
       --native-cpu         use every feature of this CPU
       --cc <compiler>      --cflags "<flags>"      -l <library>
-  check files...           report errors only (--json for editors, --target)
+  check [files...]         check without running (--json for editors, --target)
   fmt files...             format in place (--check: only report)
   translate file --to id   rewrite keywords in another language (-o <path>)
   doc [name]               the standard library: json, str, sorted, math.sqrt, str.split
@@ -277,11 +280,14 @@ exit status: 0 success, 1 compile error, 2 wrong usage, 70 internal error; `run`
 const HELP_ID: &str = r#"
 pemakaian: wear <perintah> [opsi]      wear [opsi] berkas.wr [argumen...]
 
+Tanpa nama berkas, run, build, check, watch, serve, dan bench memakai main.wr
+di direktori saat ini. Berikan nama direktori untuk memakai main.wr di dalamnya.
+
 perintah
-  run [berkas] [argumen...]  kompilasi dan jalankan; tanpa berkas: main.wr
+  run [berkas] [argumen...]  kompilasi dan jalankan
       --target native|js|wasm   --release   --debug   --no-run
                            sebelum berkas: semua yang ada setelahnya milik program
-  build berkas             buat program atau pustaka
+  build [berkas]           buat program atau pustaka
       -o <path>            letak hasil
       --target native      program native untuk mesin ini (bawaan); tanpa kompiler C
       --target js          modul ES untuk Node, Deno, Bun, dan peramban
@@ -295,7 +301,7 @@ perintah
       --debug              pemeriksaan dan info debug   --minimal  ukuran terkecil
       --native-cpu         pakai semua fitur CPU ini
       --cc <kompiler>      --cflags "<flag>"       -l <pustaka>
-  check berkas...          hanya laporkan galat (--json untuk editor, --target)
+  check [berkas...]        periksa tanpa menjalankan (--json untuk editor, --target)
   fmt berkas...            rapikan di tempat (--check: hanya laporkan)
   translate berkas --to id ganti kata kunci ke bahasa lain (-o <path>)
   doc [nama]               pustaka standar: json, str, sorted, math.sqrt, str.split

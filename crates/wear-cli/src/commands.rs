@@ -6,7 +6,7 @@ use crate::front::{self, DiskLoader, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::json::Json;
 use crate::support::Os;
 use crate::ui::{self, tr};
-use crate::{clock, kilat, packages, wasm, web};
+use crate::{clock, kilat, packages, project, wasm, web};
 use std::path::{Path, PathBuf};
 use wear_backend_c::CTarget;
 use wear_syntax::diag::Diag;
@@ -28,12 +28,11 @@ fn one_file<'a>(opts: &'a Opts, command: &str) -> Result<&'a str, i32> {
 // -------------------------------------------------------------------- build
 
 pub fn build(opts: &Opts) -> Result<i32, i32> {
-    let file = one_file(opts, "build")?;
+    let path = project::main_file(opts, "build")?;
     let kind = Kind::parse(opts.target.as_deref()).map_err(usage)?;
-    let path = Path::new(file);
-    let out = output_path(path, &kind, opts)?;
+    let out = output_path(&path, &kind, opts)?;
     let mode = opts.mode.unwrap_or(Mode::Release);
-    let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
     clock::step("check");
     let program = unit.program()?;
     let mut made = vec![out.clone()];
@@ -188,9 +187,10 @@ fn default_name(stem: &str, kind: &Kind, os: Os, lib: bool) -> String {
 // -------------------------------------------------------------------- check
 
 pub fn check(opts: &Opts) -> Result<i32, i32> {
-    if opts.files.is_empty() {
-        return Err(usage(tr!("usage: wear check <file.wr>...", "pemakaian: wear check <berkas.wr>...")));
-    }
+    let paths: Vec<_> = match opts.files.as_slice() {
+        [] => vec![project::main_file(opts, "check")?],
+        files => files.iter().map(|name| project::entry_path(name)).collect(),
+    };
     let target = match opts.target.as_deref() {
         // Test targets of `wear selftest` differ only in flags.
         Some("native-debug") => wear_sema::Target::Native,
@@ -198,8 +198,7 @@ pub fn check(opts: &Opts) -> Result<i32, i32> {
     };
     let mut ok = true;
     let mut all = vec![];
-    for file in &opts.files {
-        let path = Path::new(file);
+    for path in &paths {
         let (map, diags) = match front::read_source(path) {
             Ok(text) => {
                 let unit = front::analyse(path, text, target, opts.dialect.as_deref(), DiskLoader::default());
@@ -208,7 +207,7 @@ pub fn check(opts: &Opts) -> Result<i32, i32> {
             Err(message) => {
                 ok = false;
                 if opts.json {
-                    let position = [("file", Json::str(file.as_str())), ("line", Json::num(1)), ("col", Json::num(1))];
+                    let position = [("file", Json::str(path.to_string_lossy())), ("line", Json::num(1)), ("col", Json::num(1))];
                     let mut pairs = vec![("severity", Json::str("error"))];
                     pairs.extend(position);
                     pairs.extend([("message", Json::str(message.clone())), ("en", Json::str(message.clone())), ("id", Json::str(message))]);

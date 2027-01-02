@@ -165,6 +165,9 @@ fn wrong_usage_is_status_2() {
         (&["frobnicate"][..], "unknown command"),
         (&["buidl", "a.wr"], "did you mean 'build'"),
         (&["build"], "usage"),
+        (&["check"], "main.wr"),
+        (&["build", "--msg", "id"], "pemakaian: wear build"),
+        (&["build", "a.wr", "b.wr"], "unexpected argument 'b.wr'"),
         (&["build", "a.wr", "--target", "amiga"], "unknown target"),
         (&["build", "a.wr", "--relase"], "--release"),
         (&["build", "a.wr", "-o", "a.wr", "--target", "js"], "overwrite"),
@@ -435,6 +438,46 @@ fn new_projects_run_in_both_languages() {
         let got = dir.wear(&["run"]).current_dir(dir.0.join("aplikasi")).output().unwrap();
         assert!(text(&got.stdout).starts_with("Halo, dunia!\n"), "{}", text(&got.stderr));
     }
+}
+
+#[test]
+fn check_and_build_use_the_project_entry_point() {
+    let dir = Dir::new("entry");
+    dir.ok(&["new", "app", "--msg", "id"]);
+    assert_eq!(dir.ok(&["check", "app"]), "tidak ada galat\n");
+    dir.ok(&["build", "app", "--target", "web"]);
+    assert!(dir.read("main.html").contains("Halo"));
+    let got = dir.run(&["build", "app", "--target", "js", "-o", "app/main.wr"]);
+    assert_eq!(got.status.code(), Some(2));
+    assert!(text(&got.stderr).contains("overwrite"));
+
+    dir.write("main.wr", "import util\nprint(util.value())\n");
+    dir.write("util.wr", "def value(): return 'from util'\n");
+    dir.write("other.wr", "print(missing)\n");
+    assert_eq!(dir.ok(&["check"]), "no errors\n");
+    dir.ok(&["check", ".", "util.wr", "app"]);
+    dir.ok(&["build", "--target", "js"]);
+    assert!(dir.read("main.mjs").contains("from util"));
+    dir.ok(&["build", ".", "--target", "js", "-o", "out.mjs"]);
+    assert!(dir.read("out.mjs").contains("from util"));
+}
+
+#[test]
+fn check_reports_each_missing_or_invalid_entry() {
+    let dir = Dir::new("entries");
+    std::fs::create_dir(dir.0.join("empty")).unwrap();
+    dir.write("main.wr", "print(missing)\n");
+    let got = dir.run(&["check", "--json"]);
+    assert_eq!(got.status.code(), Some(1));
+    assert!(text(&got.stdout).contains("\"file\":\"main.wr\""));
+    let got = dir.run(&["check", "--json", "empty", "main.wr"]);
+    let json = text(&got.stdout).replace("\\\\", "/");
+    assert_eq!(got.status.code(), Some(1));
+    assert!(json.contains("\"file\":\"empty/main.wr\"") && json.contains("\"file\":\"main.wr\""), "{json}");
+    let got = dir.run(&["build", "empty", "--msg", "id"]);
+    assert_eq!(got.status.code(), Some(1));
+    let error = text(&got.stderr);
+    assert!(error.contains("berkas tidak ditemukan") && error.contains("main.wr"), "{error}");
 }
 
 #[test]

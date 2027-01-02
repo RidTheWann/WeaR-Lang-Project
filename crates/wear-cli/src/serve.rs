@@ -22,7 +22,7 @@ struct Server {
 const STAMP: &str = "/__wear/stamp";
 
 pub fn serve(opts: &Opts) -> Result<i32, i32> {
-    let file = run::main_file(opts)?;
+    let file = crate::project::main_file(opts, "serve")?;
     front::read_source(&file).map_err(|message| {
         ui::error(&message);
         front::EXIT_COMPILE_ERROR

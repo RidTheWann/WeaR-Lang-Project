@@ -1,12 +1,33 @@
-//! `wear new` and `wear targets`.
+//! Project entry points, `wear new` and `wear targets`.
 
 use crate::args::{Mode, Opts};
 use crate::build::{self, Kind};
 use crate::front::{EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::ui::{self, tr};
 use crate::{kilat, packages, toolchain};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use wear_syntax::diag::Lang;
+
+/// A directory names its main program, including when the file is missing.
+pub fn entry_path(name: &str) -> PathBuf {
+    let path = PathBuf::from(name);
+    if path.is_dir() { path.join("main.wr") } else { path }
+}
+
+/// Commands taking one program default to main.wr in the current directory.
+pub fn main_file(opts: &Opts, command: &str) -> Result<PathBuf, i32> {
+    let message = match opts.files.as_slice() {
+        [name] => return Ok(entry_path(name)),
+        [] if Path::new("main.wr").is_file() => return Ok(PathBuf::from("main.wr")),
+        [] => tr!(
+            "which file? No main.wr here.\nusage: wear {command} <file.wr>",
+            "berkas yang mana? Tidak ada main.wr di sini.\npemakaian: wear {command} <berkas.wr>"
+        ),
+        [_, extra, ..] => tr!("unexpected argument '{extra}'", "argumen '{extra}' tidak diharapkan"),
+    };
+    ui::error(&message);
+    Err(EXIT_USAGE)
+}
 
 const MAIN_EN: &str = r#"# {project}: run with `wear run`
 
@@ -37,10 +58,12 @@ const README_EN: &str = "# {project}
 A program written in WeaR.
 
 ```
+wear check                    # check main.wr and its imports
 wear run                      # compile and run
 wear watch                    # run again after every change
-wear build main.wr            # optimised program
-wear build main.wr --target web   # one HTML file
+wear build                    # native program
+wear build --release          # optimise with a C compiler
+wear build --target web       # one HTML file
 wear fmt main.wr              # tidy up the source
 wear add owner/repo           # use a package from GitHub
 ```
@@ -51,10 +74,12 @@ const README_ID: &str = "# {project}
 Program yang ditulis dengan WeaR.
 
 ```
+wear check                    # periksa main.wr dan modul yang diimpor
 wear run                      # kompilasi dan jalankan
 wear watch                    # jalankan lagi setiap ada perubahan
-wear build main.wr            # program teroptimasi
-wear build main.wr --target web   # satu berkas HTML
+wear build                    # program native
+wear build --release          # optimalkan dengan kompiler C
+wear build --target web       # satu berkas HTML
 wear fmt main.wr              # rapikan kode
 wear add pemilik/repo         # pakai paket dari GitHub
 ```
