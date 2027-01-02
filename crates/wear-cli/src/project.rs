@@ -1,10 +1,10 @@
 //! `wear new` and `wear targets`.
 
-use crate::args::Opts;
+use crate::args::{Mode, Opts};
+use crate::build::{self, Kind};
 use crate::front::{EXIT_COMPILE_ERROR, EXIT_USAGE};
-use crate::toolchain;
 use crate::ui::{self, tr};
-use crate::{build, packages};
+use crate::{kilat, packages, toolchain};
 use std::path::Path;
 use wear_syntax::diag::Lang;
 
@@ -109,14 +109,17 @@ pub fn targets(opts: &Opts) -> Result<i32, i32> {
         format!("{} ({version})", cc.program.display())
     };
     let missing = |what: String| Err(what);
+    // What the built-in code generator can do, and what a C compiler adds to it.
+    let native = |kind: Kind, cc: Option<toolchain::Cc>, needed: &str| {
+        match (kilat::wanted(&kind, Mode::Quick, opts), cc.map(compiler)) {
+            (true, Some(cc)) => Ok(tr!("built in; with --release: {cc}", "bawaan; dengan --release: {cc}")),
+            (true, None) => Ok(tr!("built in; --release needs {needed}", "bawaan; --release membutuhkan {needed}")),
+            (false, Some(cc)) => Ok(cc),
+            (false, None) => missing(tr!("needs {needed}", "membutuhkan {needed}")),
+        }
+    };
     let mut rows: Vec<(String, Result<String, String>)> = vec![];
-    rows.push((
-        "native".into(),
-        toolchain::native_cc(requested).map(compiler).map_or_else(
-            || missing(tr!("needs clang, gcc or zig", "membutuhkan clang, gcc atau zig")),
-            Ok,
-        ),
-    ));
+    rows.push(("native".into(), native(Kind::Native, toolchain::native_cc(requested), "clang / gcc / zig")));
     let engine = toolchain::js_engine().map(|e| {
         let version = toolchain::version_line(&e.program, &["--version"]).unwrap_or_default();
         format!("{} ({} {version})", e.program.display(), e.name)
@@ -136,9 +139,8 @@ pub fn targets(opts: &Opts) -> Result<i32, i32> {
     ));
     rows.push(("c".into(), Ok(tr!("built in", "bawaan"))));
     for (name, ..) in toolchain::SYSTEMS {
-        let found = toolchain::system_cc(name, None).map(compiler);
-        let hint = if *name == "windows" { "zig / mingw-w64" } else { "zig" };
-        rows.push((name.to_string(), found.map_or_else(|| missing(tr!("needs {hint}", "membutuhkan {hint}")), Ok)));
+        let needed = if *name == "windows" { "zig / mingw-w64" } else { "zig" };
+        rows.push((name.to_string(), native(Kind::System(name.to_string()), toolchain::system_cc(name, None), needed)));
     }
     for (name, state) in rows {
         let (mark, text) = match state {

@@ -14,7 +14,7 @@ mod symbols;
 
 use crate::mir::Sym;
 use crate::rt::NAMES;
-use crate::{Code, Module, RelocKind};
+use crate::{Code, Module, RelocKind, System};
 use cc::{Cc, Variant};
 pub use cc::{CODE_BASE, DATA_BASE};
 use elf::{Image, Segment, HEADER, PT_LOAD};
@@ -66,10 +66,13 @@ fn align(n: usize, to: usize) -> usize {
 }
 
 impl Stub {
-    /// The runtime for a program that imports these standard modules. `None` when this compiler was built on a
-    /// system without support for Kilat, or when this system cannot run what needs libc.
-    pub fn pick(_modules: &[String]) -> Option<&'static Stub> {
+    /// The runtime for programs of a system. `None` when this compiler was built without it, or when it is for this
+    /// system, which lacks what programs with libc need.
+    pub fn pick(system: System) -> Option<&'static Stub> {
         static RUNS: OnceLock<bool> = OnceLock::new();
+        if system != System::Linux {
+            return None;
+        }
         let stub = STUB.as_ref()?;
         RUNS.get_or_init(|| stub.full.runs_here()).then_some(stub)
     }

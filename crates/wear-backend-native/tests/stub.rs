@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use wear_backend_native::mir::{Fun, Sym};
 use wear_backend_native::rt::{Rt, NAMES};
 use wear_backend_native::stub::{Stub, CODE_BASE, DATA_BASE};
-use wear_backend_native::{Code, Module, Reloc, RelocKind};
+use wear_backend_native::{Code, Module, Reloc, RelocKind, System};
 
 /// What goes into an argument register.
 #[derive(Clone, Copy)]
@@ -130,7 +130,7 @@ fn offset(data: Sym) -> u32 {
 }
 
 fn stub() -> &'static Stub {
-    Stub::pick(&[]).expect("the tests need a C compiler at build time")
+    Stub::pick(System::Linux).expect("the tests need a C compiler at build time")
 }
 
 /// A new path for a file of these tests.

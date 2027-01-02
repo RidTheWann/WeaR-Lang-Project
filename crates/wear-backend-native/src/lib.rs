@@ -32,13 +32,40 @@ use stub::Stub;
 use wear_ir::Program;
 use wear_syntax::source::SourceMap;
 
-/// Whether this compiler can make programs for the machine it runs on.
-pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+/// The systems that programs can be made for, with an x86-64 processor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum System {
+    Linux,
+    Windows,
+}
+
+impl System {
+    /// The one that this compiler runs on, if it is one of them.
+    pub const HOST: Option<System> = if !cfg!(target_arch = "x86_64") {
+        None
+    } else if cfg!(target_os = "linux") {
+        Some(System::Linux)
+    } else if cfg!(target_os = "windows") {
+        Some(System::Windows)
+    } else {
+        None
+    };
+}
+
+/// Whether this compiler contains a runtime for the system. If it is the one it runs on: one that works here.
+pub fn available(system: System) -> bool {
+    Stub::pick(system).is_some()
+}
 
 /// The executable for a checked program. `None` if the program calls foreign functions that are not part of WeaR, or
 /// if this compiler was built without the runtime. `step` is called with the name of every step that was done.
-pub fn compile(p: &Program, map: &SourceMap, step: &mut dyn FnMut(&'static str)) -> Option<Vec<u8>> {
-    let stub = Stub::pick(&p.std_modules)?;
+pub fn compile(
+    p: &Program,
+    map: &SourceMap,
+    system: System,
+    step: &mut dyn FnMut(&'static str),
+) -> Option<Vec<u8>> {
+    let stub = Stub::pick(system)?;
     let module = lower::program(p, map, &|name| stub.external(name))?;
     step("lower");
     let code = encode(&module, &Options::default());

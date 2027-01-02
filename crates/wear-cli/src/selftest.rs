@@ -13,13 +13,19 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use wear_backend_native::System;
 
 /// Building may have to wait for a loaded machine; the limit only exists to stop endless loops.
 const BUILD_LIMIT: Duration = Duration::from_secs(180);
 const RUN_LIMIT: u64 = 20;
 const MAX_DIFF_LINES: usize = 24;
 
-const TARGETS: [&str; 5] = ["kilat", "native", "native-debug", "js", "wasm"];
+/// `kilat-windows`: programs for Windows that run with Wine.
+const TARGETS: &[&str] = if cfg!(target_os = "linux") {
+    &["kilat", "kilat-windows", "native", "native-debug", "js", "wasm"]
+} else {
+    &["kilat", "native", "native-debug", "js", "wasm"]
+};
 const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// `-O0 -g1`: with sanitizers the C compiler needs four times as long to optimize a program as it does otherwise.
 const SANITIZE: &str = "-O0 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer -DWR_LIBC_MALLOC";
@@ -159,8 +165,15 @@ fn probe(target: &str) -> Result<(), String> {
     let no_cc = || tr!("no C compiler", "tidak ada kompiler C");
     let no_js = || tr!("no JavaScript engine", "tidak ada mesin JavaScript");
     match target {
-        "kilat" if kilat::works() => Ok(()),
-        "kilat" => Err(tr!("only on Linux with x86-64", "hanya di Linux dengan x86-64")),
+        "kilat" if System::HOST.is_some_and(kilat::works) => Ok(()),
+        "kilat" => Err(tr!("only on Linux and Windows with x86-64", "hanya di Linux dan Windows dengan x86-64")),
+        "kilat-windows" if !kilat::works(System::Windows) => {
+            Err(tr!("this compiler cannot make programs for Windows", "kompiler ini tidak bisa membuat program untuk Windows"))
+        }
+        "kilat-windows" => match toolchain::find_program("wine") {
+            Some(_) => Ok(()),
+            None => Err(tr!("Wine is not installed", "Wine tidak terpasang")),
+        },
         "native" => toolchain::native_cc(None).map(drop).ok_or_else(no_cc),
         "js" => toolchain::js_engine().map(drop).ok_or_else(no_js),
         "wasm" => {
@@ -237,7 +250,9 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
     }
     let side = |ext: &str| std::fs::read(case.path.with_extension(ext)).ok();
     let side_text = |ext: &str| side(ext).map(|b| normalise(&b));
-    if let Some(reason) = side_text("skip").and_then(|text| skip_reason(&text, job.target, std::env::consts::OS)) {
+    let wine = job.target == "kilat-windows";
+    let system = if wine { "windows" } else { std::env::consts::OS };
+    if let Some(reason) = side_text("skip").and_then(|text| skip_reason(&text, job.target, system)) {
         return Ok(Outcome::Skip(reason));
     }
     let (target, flags): (&str, &[&str]) = match job.target {
@@ -246,19 +261,27 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
         "native-debug" => ("native", &["--debug", "--cflags", SANITIZE]),
         other => (other, &["--release"]),
     };
+    // Every run gets its own directory, so that tests that write files do not meet each other.
+    let dir = std::env::temp_dir().join(format!("wear-test-{}-{index}", std::process::id()));
+    let exe = dir.with_extension("exe");
     let mut cmd = this_program()?;
-    cmd.args(["run", "--no-run", "--msg", "en", "--target", target]).args(flags).arg(&case.path);
+    if wine {
+        cmd.args(["build", "--quiet", "--msg", "en", "--target", "windows", "-o"]).arg(&exe).arg(&case.path);
+    } else {
+        cmd.args(["run", "--no-run", "--msg", "en", "--target", target]).args(flags).arg(&case.path);
+    }
     let built = proc::capture(cmd, b"", BUILD_LIMIT).map_err(|e| e.to_string())?;
     if built.code != Some(0) {
         let code = built.code.map_or("time limit".to_string(), |c| format!("status {c}"));
         return Err(format!("did not compile ({code})\n{}", clip(&built.err(), 40)));
     }
     let program = PathBuf::from(built.out().trim_end_matches(['\n', '\r']));
-
-    // Every run gets its own directory, so that tests that write files do not meet each other.
-    let dir = std::env::temp_dir().join(format!("wear-test-{}-{index}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut cmd = if program.extension().is_some_and(|e| e == "mjs") {
+    let mut cmd = if wine {
+        let mut cmd = Command::new("wine");
+        cmd.arg(&exe).env("WINEDEBUG", "-all");
+        cmd
+    } else if program.extension().is_some_and(|e| e == "mjs") {
         toolchain::js_engine().ok_or("no JavaScript engine")?.command(&program)
     } else {
         Command::new(&program)
@@ -277,9 +300,12 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
     cmd.env("UBSAN_OPTIONS", "halt_on_error=1:exitcode=99:print_stacktrace=1");
     let got = proc::capture(cmd, &side("in").unwrap_or_default(), limit).map_err(|e| e.to_string());
     let _ = std::fs::remove_dir_all(&dir);
+    if wine {
+        let _ = std::fs::remove_file(&exe);
+    }
     let got = got?;
     // `name.windows.out`: what differs on this system.
-    let expected = side_text(&format!("{}.out", std::env::consts::OS)).or_else(|| side_text("out")).unwrap_or_default();
+    let expected = side_text(&format!("{system}.out")).or_else(|| side_text("out")).unwrap_or_default();
     judge(&got, expected_code, &expected, side_text("err").as_deref(), limit)?;
     Ok(Outcome::Pass(got.elapsed))
 }
@@ -382,7 +408,7 @@ fn skip_reason(text: &str, target: &str, system: &str) -> Option<String> {
         }
         let here = systems.contains(&system) || (systems.is_empty() && !names.is_empty());
         // What native programs cannot do does not depend on who makes them.
-        let same = |name: &str| name == target || name == "all" || target == "kilat" && name == "native";
+        let same = |name| name == target || name == "all" || target.starts_with("kilat") && matches!(name, "native" | "kilat");
         let meant = names.is_empty() || names.iter().any(|n| same(n));
         (here && meant).then(|| rest.trim_start_matches(['-', ' ']).to_string())
     })
@@ -498,6 +524,7 @@ mod tests {
         assert_eq!(skip_reason(text, "wasm", "linux").as_deref(), Some("no 64-bit integers"));
         assert_eq!(skip_reason(text, "native-debug", "linux").as_deref(), Some("overflow panics there"));
         assert_eq!(skip_reason("native: no window\n", "kilat", "linux").as_deref(), Some("no window"));
+        assert_eq!(skip_reason("windows: no fork\n", "kilat-windows", "windows").as_deref(), Some("no fork"));
         assert_eq!(skip_reason(text, "native", "linux"), None);
         assert_eq!(skip_reason("all\n", "native", "linux").as_deref(), Some(""));
         assert_eq!(skip_reason("windows: needs sh", "js", "windows").as_deref(), Some("needs sh"));

@@ -15,6 +15,8 @@ use wear_backend_c::CTarget;
 pub struct Runnable {
     pub file: PathBuf,
     engine: Option<JsEngine>,
+    /// Made by the built-in code generator, so it depends on nothing but the files of the program and the compiler.
+    quick: bool,
 }
 
 impl Runnable {
@@ -137,7 +139,7 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
                 write_new(&file, output.code.as_bytes())?;
                 cache::trim(&dir);
             }
-            Ok(Runnable { file, engine: Some(engine) })
+            Ok(Runnable { file, engine: Some(engine), quick: false })
         }
         Kind::Wasm => {
             let engine = need_engine()?.for_wasm();
@@ -148,16 +150,16 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             if !cache::claim(&file) {
                 write_new(&file, module.as_bytes())?;
             }
-            Ok(Runnable { file, engine: Some(engine) })
+            Ok(Runnable { file, engine: Some(engine), quick: false })
         }
         _ => {
-            if let Some(code) = kilat::wanted(kind, mode, opts).then(|| kilat::build(program, &unit.map)).flatten() {
-                let file = dir.join(format!("{}.kilat", cache::quick_key(&[&code])));
+            if let Some(code) = kilat::build(program, &unit.map, kind, mode, opts) {
+                let file = dir.join(format!("{}{}", cache::quick_key(&[&code]), if cfg!(windows) { ".exe" } else { ".kilat" }));
                 if !cache::claim(&file) {
                     build::write_program(&file, &code)?;
                     cache::trim(&dir);
                 }
-                return Ok(Runnable { file, engine: None });
+                return Ok(Runnable { file, engine: None, quick: true });
             }
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, false)?;
             let cc = build::need_cc(kind, opts)?;
@@ -169,7 +171,7 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
                 build::compile_c(&cc, &output.source, &before, &after, &file, opts)?;
                 cache::trim(&dir);
             }
-            Ok(Runnable { file, engine: None })
+            Ok(Runnable { file, engine: None, quick: false })
         }
     }
 }
@@ -211,7 +213,7 @@ pub fn run(opts: &Opts) -> Result<i32, i32> {
         if opts.verbose {
             ui::note(&format!("unchanged, total {:.1?}: {}", start.elapsed(), file.display()));
         }
-        return start_program(Runnable { file, engine: None }, opts);
+        return start_program(Runnable { file, engine: None, quick: true }, opts);
     }
     let kind = run_kind(opts)?;
     let before = again::before();
@@ -224,7 +226,7 @@ pub fn run(opts: &Opts) -> Result<i32, i32> {
         let (total, file) = (start.elapsed(), runnable.file.display());
         ui::note(&format!("front end {front_time:.1?}, total {total:.1?}: {file}"));
     }
-    if unit.diags.is_empty() && runnable.file.extension().is_some_and(|e| e == "kilat") {
+    if unit.diags.is_empty() && runnable.quick {
         again::remember(&path, opts, &unit.inputs, &before, &runnable.file);
     }
     drop(unit);

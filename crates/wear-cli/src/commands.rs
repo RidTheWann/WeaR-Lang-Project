@@ -32,17 +32,16 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
     let kind = Kind::parse(opts.target.as_deref()).map_err(usage)?;
     let path = Path::new(file);
     let out = output_path(path, &kind, opts)?;
-    // Without an option: as fast as possible where that works, otherwise as fast a program as possible.
-    let quick = opts.mode.is_none() && kilat::wanted(&kind, Mode::Quick, opts);
     let mode = opts.mode.unwrap_or(Mode::Release);
     let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
     clock::step("check");
     let program = unit.program()?;
     let mut made = vec![out.clone()];
     let mut hint = None;
-    let code = quick.then(|| kilat::build(program, &unit.map)).flatten();
+    // Without an option: as fast as possible where that works, otherwise as fast a program as possible.
+    let code = opts.mode.is_none().then(|| kilat::build(program, &unit.map, &kind, Mode::Quick, opts)).flatten();
     match &kind {
-        Kind::Native if code.is_some() => build::write_program(&out, &code.unwrap_or_default())?,
+        _ if code.is_some() => build::write_program(&out, &code.unwrap_or_default())?,
         Kind::Native | Kind::System(_) => {
             let cc = build::need_cc(&kind, opts)?;
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib)?;

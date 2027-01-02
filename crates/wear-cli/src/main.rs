@@ -232,16 +232,17 @@ commands
                            before the file: everything after it belongs to the program
   build file               make a program or library
       -o <path>            output path
-      --target native      native program for this machine (default)
+      --target native      native program for this machine (default); needs no C compiler
       --target js          ES module for Node, Deno, Bun and browsers
       --target wasm        .wasm and an .mjs loader
       --target web         one self-contained .html page (--wasm: with wasm inside)
       --target c           C source
       --target windows|linux|linux-arm64|macos|macos-x64
-                           native program for another system
+                           native program for another system; the first two need no C compiler either
       --lib                library: shared library + header, or .mjs + .d.ts
-      --release            optimise (default)      --debug     checks and debug info
-      --minimal            smallest size           --native-cpu  use every feature of this CPU
+      --release            optimise: the fastest program, with a C compiler
+      --debug              checks and debug info   --minimal     smallest size
+      --native-cpu         use every feature of this CPU
       --cc <compiler>      --cflags "<flags>"      -l <library>
   check files...           report errors only (--json for editors, --target)
   fmt files...             format in place (--check: only report)
@@ -257,9 +258,9 @@ commands
   watch [file] [args...]   run again after every change
   serve [file]             web page with live reload (--port <n>, --wasm)
   bench [file]             measure run time (-n <runs>, -- <args of the program>)
-  emit file                print --hir, --ast, --c or --js
+  emit file                print --hir, --mir, --ast, --c or --js
   lsp                      language server for editors
-  selftest [dir] [filter]  run the test suite (--target kilat,native,native-debug,js,wasm)
+  selftest [dir] [filter]  run the test suite (--target kilat,kilat-windows,native,native-debug,js,wasm)
       --shard K/N          run part K of N, starting at 1
   targets                  what works on this machine
   version, help
@@ -282,16 +283,17 @@ perintah
                            sebelum berkas: semua yang ada setelahnya milik program
   build berkas             buat program atau pustaka
       -o <path>            letak hasil
-      --target native      program native untuk mesin ini (bawaan)
+      --target native      program native untuk mesin ini (bawaan); tanpa kompiler C
       --target js          modul ES untuk Node, Deno, Bun, dan peramban
       --target wasm        .wasm dan pemuat .mjs
       --target web         satu halaman .html mandiri (--wasm: dengan wasm di dalamnya)
       --target c           kode C
       --target windows|linux|linux-arm64|macos|macos-x64
-                           program native untuk sistem lain
+                           program native untuk sistem lain; dua yang pertama juga tanpa kompiler C
       --lib                pustaka: shared library + header, atau .mjs + .d.ts
-      --release            optimalkan (bawaan)     --debug     pemeriksaan dan info debug
-      --minimal            ukuran terkecil         --native-cpu  pakai semua fitur CPU ini
+      --release            optimalkan: program paling cepat, dengan kompiler C
+      --debug              pemeriksaan dan info debug   --minimal  ukuran terkecil
+      --native-cpu         pakai semua fitur CPU ini
       --cc <kompiler>      --cflags "<flag>"       -l <pustaka>
   check berkas...          hanya laporkan galat (--json untuk editor, --target)
   fmt berkas...            rapikan di tempat (--check: hanya laporkan)
@@ -307,9 +309,9 @@ perintah
   watch [berkas] [argumen...]  jalankan lagi setiap ada perubahan
   serve [berkas]           halaman web yang memuat ulang sendiri (--port <n>, --wasm)
   bench [berkas]           ukur waktu jalan (-n <kali>, -- <argumen program>)
-  emit berkas              cetak --hir, --ast, --c, atau --js
+  emit berkas              cetak --hir, --mir, --ast, --c, atau --js
   lsp                      server bahasa untuk editor
-  selftest [dir] [saring]  jalankan semua uji (--target kilat,native,native-debug,js,wasm)
+  selftest [dir] [saring]  jalankan semua uji (--target kilat,kilat-windows,native,native-debug,js,wasm)
       --shard K/N          jalankan bagian ke-K dari N, mulai dari 1
   targets                  apa yang bisa dipakai di mesin ini
   version, help
