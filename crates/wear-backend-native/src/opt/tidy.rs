@@ -6,6 +6,9 @@ use crate::mir::*;
 /// each other become one.
 pub fn tidy(mut blocks: Vec<Block>, order: &[B]) -> Vec<Block> {
     let n = blocks.len();
+    if blocks.iter().any(|b| b.term == Term::Never && !may_end(b)) {
+        nowhere(&mut blocks);
+    }
     // Where a jump to each block ends up.
     let goal: Vec<u32> = (0..n as u32)
         .map(|b| {
@@ -19,21 +22,11 @@ pub fn tidy(mut blocks: Vec<Block>, order: &[B]) -> Vec<Block> {
             at
         })
         .collect();
-    let nowhere: Vec<bool> = blocks.iter().map(|b| b.insts.is_empty() && b.term == Term::Never).collect();
     let mut entries = vec![0u32; n];
     let mut todo = vec![0u32];
     entries[0] = 1;
     while let Some(b) = todo.pop() {
         let block = &mut blocks[b as usize];
-        // Conditions that only decide whether the program gets somewhere where it cannot get.
-        block.insts.retain(|i| !matches!(i, Inst::Exit { to, .. } if nowhere[goal[to.0 as usize] as usize]));
-        if let Term::If { yes, no, .. } = block.term {
-            if nowhere[goal[no.0 as usize] as usize] {
-                block.term = Term::Jump(yes);
-            } else if nowhere[goal[yes.0 as usize] as usize] {
-                block.term = Term::Jump(no);
-            }
-        }
         let mut reach = |t: &mut B| {
             t.0 = goal[t.0 as usize];
             entries[t.0 as usize] += 1;
@@ -84,4 +77,43 @@ pub fn tidy(mut blocks: Vec<Block>, order: &[B]) -> Vec<Block> {
         block.retarget(&mut |t| t.0 = number[t.0 as usize]);
     }
     out
+}
+
+/// Whether the last instruction can end the program, so that what follows is never reached.
+fn may_end(b: &Block) -> bool {
+    matches!(b.insts.last(), Some(Inst::Call(_) | Inst::Index { .. }))
+}
+
+/// Removes what the program never does because the way ends at `Never`, with the conditions that lead there.
+fn nowhere(blocks: &mut [Block]) {
+    let mut gone = vec![false; blocks.len()];
+    let mut again = true;
+    while std::mem::take(&mut again) {
+        for b in (0..blocks.len()).rev() {
+            if gone[b] {
+                continue;
+            }
+            let block = &mut blocks[b];
+            let is = |t: B| gone[t.0 as usize];
+            block.insts.retain(|i| !matches!(i, Inst::Exit { to, .. } if is(*to)));
+            match block.term {
+                Term::Jump(t) if is(t) => block.term = Term::Never,
+                Term::If { yes, no, .. } if is(yes) && is(no) => block.term = Term::Never,
+                Term::If { yes, no, .. } if is(yes) => block.term = Term::Jump(no),
+                Term::If { yes, no, .. } if is(no) => block.term = Term::Jump(yes),
+                _ => {}
+            }
+            while block.term == Term::Never && !may_end(block) {
+                match block.insts.pop() {
+                    Some(Inst::Exit { to, .. }) => block.term = Term::Jump(to),
+                    Some(_) => {}
+                    None => {
+                        gone[b] = true;
+                        again = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
 }
