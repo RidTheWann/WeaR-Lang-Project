@@ -19,7 +19,7 @@ use wear_syntax::diag::{Diag, Lang, Severity};
 use wear_syntax::dialect;
 use wear_syntax::lexer;
 use wear_syntax::source::{SourceMap, Span};
-use wear_syntax::token::{FTok, Op, Tok, Token};
+use wear_syntax::token::{FTok, Kw, Op, Tok, Token};
 
 /// Pause in typing after which the file is checked again.
 const QUIET: Duration = Duration::from_millis(120);
@@ -289,9 +289,9 @@ impl Server {
         let overlay = self.overlay();
         for (uri, doc) in self.docs.iter_mut().filter(|(_, d)| d.dirty) {
             doc.dirty = false;
-            let target = self.target.unwrap_or_else(|| guess_target(&doc.text));
-            let loader = DiskLoader { overlay: overlay.clone(), ..Default::default() };
             let dialect = self.dialect.as_deref();
+            let target = self.target.unwrap_or_else(|| guess_target(&doc.text, dialect));
+            let loader = DiskLoader { overlay: overlay.clone(), ..Default::default() };
             let unit = guarded(|| front::analyse(&doc.path, doc.text.clone(), target, dialect, loader));
             let diagnostics = match &unit {
                 Some(unit) => unit.diags.iter().map(|d| diag_to_lsp(&unit.map, d, &doc.text)).collect(),
@@ -336,7 +336,7 @@ impl Server {
             Some(_) => None,
             // Nothing in comments and strings.
             None => {
-                let words = self.words();
+                let words = dialect::Words::new(file_dialect(text, self.dialect.as_deref()));
                 word_token(text, offset, &words).and_then(|_| words.keyword(word)).and_then(|(kw, _)| builtins::keyword(kw.canonical())).map(explain)
             }
         };
@@ -355,7 +355,8 @@ impl Server {
         let start = text[..offset].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(offset, |(i, _)| i);
         let mut filled = format!("{}{PLACEHOLDER}{}", &text[..offset], &text[offset..]);
         let mut offset = offset;
-        let words = self.words();
+        let extra = file_dialect(text, self.dialect.as_deref());
+        let words = dialect::Words::new(extra);
         let after_dot = text[..start].ends_with('.');
         // Nothing in comments, strings and numbers such as `1.5`.
         let token = word_token(&filled, offset, &words);
@@ -412,6 +413,16 @@ impl Server {
             for name in builtins::TYPES {
                 add(name, TYPE, "");
             }
+            // Indonesian aliases come from the prelude in every dialect. The parser
+            // recognizes the other localized names only in files that select them.
+            if let Some(d) = extra {
+                for (name, aliases) in &d.library {
+                    let detail = builtins::lookup(name).map_or("", |doc| doc.signature);
+                    for alias in aliases {
+                        add(alias, FUNCTION, detail);
+                    }
+                }
+            }
             let mut keywords: Vec<&str> = words.iter().map(|(w, _)| w).collect();
             keywords.sort_unstable();
             for word in keywords.into_iter().filter(|w| w.starts_with(|c: char| c.is_alphabetic())) {
@@ -428,10 +439,11 @@ impl Server {
         }
         completions(items)
     }
+}
 
-    fn words(&self) -> dialect::Words {
-        dialect::Words::new(self.dialect.as_deref().and_then(dialect::find))
-    }
+/// Like the parser, use the server setting only for files without a directive.
+fn file_dialect(text: &str, fallback: Option<&str>) -> Option<&'static dialect::Dialect> {
+    lexer::directive(text).map(|(_, _, name)| name).or(fallback).and_then(dialect::find)
 }
 
 fn completions(items: Vec<Json>) -> Json {
@@ -632,25 +644,27 @@ fn publish(uri: &str, diagnostics: Vec<Json>) {
 }
 
 /// Files that call JavaScript would be full of errors when checked for the native target.
-fn guess_target(text: &str) -> Target {
-    let has = |words: &[&str]| {
-        text.lines().any(|l| words.iter().any(|w| l.trim_start().starts_with(w)))
-    };
-    // `import json, web`: the module can stand anywhere in the list.
-    let imports_web = text.lines().any(|l| {
-        let code = l.split('#').next().unwrap_or(l);
-        let mut words = code.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
-        match words.next() {
-            Some("import" | "impor") => words.any(|w| w == "web"),
-            Some("from" | "dari") => words.next() == Some("web"),
-            _ => false,
+fn guess_target(text: &str, fallback: Option<&str>) -> Target {
+    let words = dialect::Words::new(file_dialect(text, fallback));
+    let page = |part: &str| matches!(part.split_whitespace().next(), Some("web" | "gpu"));
+    let mut target = Target::Native;
+    for line in text.lines() {
+        let code = line.split(['#', ';']).next().unwrap_or(line);
+        let code = code.split_once("//").map_or(code, |(before, _)| before);
+        let Some((head, rest)) = code.trim_start().split_once(char::is_whitespace) else { continue };
+        match words.keyword(head).map(|(kw, _)| kw) {
+            // `import json, gpu as g`: count module names, not their aliases.
+            Some(Kw::Import) if rest.split(',').any(page) => target = Target::Js,
+            Some(Kw::From) if page(rest) => target = Target::Js,
+            Some(Kw::Extern) => match rest.split_whitespace().next() {
+                Some("c") => return Target::Native,
+                Some("js") => target = Target::Js,
+                _ => {}
+            },
+            _ => {}
         }
-    });
-    if (imports_web || has(&["extern js", "luar js"])) && !has(&["extern c", "luar c"]) {
-        Target::Js
-    } else {
-        Target::Native
     }
+    target
 }
 
 fn symbol_to_json(text: &str, symbol: &Symbol) -> Json {
@@ -835,11 +849,49 @@ mod tests {
 
     #[test]
     fn web_programs_are_checked_for_javascript() {
-        for text in ["import web", "x = 1\nimport json, web as w", "dari web impor body", "extern js def f() = \"f\""] {
-            assert_eq!(guess_target(text), Target::Js, "{text}");
+        for text in [
+            "import web", "x = 1\nimport json, web as w", "dari web impor body", "extern js def f() = \"f\"",
+            "import gpu", "impor math, gpu sebagai g", "dari gpu impor shader", "from gpu import open",
+            "#lang es\nimportar gpu",
+        ] {
+            assert_eq!(guess_target(text, None), Target::Js, "{text}");
         }
-        for text in ["import json  # not web", "from game import web", "web = 1", "extern c def f()\nimport web"] {
-            assert_eq!(guess_target(text), Target::Native, "{text}");
+        for text in [
+            "import json  # not web", "from game import web", "web = 1", "extern c def f()\nimport web",
+            "from math import gpu", "import math as gpu", "import math // graphics, gpu", "import gpu\nluar c fungsi f()",
+        ] {
+            assert_eq!(guess_target(text, None), Target::Native, "{text}");
+        }
+        assert_eq!(guess_target("importar gpu", Some("es")), Target::Js);
+    }
+
+    #[test]
+    fn completion_and_hover_follow_the_file_dialect() {
+        let mut server = Server {
+            docs: HashMap::new(),
+            dialect: Some("de".into()),
+            target: None,
+            library: Library::default(),
+            shutdown: false,
+        };
+        let path = Path::new("main.wr");
+        for (text, present, absent) in [
+            ("#lang es\n", ["si", "imprimir"], ["wenn", "jika"]),
+            ("", ["wenn", "ausgeben"], ["si", "imprimir"]),
+            ("#!/usr/bin/env wear\n# bahasa: id\n", ["jika", "cetak"], ["wenn", "ausgeben"]),
+            ("#lang en\n", ["if", "print"], ["jika", "wenn"]),
+        ] {
+            let result = server.completion(path, text, text.len());
+            let items = result.get("items").unwrap().as_arr();
+            let has = |name: &str| items.iter().any(|item| item.get("label").and_then(Json::as_str) == Some(name));
+            for name in present { assert!(has(name), "missing {name} in {text:?}"); }
+            for name in absent { assert!(!has(name), "unexpected {name} in {text:?}"); }
+        }
+        let text = "#lang es\nsi verdadero: imprimir(42)\n";
+        for (word, signature) in [("si", "if condition:"), ("imprimir", "print(")] {
+            let hover = server.hover(path, text, text.find(word).unwrap() + 1);
+            let value = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("");
+            assert!(value.contains(signature), "{word}: {value}");
         }
     }
 
