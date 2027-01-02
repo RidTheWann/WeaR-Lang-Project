@@ -66,6 +66,10 @@ pub fn selftest(opts: &Opts) -> Result<i32, i32> {
         return Err(usage(tr!("no test matches the filter", "tidak ada uji yang cocok dengan saringan")));
     }
 
+    if let Some(spec) = &opts.shard {
+        cases = shard(cases, spec).map_err(usage)?;
+    }
+
     let targets = match &opts.target {
         None => {
             let (found, missing): (Vec<_>, Vec<_>) = TARGETS.iter().map(|t| (*t, probe(t))).partition(|p| p.1.is_ok());
@@ -102,6 +106,19 @@ pub fn selftest(opts: &Opts) -> Result<i32, i32> {
     report(&jobs, &results, &targets, start.elapsed(), opts.verbose);
     let failed = results.iter().any(|r| matches!(r, Outcome::Fail(_)));
     if failed { Err(EXIT_COMPILE_ERROR) } else { Ok(0) }
+}
+
+/// Distribute sorted cases round-robin, before expanding targets. Keep helper files in place.
+fn shard(cases: Vec<Case>, spec: &str) -> Result<Vec<Case>, String> {
+    let count = cases.len();
+    let pair = spec.split_once('/').and_then(|(k, n)| Some((k.parse::<usize>().ok()?, n.parse::<usize>().ok()?)));
+    match pair {
+        Some((k, n)) if k > 0 && k <= n && n <= count => Ok(cases.into_iter().skip(k - 1).step_by(n).collect()),
+        _ => Err(tr!(
+            "--shard: expected K/N with 1 <= K <= N <= {count} (matching tests), got '{spec}'",
+            "--shard: gunakan K/N dengan 1 <= K <= N <= {count} (uji yang cocok), bukan '{spec}'"
+        )),
+    }
 }
 
 /// Programs below `root`: a directory with `run`, `fail` and `v1`, any other directory, or one file.

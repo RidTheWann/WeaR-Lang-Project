@@ -9,3 +9,11 @@
 
 `cargo test -p wear-cli` or `wear selftest tests` runs everything on every target that the machine supports: `native`, `native-debug` (ASan/UBSan
 and the leak report when available), `js`, `wasm`.
+
+## Splitting the suite across runners
+
+`wear selftest tests --shard 2/4` runs the second of four parts. Run all four parts on the same revision and with
+the same target settings to cover the complete suite. After filtering, `selftest` sorts the cases by name and
+assigns them in turn to parts 1 through 4. All targets for a case stay together. The helpers and expected files
+remain in place. The part count must be between 1 and the number of matching cases, inclusive.
+Omit `--shard` to run all matching cases as usual.

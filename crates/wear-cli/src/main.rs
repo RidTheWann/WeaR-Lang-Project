@@ -88,7 +88,7 @@ const COMMANDS: &[Command] = &[
         run: commands::emit,
     },
     Command { name: "lsp", options: &["--stdio"], shape: Shape::Files, run: lsp::lsp },
-    Command { name: "selftest", options: &["--target", "--timeout"], shape: Shape::Files, run: selftest::selftest },
+    Command { name: "selftest", options: &["--target", "--timeout", "--shard"], shape: Shape::Files, run: selftest::selftest },
     Command { name: "targets", options: &["--cc"], shape: Shape::Files, run: project::targets },
     Command { name: "version", options: &[], shape: Shape::Files, run: |_| { ui::outln(&version()); Ok(0) } },
     Command { name: "help", options: &[], shape: Shape::Files, run: |_| { ui::out(&help()); Ok(0) } },
@@ -245,6 +245,7 @@ commands
   emit file                print --hir, --ast, --c or --js
   lsp                      language server for editors
   selftest [dir] [filter]  run the test suite (--target native,native-debug,js,wasm)
+      --shard K/N          run part K of N, starting at 1
   targets                  what works on this machine
   version, help
 
@@ -293,6 +294,7 @@ perintah
   emit berkas              cetak --hir, --ast, --c, atau --js
   lsp                      server bahasa untuk editor
   selftest [dir] [saring]  jalankan semua uji (--target native,native-debug,js,wasm)
+      --shard K/N          jalankan bagian ke-K dari N, mulai dari 1
   targets                  apa yang bisa dipakai di mesin ini
   version, help
 

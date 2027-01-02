@@ -932,3 +932,25 @@ if gpu.open(4, 4): gpu.draw(gpu.mesh_shader(corner, color), count=3)
     let shown = text(&got.stderr);
     assert!(!got.status.success() && shown.contains("require a pixel shader") && shown.contains("app.wr:2:"), "{shown}");
 }
+
+#[test]
+fn selftest_shards_partition_the_filtered_cases() {
+    let dir = Dir::new("shards");
+    std::fs::create_dir(dir.0.join("fail")).unwrap();
+    // Deliberately create files in a different order from their names.
+    for name in ["c", "b", "other", "a", "e", "d"] {
+        let prefix = if name == "other" { "" } else { "part_" };
+        dir.write(&format!("fail/{prefix}{name}.wr"), "print(unknown_variable)\n");
+    }
+    let run = |spec: &str| {
+        let output = dir.ok(&["selftest", "fail", "part_", "--shard", spec, "--verbose"]);
+        output.lines().filter_map(|l| l.strip_prefix("ok   ")).map(|l| l.split_whitespace().next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(run("1/2"), ["fail/part_a.wr", "fail/part_c.wr", "fail/part_e.wr"]);
+    assert_eq!(run("2/2"), ["fail/part_b.wr", "fail/part_d.wr"]);
+    assert_eq!(run("1/1").len(), 5);
+    for spec in ["", "0/2", "1/0", "2/1", "1/6", "1", "x/2", "1/2/3"] {
+        let output = dir.run(&["selftest", "fail", "part_", "--shard", spec]);
+        assert!(!output.status.success() && text(&output.stderr).contains("--shard"), "{spec}");
+    }
+}

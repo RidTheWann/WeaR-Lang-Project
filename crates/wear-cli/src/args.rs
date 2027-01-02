@@ -35,6 +35,7 @@ pub struct Opts {
     pub port: Option<u16>,
     pub count: Option<usize>,
     pub timeout: Option<u64>,
+    pub shard: Option<String>,
     pub emit: Option<String>,
     /// `wear run --no-run`: compile and print the path of the program.
     pub no_run: bool,
@@ -48,7 +49,7 @@ const GLOBAL: &[&str] = &["--msg", "--lang", "--strict", "--quiet", "--verbose"]
 
 const ALL: &[&str] = &[
     "--msg", "--lang", "--strict", "--quiet", "--verbose", "--target", "--release", "--debug", "--out", "--lib", "--cc", "--cflags",
-    "--link", "--native-cpu", "--minimal", "--wasm", "--json", "--check", "--to", "--port", "--count", "--timeout",
+    "--link", "--native-cpu", "--minimal", "--wasm", "--json", "--check", "--to", "--port", "--count", "--timeout", "--shard",
     "--no-run", "--stdio", "--hir", "--ast", "--c", "--js",
 ];
 
@@ -174,6 +175,7 @@ pub fn parse(words: &[String], allowed: &[&str], shape: Shape) -> Result<Opts, S
             "--to" => opts.to = Some(value()?),
             "--port" => opts.port = Some(number(name, value()?)?),
             "--count" => opts.count = Some(number(name, value()?)?),
+            "--shard" => opts.shard = Some(value()?),
             "--timeout" => opts.timeout = Some(number(name, value()?)?),
             "--msg" => {
                 let text = value()?;
