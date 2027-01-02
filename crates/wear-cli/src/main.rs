@@ -1,5 +1,6 @@
 //! The `wear` command.
 
+mod again;
 mod args;
 mod build;
 mod builtins;
@@ -8,6 +9,7 @@ mod commands;
 mod doc;
 mod front;
 mod json;
+mod kilat;
 mod lsp;
 mod members;
 mod names;
@@ -83,7 +85,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "emit",
-        options: &["--hir", "--ast", "--c", "--js", "--target", "--release", "--debug", "--lib"],
+        options: &["--hir", "--ast", "--c", "--js", "--mir", "--mir-c", "--target", "--release", "--debug", "--lib"],
         shape: Shape::Files,
         run: commands::emit,
     },
@@ -244,7 +246,7 @@ commands
   bench [file]             measure run time (-n <runs>, -- <args of the program>)
   emit file                print --hir, --ast, --c or --js
   lsp                      language server for editors
-  selftest [dir] [filter]  run the test suite (--target native,native-debug,js,wasm)
+  selftest [dir] [filter]  run the test suite (--target kilat,native,native-debug,js,wasm)
       --shard K/N          run part K of N, starting at 1
   targets                  what works on this machine
   version, help
@@ -293,7 +295,7 @@ perintah
   bench [berkas]           ukur waktu jalan (-n <kali>, -- <argumen program>)
   emit berkas              cetak --hir, --ast, --c, atau --js
   lsp                      server bahasa untuk editor
-  selftest [dir] [saring]  jalankan semua uji (--target native,native-debug,js,wasm)
+  selftest [dir] [saring]  jalankan semua uji (--target kilat,native,native-debug,js,wasm)
       --shard K/N          jalankan bagian ke-K dari N, mulai dari 1
   targets                  apa yang bisa dipakai di mesin ini
   version, help

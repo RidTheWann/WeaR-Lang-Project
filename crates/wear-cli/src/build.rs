@@ -364,6 +364,21 @@ fn cannot_write(path: &Path, e: &std::io::Error) -> i32 {
     EXIT_COMPILE_ERROR
 }
 
+/// Writes an executable. It appears under its name only when it is complete, and one that is running can be replaced.
+pub fn write_program(path: &Path, code: &[u8]) -> Result<(), i32> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let part = path.with_file_name(format!(".{name}-{}.part", std::process::id()));
+    let mut options = fs::File::options();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o777);
+    let done = options.open(&part).and_then(|mut f| std::io::Write::write_all(&mut f, code)).and_then(|_| fs::rename(&part, path));
+    done.map_err(|e| {
+        let _ = fs::remove_file(&part);
+        cannot_write(path, &e)
+    })
+}
+
 pub fn write_file(path: &Path, data: &[u8]) -> Result<(), i32> {
     fs::write(path, data).map_err(|e| cannot_write(path, &e))
 }

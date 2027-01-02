@@ -122,6 +122,32 @@ pub fn key(parts: &[&[u8]]) -> String {
     sha256_hex(&data)
 }
 
+/// Like [`key`], but several times faster. Nobody can gain anything from two inputs with the same key, they would only
+/// confuse their own compiler, and by accident it does not happen with 128 bits.
+pub fn quick_key(parts: &[&[u8]]) -> String {
+    const K: [u64; 4] = [0xa076_1d64_78bd_642f, 0xe703_7ed1_a0b4_28db, 0x8ebc_6af0_9c88_c6e3, 0x5899_65cc_7537_4cc3];
+    let fold = |a: u64, b: u64| {
+        let p = a as u128 * b as u128;
+        p as u64 ^ (p >> 64) as u64
+    };
+    let word = |b: &[u8]| {
+        let mut w = [0; 8];
+        w[..b.len()].copy_from_slice(b);
+        u64::from_le_bytes(w)
+    };
+    let (mut x, mut y) = (K[2], K[3]);
+    for part in parts {
+        let n = part.len() as u64;
+        (x, y) = (fold(x ^ n, K[0]), fold(y ^ n, K[1]));
+        for block in part.chunks(16) {
+            let (a, b) = (word(&block[..block.len().min(8)]), word(block.get(8..).unwrap_or(&[])));
+            (x, y) = (fold(a ^ K[0], b ^ x), fold(a.rotate_left(32) ^ y, b ^ K[1]).wrapping_add(x));
+        }
+    }
+    let (x, y) = (fold(x ^ K[2], y ^ K[0]), fold(y ^ K[3], x ^ K[1]));
+    format!("{x:016x}{y:016x}")
+}
+
 pub fn sha256_hex(data: &[u8]) -> String {
     sha256(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -231,7 +257,24 @@ mod tests {
 
     #[test]
     fn keys_depend_on_part_borders() {
-        assert_ne!(key(&[b"ab", b"c"]), key(&[b"a", b"bc"]));
-        assert_eq!(key(&[b"ab"]), key(&[b"ab"]));
+        for key in [key, quick_key] {
+            assert_ne!(key(&[b"ab", b"c"]), key(&[b"a", b"bc"]));
+            assert_ne!(key(&[b"ab", b""]), key(&[b"ab"]));
+            assert_eq!(key(&[b"ab"]), key(&[b"ab"]));
+        }
+    }
+
+    #[test]
+    fn every_bit_changes_the_quick_key() {
+        let mut data: Vec<u8> = (0..100).collect();
+        let mut seen = std::collections::HashSet::from([quick_key(&[&data])]);
+        for i in 0..data.len() * 8 {
+            data[i / 8] ^= 1 << (i % 8);
+            assert!(seen.insert(quick_key(&[&data])), "bit {i}");
+            data[i / 8] ^= 1 << (i % 8);
+        }
+        for n in 0..data.len() {
+            assert!(seen.insert(quick_key(&[&data[..n]])), "length {n}");
+        }
     }
 }

@@ -5,7 +5,7 @@ use crate::build::{self, Kind};
 use crate::front::{self, Unit, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::toolchain::{self, JsEngine};
 use crate::ui::{self, tr};
-use crate::{cache, proc, wasm};
+use crate::{again, cache, kilat, proc, wasm};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -44,13 +44,14 @@ pub fn main_file(opts: &Opts) -> Result<PathBuf, i32> {
     }
 }
 
-/// Decides between the C compiler and a JavaScript engine.
+/// Decides between native code and a JavaScript engine.
 pub fn run_kind(opts: &Opts) -> Result<Kind, i32> {
     let kind = Kind::parse(opts.target.as_deref()).map_err(|message| {
         ui::error(&message);
         EXIT_USAGE
     })?;
     match kind {
+        Kind::Native if kilat::wanted(&kind, opts.mode.unwrap_or_default(), opts) => Ok(kind),
         Kind::Native if toolchain::native_cc(opts.cc.as_deref()).is_none() && opts.cc.is_none() => {
             if opts.target.is_none() && toolchain::js_engine().is_some() {
                 ui::note(&tr!(
@@ -150,6 +151,14 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             Ok(Runnable { file, engine: Some(engine) })
         }
         _ => {
+            if let Some(code) = kilat::wanted(kind, mode, opts).then(|| kilat::build(program, &unit.map)).flatten() {
+                let file = dir.join(format!("{}.kilat", cache::quick_key(&[&code])));
+                if !cache::claim(&file) {
+                    build::write_program(&file, &code)?;
+                    cache::trim(&dir);
+                }
+                return Ok(Runnable { file, engine: None });
+            }
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, false)?;
             let cc = build::need_cc(kind, opts)?;
             let (before, after) = build::cc_flags(&cc, mode, opts, &program.std_modules);
@@ -197,8 +206,15 @@ fn warn_about_misplaced_options(opts: &Opts, unit: &Unit) {
 
 pub fn run(opts: &Opts) -> Result<i32, i32> {
     let path = main_file(opts)?;
-    let kind = run_kind(opts)?;
     let start = Instant::now();
+    if let Some(file) = again::find(&path, opts) {
+        if opts.verbose {
+            ui::note(&format!("unchanged, total {:.1?}: {}", start.elapsed(), file.display()));
+        }
+        return start_program(Runnable { file, engine: None }, opts);
+    }
+    let kind = run_kind(opts)?;
+    let before = again::before();
     let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
     let front_time = start.elapsed();
     warn_about_misplaced_options(opts, &unit);
@@ -207,7 +223,14 @@ pub fn run(opts: &Opts) -> Result<i32, i32> {
         let (total, file) = (start.elapsed(), runnable.file.display());
         ui::note(&format!("front end {front_time:.1?}, total {total:.1?}: {file}"));
     }
+    if unit.diags.is_empty() && runnable.file.extension().is_some_and(|e| e == "kilat") {
+        again::remember(&path, opts, &unit.inputs, &before, &runnable.file);
+    }
     drop(unit);
+    start_program(runnable, opts)
+}
+
+fn start_program(runnable: Runnable, opts: &Opts) -> Result<i32, i32> {
     if opts.no_run {
         ui::outln(&runnable.file.display().to_string());
         return Ok(0);

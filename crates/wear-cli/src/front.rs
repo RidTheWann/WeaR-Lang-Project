@@ -143,6 +143,10 @@ pub fn set_strict() {
     STRICT.store(true, Ordering::Relaxed);
 }
 
+pub fn is_strict() -> bool {
+    STRICT.load(Ordering::Relaxed)
+}
+
 /// Compiles `text`, the contents of `path`, up to the typed IR.
 pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, mut loader: DiskLoader) -> Unit {
     loader.main = path.to_path_buf();
@@ -196,7 +200,7 @@ fn encoding_error(map: &SourceMap, main: FileId, path: &Path, good: usize) -> Di
 }
 
 /// The tests check the invariants between front end and backends for every program.
-fn verifying() -> bool {
+pub fn verifying() -> bool {
     std::env::var_os("WEAR_VERIFY").is_some_and(|v| !v.is_empty() && v != "0")
 }
 

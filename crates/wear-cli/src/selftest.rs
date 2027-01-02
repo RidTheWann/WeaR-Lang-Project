@@ -4,6 +4,7 @@ use crate::args::{split_words, Opts};
 use crate::cache;
 use crate::front::{EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::json::Json;
+use crate::kilat;
 use crate::proc::{self, Captured};
 use crate::toolchain;
 use crate::ui::{self, tr};
@@ -18,7 +19,7 @@ const BUILD_LIMIT: Duration = Duration::from_secs(180);
 const RUN_LIMIT: u64 = 20;
 const MAX_DIFF_LINES: usize = 24;
 
-const TARGETS: [&str; 4] = ["native", "native-debug", "js", "wasm"];
+const TARGETS: [&str; 5] = ["kilat", "native", "native-debug", "js", "wasm"];
 const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 /// `-O0 -g1`: with sanitizers the C compiler needs four times as long to optimize a program as it does otherwise.
 const SANITIZE: &str = "-O0 -g1 -fsanitize=address,undefined -fno-omit-frame-pointer -DWR_LIBC_MALLOC";
@@ -158,6 +159,8 @@ fn probe(target: &str) -> Result<(), String> {
     let no_cc = || tr!("no C compiler", "tidak ada kompiler C");
     let no_js = || tr!("no JavaScript engine", "tidak ada mesin JavaScript");
     match target {
+        "kilat" if kilat::works() => Ok(()),
+        "kilat" => Err(tr!("only on Linux with x86-64", "hanya di Linux dengan x86-64")),
         "native" => toolchain::native_cc(None).map(drop).ok_or_else(no_cc),
         "js" => toolchain::js_engine().map(drop).ok_or_else(no_js),
         "wasm" => {
@@ -238,6 +241,8 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
         return Ok(Outcome::Skip(reason));
     }
     let (target, flags): (&str, &[&str]) = match job.target {
+        // Programs with C code of their own go to the C compiler here, too.
+        "kilat" => ("native", &[]),
         "native-debug" => ("native", &["--debug", "--cflags", SANITIZE]),
         other => (other, &["--release"]),
     };
@@ -376,7 +381,9 @@ fn skip_reason(text: &str, target: &str, system: &str) -> Option<String> {
             rest = rest[end..].trim_start_matches([' ', ',', ':', '\t']);
         }
         let here = systems.contains(&system) || (systems.is_empty() && !names.is_empty());
-        let meant = names.is_empty() || names.iter().any(|n| *n == target || *n == "all");
+        // What native programs cannot do does not depend on who makes them.
+        let same = |name: &str| name == target || name == "all" || target == "kilat" && name == "native";
+        let meant = names.is_empty() || names.iter().any(|n| same(n));
         (here && meant).then(|| rest.trim_start_matches(['-', ' ']).to_string())
     })
 }
@@ -490,6 +497,7 @@ mod tests {
         assert_eq!(skip_reason(text, "js", "linux").as_deref(), Some("no 64-bit integers"));
         assert_eq!(skip_reason(text, "wasm", "linux").as_deref(), Some("no 64-bit integers"));
         assert_eq!(skip_reason(text, "native-debug", "linux").as_deref(), Some("overflow panics there"));
+        assert_eq!(skip_reason("native: no window\n", "kilat", "linux").as_deref(), Some("no window"));
         assert_eq!(skip_reason(text, "native", "linux"), None);
         assert_eq!(skip_reason("all\n", "native", "linux").as_deref(), Some(""));
         assert_eq!(skip_reason("windows: needs sh", "js", "windows").as_deref(), Some("needs sh"));

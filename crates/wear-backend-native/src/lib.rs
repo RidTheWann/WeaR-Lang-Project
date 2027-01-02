@@ -13,13 +13,68 @@
 //! The semantics are those of `wear-backend-c`, whose analyses are used as they are. That backend is still
 //! the one for optimised, debug and WebAssembly builds and for all other processors and systems.
 
+pub mod layout;
+pub mod lower;
 pub mod mir;
+pub mod mirc;
 pub mod ra;
 pub mod rt;
 pub mod stub;
 pub mod x64;
 
 use mir::{Fun, Sym};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use stub::Stub;
+use wear_ir::Program;
+use wear_syntax::source::SourceMap;
+
+/// Whether this compiler can make programs for the machine it runs on.
+pub const SUPPORTED: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+
+/// The executable for a checked program. `None` if the program calls foreign functions that are not part of WeaR, or
+/// if this compiler was built without the runtime.
+pub fn compile(p: &Program, map: &SourceMap) -> Option<Vec<u8>> {
+    let stub = Stub::pick(&p.std_modules)?;
+    let module = lower::program(p, map, &|name| stub.external(name))?;
+    Some(stub.link(&module, &encode(&module.funs, &Options::default())))
+}
+
+/// Functions per thread that are worth starting it.
+const WORTH_A_THREAD: usize = 200;
+
+/// Machine code of all functions, made by all processors.
+pub fn encode(funs: &[Fun], options: &Options) -> Vec<Code> {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let threads = processors.min(funs.len() / WORTH_A_THREAD + 1);
+    if threads == 1 {
+        return funs.iter().map(|f| x64::compile(f, options)).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let (send, receive) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let (send, next) = (send.clone(), &next);
+            scope.spawn(move || loop {
+                // Not one by one: most functions are tiny.
+                let from = next.fetch_add(16, Ordering::Relaxed);
+                let Some(part) = funs.get(from..funs.len().min(from + 16)).filter(|p| !p.is_empty()) else { return };
+                let code: Vec<Code> = part.iter().map(|f| x64::compile(f, options)).collect();
+                if send.send((from, code)).is_err() {
+                    return;
+                }
+            });
+        }
+        drop(send);
+        let mut all = vec![Code::default(); funs.len()];
+        for (from, code) in receive {
+            for (i, c) in code.into_iter().enumerate() {
+                all[from + i] = c;
+            }
+        }
+        all
+    })
+}
 
 /// A whole program before the instructions are written.
 #[derive(Default)]

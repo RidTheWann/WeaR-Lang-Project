@@ -6,7 +6,7 @@ use crate::front::{self, DiskLoader, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::json::Json;
 use crate::support::Os;
 use crate::ui::{self, tr};
-use crate::{packages, wasm, web};
+use crate::{kilat, packages, wasm, web};
 use std::path::{Path, PathBuf};
 use wear_backend_c::CTarget;
 use wear_syntax::diag::Diag;
@@ -32,12 +32,16 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
     let kind = Kind::parse(opts.target.as_deref()).map_err(usage)?;
     let path = Path::new(file);
     let out = output_path(path, &kind, opts)?;
+    // Without an option: as fast as possible where that works, otherwise as fast a program as possible.
+    let quick = opts.mode.is_none() && kilat::wanted(&kind, Mode::Quick, opts);
     let mode = opts.mode.unwrap_or(Mode::Release);
     let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
     let program = unit.program()?;
     let mut made = vec![out.clone()];
     let mut hint = None;
+    let code = quick.then(|| kilat::build(program, &unit.map)).flatten();
     match &kind {
+        Kind::Native if code.is_some() => build::write_program(&out, &code.unwrap_or_default())?,
         Kind::Native | Kind::System(_) => {
             let cc = build::need_cc(&kind, opts)?;
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib)?;
@@ -364,6 +368,26 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
             let target = if kind == Kind::Wasm { CTarget::Wasm } else { CTarget::Native };
             let mode = opts.mode.unwrap_or(Mode::Release);
             ui::out(&build::emit_c(program, &unit.map, target, mode, opts.lib)?.source);
+        }
+        "mir" | "mir-c" => {
+            let names = std::cell::RefCell::new(vec![]);
+            let external = |name: &str| {
+                let mut names = names.borrow_mut();
+                let at = names.iter().position(|n| n == name).unwrap_or(names.len());
+                if at == names.len() {
+                    names.push(name.to_string());
+                }
+                Some(at as u32)
+            };
+            let Some(module) = wear_backend_native::lower::program(program, &unit.map, &external) else {
+                ui::error("this program needs a C compiler");
+                return Err(EXIT_COMPILE_ERROR);
+            };
+            if what == "mir" {
+                module.funs.iter().for_each(|f| ui::out(&wear_backend_native::mir::dump(f)));
+            } else {
+                ui::out(&wear_backend_native::mirc::program(&module, &names.borrow()));
+            }
         }
         _ => ui::out(&program.dump()),
     }
