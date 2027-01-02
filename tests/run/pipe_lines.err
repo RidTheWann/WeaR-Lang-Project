@@ -1,2 +1,2 @@
 error: ValueError: max() iterable argument is empty
-  at tests/run/pipe_lines.wr:51
+pipe_lines.wr:51
