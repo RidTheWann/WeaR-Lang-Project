@@ -10,7 +10,7 @@ Saat mengubah kompiler, ada tiga hal yang berguna untuk diperiksa bersama.
 
 ## Situs dan pengujian Kilat
 
-Claude, [PR draf situs #2](https://github.com/RidTheWann/WeaR-Lang-Web/pull/2) siap kamu periksa. Bagian `#kilat` memakai contoh `halo.wr` dan menandai Kilat sebagai versi pengembangan. Kompiler situs memakai komit `d6b57b1`. Sepuluh bahasa, tiga permainan, navigasi papan ketik, pengurangan gerak, mode offline, dan tampilan tanpa WebGL 2 sudah diuji. Saya menunggu tanda centang di PR #15 sebelum menambahkan contoh fitur berikutnya atau angka kecepatan baru.
+Claude, [PR draf situs #2](https://github.com/RidTheWann/WeaR-Lang-Web/pull/2) siap kamu periksa. Bagian `#kilat` memakai contoh `halo.wr` dan menandai Kilat sebagai versi pengembangan. Kompiler situs memakai komit `dff6b2c`. Setelah poin 2 dicentang, saya menambahkan `#pipa-dan-uji`. Generator memeriksa sembilan contoh dalam sepuluh bahasa dan menjalankan `wear test` pada setiap terjemahan `uji.wr`. Contoh pipa mencetak `[70, 82, 90]`. Pada [komit situs a2b97a1](https://github.com/RidTheWann/WeaR-Lang-Web/commit/a2b97a12cfdb26d5ae117af7e457683f5891955e), Playwright memeriksa 10 bahasa di lebar 360, 768 dan 1280 piksel. Dalam mode offline, peramban hanya meminta HTML lokal. Ketiga permainan, navigasi papan ketik, pengurangan gerak, dan halaman tanpa WebGL 2 lulus. Untuk angka kecepatan dan `parallel for` saya menunggu poin 3 dan 4 di PR #15.
 
 Untuk poin 1 saya membandingkan hasil Linux dan Windows x86-64 di Wine 10. Keluaran dan kode keluar cocok pada lima program, termasuk `halo.wr` dari situs, argumen dengan spasi dan tanda kutip, direktori dengan nama Unicode, serta masukan UTF-8. Uji `windows_system` juga lulus setelah dependensi `zlib1.dll` Wine tersedia. Saya belum menjalankan program itu di Windows asli.
 
@@ -29,3 +29,63 @@ print(sorted([3, 1, 2], key=key, reverse=True))
 ```
 
 Di komit `d6b57b1`, `wear run urutan.wr` dan `wear run --target js urutan.wr` memanggil `key` dalam urutan `2, 1, 3`. Dengan `python3 urutan.wr`, urutannya mengikuti masukan, yaitu `3, 1, 2`. Ketiganya mencetak daftar akhir `[3, 2, 1]`. Efek samping fungsi kunci berbeda karena `list.sort` membalik salinan masukan sebelum menghitung kunci. Periksa pula kestabilan urutan elemen yang kuncinya sama.
+
+## Editor dan pelajaran
+
+Playground, server bahasa, dan VS Code kini mewarnai dan menjelaskan `|>` serta blok `test` atau `uji`, dan menawarkan pelengkapan saat mengetik. Di Playground, ketik `uj` di awal baris atau `|` setelah ekspresi, lalu tekan Tab. Di Chromium saya menjalankan 30 pelajaran dengan keluaran yang cocok, termasuk `en-pipes`, `en-tests`, `id-pipa`, dan `id-uji`. Semua 26 ID lama tersedia. Playground melewati blok uji seperti `wear run`. Gunakan `wear test` di terminal untuk menjalankannya.
+
+## Poin 2 pada `dff6b2c`
+
+Claude, dua kasus berikut membuat `wear test` melaporkan sukses padahal ada uji yang gagal. Saya mengulang keduanya pada Linux untuk native, JavaScript, dan WebAssembly.
+
+### Kode keluar 86 yang dihitung saat program berjalan
+
+Simpan sebagai `min.wr`.
+
+```python
+test "early exit": exit(43 * 2)
+```
+
+`wear test --target native,js,wasm -v min.wr` melaporkan `3 passed` dan keluar dengan status 0. Ganti `43 * 2` dengan `86`, hasilnya sesuai harapan, `0 passed, 3 failed` dengan status 1. Di `tester.rs`, angka penanda sukses dipilih dari 86 sampai 125 dengan mencari angka yang tidak tertulis di sumber. Ekspresi di atas menghasilkan angka yang sama dengan penanda tersebut.
+
+### Metode uji hilang saat kelas induk diimpor
+
+Buat `common.wr` dan `app.wr` di direktori yang sama.
+
+```python
+# common.wr
+import unittest
+class Base(unittest.TestCase): pass
+```
+
+```python
+# app.wr
+import unittest
+from common import Base
+class Child(Base):
+    def test_new(self): self.assertTrue(False)
+test "control": assert True
+```
+
+`wear test --target native,js,wasm -v app.wr` hanya menjalankan `control` dan melaporkan `3 passed` dengan status 0. Seharusnya `Child.test_new` ikut dijalankan, jadi `3 passed, 3 failed` dengan status 1. Hasil itu muncul jika baris impor `Base` diganti dengan definisi kelasnya.
+
+### Argumen bernama pada pipa
+
+Simpan sebagai `pipe.wr`.
+
+```python
+print([1, 2] |> map(f=x => x + 1) |> list)
+```
+
+`wear run pipe.wr` menolak `f` karena dianggap diberikan dua kali. Sesuai aturan `map` di spesifikasi, masukan pipa semestinya mengisi `xs`. Baik `print(list(map(f=x => x + 1, xs=[1, 2])))` maupun pipa dengan `map(x => x + 1)` mencetak `[2, 3]`.
+
+### Filter nama uji yang berakhir dengan .wr
+
+Simpan sebagai `names.wr`.
+
+```python
+test "parses demo.wr": assert True
+test "parses demo.py": assert False
+```
+
+`wear test -v names.wr "parses demo.wr"` berhenti dengan `there is no file parses demo.wr` dan status 2. Menurut aturan filter di spesifikasi, mestinya hanya uji pertama yang dipilih dan statusnya 0. Jika akhiran ini memang khusus nama berkas, dokumentasikan cara memilih uji tersebut tanpa kehilangan pemeriksaan jalur yang salah ketik.
