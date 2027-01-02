@@ -1,4 +1,4 @@
-//! Third step: registers for the ones that need them most.
+//! Third step: registers, or places in the frame.
 
 use super::live::Life;
 use super::*;
@@ -61,41 +61,18 @@ const LONGER: Set = int(12) | int(13);
 /// Places in the frame that can be shared.
 const SHARED: u32 = 32;
 
+enum Choice {
+    Reg(u8),
+    /// It is better to have none.
+    None,
+    /// There is none, or none that calls keep for somebody who lives across calls.
+    Full,
+}
+
 impl Ra {
     pub(super) fn assign(&mut self, f: &Fun) {
-        let positions = 2 * self.count();
-        self.regs.clear(positions);
-        self.callee_saved = 0;
-        self.spills = 0;
-        self.locs.clear();
-        self.locs.resize(f.regs.len(), Loc::None);
-        // The most important ones first: a sorted number contains the weight and the register.
-        self.queue.clear();
-        for (v, life) in self.lives.iter().enumerate() {
-            if life.same_as != NIL || life.first == NIL {
-                continue;
-            }
-            if life.weight <= 0 && self.vars[v].known != 0 {
-                self.locs[v] = Loc::Const;
-                continue;
-            }
-            let density = life.weight.max(1) as f32 / life.length as f32;
-            self.queue.push((!density.to_bits() as u64) << 32 | v as u64);
-        }
-        self.queue.sort_unstable();
-        for i in 0..self.queue.len() {
-            let v = self.queue[i] as u32;
-            let life = self.lives[v as usize];
-            let class = f.regs[v as usize];
-            self.locs[v as usize] = match self.choose(&life, class) {
-                Some(r) => {
-                    self.occupy(&life, 1 << r);
-                    self.callee_saved |= 1 << r & !CALLER_SAVED;
-                    Loc::Reg(r & 15)
-                }
-                None if self.vars[v as usize].known != 0 => Loc::Const,
-                None => Loc::Spill(self.place(&life, positions)),
-            };
+        if !self.hand_out(f, false) {
+            self.hand_out(f, true);
         }
         for v in 0..f.regs.len() as u32 {
             let top = self.find(v);
@@ -107,6 +84,53 @@ impl Ra {
         }
     }
 
+    /// Gives every virtual register its place. The long lives come first; when it is `crowded`, the important ones.
+    /// Returns false when it has to be repeated for a crowd.
+    fn hand_out(&mut self, f: &Fun, crowded: bool) -> bool {
+        let positions = 2 * self.count();
+        self.regs.clear(positions);
+        self.callee_saved = 0;
+        self.spills = 0;
+        self.locs.clear();
+        self.locs.resize(f.regs.len(), Loc::None);
+        // A sorted number contains the importance and the register.
+        self.queue.clear();
+        for (v, life) in self.lives.iter().enumerate() {
+            if life.same_as != NIL || life.first == NIL {
+                continue;
+            }
+            if life.weight <= 0 && self.vars[v].known != 0 {
+                self.locs[v] = Loc::Const;
+                continue;
+            }
+            let key = if crowded {
+                let density = life.weight.max(1) as f32 / life.length as f32;
+                (!density.to_bits() as u64) << 32 | v as u64
+            } else {
+                (!life.length as u64) << 32 | !(v as u32) as u64
+            };
+            self.queue.push(key);
+        }
+        self.queue.sort_unstable();
+        for i in 0..self.queue.len() {
+            let v = self.queue[i] as u32;
+            let v = if crowded { v } else { !v };
+            let life = self.lives[v as usize];
+            let class = f.regs[v as usize];
+            self.locs[v as usize] = match self.choose(&life, class, crowded) {
+                Choice::Reg(r) => {
+                    self.occupy(&life, 1 << r);
+                    self.callee_saved |= 1 << r & !CALLER_SAVED;
+                    Loc::Reg(r & 15)
+                }
+                Choice::Full if !crowded => return false,
+                _ if self.vars[v as usize].known != 0 => Loc::Const,
+                _ => Loc::Spill(self.place(&life, positions)),
+            };
+        }
+        true
+    }
+
     fn occupy(&mut self, life: &Life, r: Set) {
         let mut i = life.first;
         while let Some(iv) = self.ivs.get(i as usize) {
@@ -115,8 +139,8 @@ impl Ra {
         }
     }
 
-    /// The best free register, or `None` when it is better to have none.
-    fn choose(&mut self, life: &Life, class: Class) -> Option<u8> {
+    /// The best free register, if it is worth it.
+    fn choose(&mut self, life: &Life, class: Class, crowded: bool) -> Choice {
         let mut free = if class == Class::Int { ALL_INTS } else { ALL_FLOATS };
         let mut i = life.first;
         while let Some(iv) = self.ivs.get(i as usize) {
@@ -128,10 +152,10 @@ impl Ra {
         }
         #[cfg(test)]
         if self.chaos != 0 {
-            return self.at_random(free);
+            return self.at_random(free).map_or(Choice::None, Choice::Reg);
         }
-        if free == 0 {
-            return None;
+        if free == 0 || !crowded && life.calls != 0 && class == Class::Int && free & !CALLER_SAVED == 0 {
+            return Choice::Full;
         }
         // What the copies save that a register makes unnecessary.
         let mut saves = [0u32; 32];
@@ -151,7 +175,7 @@ impl Ra {
             saves[r as usize] = saves[r as usize].saturating_add(hint.weight);
             wanted |= 1 << r;
         }
-        let mut best = (life.weight, None);
+        let mut best = (life.weight, Choice::None);
         let used = self.callee_saved;
         let mut try_one = |from: Set| {
             if from == 0 {
@@ -168,7 +192,7 @@ impl Ra {
                 cost += life.shifts as i64;
             }
             if cost < best.0 {
-                best = (cost, Some(r));
+                best = (cost, Choice::Reg(r));
             }
         };
         let mut hinted = free & wanted;

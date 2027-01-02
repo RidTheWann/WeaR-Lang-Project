@@ -317,9 +317,10 @@ impl Enc<'_> {
                     stack += 8;
                     From::Stack(stack - 8)
                 });
-                match at {
-                    Loc::Reg(r) => copies.ints.push((r, from)),
-                    Loc::Spill(_) => {
+                match (at, from) {
+                    (Loc::Reg(r), _) => copies.ints.push((r, from)),
+                    (Loc::Spill(_), From::Reg(r)) => self.done(v, r),
+                    (Loc::Spill(_), _) => {
                         self.put(R11, &from, R11);
                         self.done(v, R11);
                     }
@@ -332,10 +333,12 @@ impl Enc<'_> {
                     stack += 8;
                     FloatFrom::Stack(stack - 8)
                 };
-                match at {
-                    Loc::Reg(r) => copies.floats.push((r, from)),
-                    Loc::Spill(_) => {
-                        self.put_floats(&mut vec![(XMM15, from)]);
+                match (at, from) {
+                    (Loc::Reg(r), _) => copies.floats.push((r, from)),
+                    (Loc::Spill(_), FloatFrom::Reg(x)) => self.done_float(v, x),
+                    (Loc::Spill(_), FloatFrom::Stack(at)) => {
+                        let m = self.local(at);
+                        self.a.load_f(F::F64, XMM15, &m);
                         self.done_float(v, XMM15);
                     }
                     _ => {}

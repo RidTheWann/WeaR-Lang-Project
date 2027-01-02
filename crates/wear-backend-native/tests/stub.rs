@@ -84,7 +84,7 @@ const UNCAUGHT: Sym = Sym::Fun(1);
 impl Program {
     fn new() -> Program {
         const SIZE: usize = 6 * 8;
-        let module = Module { funs: vec![], data: vec![0; SIZE], pointers: vec![(0, RUN), (8, UNCAUGHT)] };
+        let module = Module { funs: vec![], data: vec![0; SIZE], pointers: vec![(0, RUN), (8, UNCAUGHT)], quiet: false };
         let mut p = Program { module, code: vec![] };
         p.fun("run", Asm::new().ret());
         p.fun("uncaught", Asm::new().ret());

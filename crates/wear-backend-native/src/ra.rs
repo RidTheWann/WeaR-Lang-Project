@@ -9,8 +9,9 @@
 //!    only user can do itself (`add rax, [rbx]`).
 //! 2. [`live`]: which registers are live where, as lists of intervals with holes. Results that nobody reads disappear.
 //!    Copies whose two sides never live at the same time become one register.
-//! 3. [`assign`]: the registers are sorted by weight (reads and writes, times their frequency, divided by the
-//!    length of the life) and each one takes the cheapest free register, or a place in the frame.
+//! 3. [`assign`]: one after the other takes the cheapest free register, or a place in the frame. Long lives choose
+//!    first, because short ones can then follow them and save copies. If that leaves somebody without a register, all
+//!    choose again by weight: reads and writes, times their frequency, divided by the length of the life.
 //!
 //! # Positions
 //!
