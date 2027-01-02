@@ -509,6 +509,47 @@ fn bench_reports_times() {
 }
 
 #[test]
+fn tests_of_a_project() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("tests");
+    std::fs::create_dir_all(dir.0.join("lib")).unwrap();
+    dir.write("lib/sums.wr", "seen = [0]\ndef add(a, b): return a + b\ntest \"adds\":\n    seen[0] += 1\n    assert add(1, 2) == 3\ntest \"is alone\": assert seen == [0]\n");
+    dir.write("plain.wr", "print(\"no tests here\")\n");
+    let good = dir.ok(&["test"]);
+    assert!(good.contains("lib/sums.wr  2 tests") || good.contains("lib\\sums.wr  2 tests"), "{good}");
+    assert!(good.contains("2 passed") && !good.contains("plain"), "{good}");
+
+    // The tests are not a part of the program, but they are checked.
+    dir.write(
+        "app.wr",
+        "import asyncio\nprint(\"hello\")\ndef half(n): return n / 2\ntest \"wrong\": assert half(3) == 2\ndef test_right(): assert half(4) == 2\n\
+         test \"waits\":\n    await asyncio.sleep(0.001)\ntest \"leaves\": exit(0)\nif __name__ == \"__main__\": print(\"main\")\n",
+    );
+    assert_eq!(dir.ok(&["run", "app.wr"]), "hello\nmain\n");
+    let got = dir.run(&["test", "app.wr"]);
+    let out = text(&got.stdout);
+    assert_eq!(got.status.code(), Some(1), "{out}");
+    for part in ["app.wr  4 tests", "wrong\n      hello\n", "assertion failed: half(3) == 2", "left:  1.5", "the program ended before the test did", "2 passed, 2 failed"] {
+        assert!(out.contains(part), "{part}:\n{out}");
+    }
+    assert!(!out.contains("main") && !out.contains("test_right"), "{out}");
+    let chosen = dir.ok(&["test", "-v", "right"]);
+    assert!(chosen.contains("test_right") && chosen.contains("1 passed"), "{chosen}");
+    if has("node") {
+        let both = dir.ok(&["test", "--target", "native,js", "waits"]);
+        assert!(both.contains("[native]") && both.contains("[js]") && both.contains("2 passed"), "{both}");
+    }
+    dir.write("bad.wr", "test \"typed\":\n    x: int = \"a\"\n");
+    assert_eq!(dir.run(&["check", "bad.wr"]).status.code(), Some(1));
+    assert_eq!(dir.run(&["run", "bad.wr"]).status.code(), Some(0));
+    let got = dir.run(&["test", "bad.wr"]);
+    assert!(text(&got.stdout).contains("cannot assign") && got.status.code() == Some(1), "{}", text(&got.stdout));
+    assert_eq!(dir.run(&["test", "no such test"]).status.code(), Some(1));
+}
+
+#[test]
 fn submodules_of_a_package_get_a_hint() {
     let dir = Dir::new("package");
     std::fs::create_dir_all(dir.0.join("pkg")).unwrap();

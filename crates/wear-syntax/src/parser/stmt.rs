@@ -1,7 +1,9 @@
 //! Statements.
 
+use super::decl::take_doc;
 use super::expr::starts_operand;
 use super::*;
+use crate::scan;
 
 /// Operator of a compound assignment.
 pub(super) fn assign_op(op: Op) -> Option<BinOp> {
@@ -117,6 +119,7 @@ impl Parser<'_> {
             Kw::Raise if alone => self.in_handler && !defined,
             Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !calls,
             Kw::Try => same_line && (next.is(Op::Colon) || next.is(Op::LBrace)),
+            Kw::Test => same_line && matches!(next.kind, Tok::Str(_)) && self.block_follows(self.pos + 1),
             _ => false,
         };
         fits.then_some(kw)
@@ -196,6 +199,7 @@ impl Parser<'_> {
                 }
                 self.for_stmt(true)?
             }
+            Kw::Test => self.test()?,
             Kw::Class => StmtKind::Class(Rc::new(self.class(false, at, vec![])?)),
             Kw::Struct => StmtKind::Class(Rc::new(self.class(true, at, vec![])?)),
             Kw::Enum => StmtKind::Enum(Rc::new(self.enumeration()?)),
@@ -519,6 +523,45 @@ impl Parser<'_> {
         let iter = if is_async { Expr { span: iter.span, kind: ExprKind::AsyncIter(Box::new(iter)) } } else { iter };
         let (body, orelse) = self.loop_body(at)?;
         Ok(StmtKind::For { target, iter, body, orelse })
+    }
+
+    /// `test "adds two numbers": ...`
+    fn test(&mut self) -> P<StmtKind> {
+        let at = self.pos;
+        let top = self.ctx.len() == 1;
+        self.bump_kw();
+        let place = self.place();
+        self.scopes.insert(at, *self.scope.last().unwrap_or(&MODULE_SCOPE));
+        self.scope.push(at);
+        (self.in_func, self.in_lambda, self.in_async, self.in_loop, self.in_handler) = (true, false, true, false, false);
+        let Tok::Str(text) = self.tok().kind.clone() else { return Err(Reported) };
+        let name = Ident { name: format!("{TEST}{text}").into(), span: self.span() };
+        self.bump();
+        let body = self.block(at);
+        let nl = self.nl;
+        self.restore(place);
+        self.nl = nl;
+        let mut body = body?;
+        if !top {
+            self.error(name.span, "a test stands at the top of a file, not inside something else", "uji berada di tingkat atas berkas, bukan di dalam hal lain");
+            return Err(Reported);
+        }
+        let doc = take_doc(&mut body);
+        let is_async = scan::awaits(&body);
+        let f = FuncDef {
+            name,
+            generics: vec![],
+            params: vec![],
+            ret: None,
+            body: body.into(),
+            export: false,
+            decorators: vec![],
+            cls: None,
+            is_async,
+            doc,
+            span: self.span_from(at),
+        };
+        Ok(StmtKind::Func(Rc::new(f)))
     }
 
     fn for_header(&mut self) -> P<(Expr, Expr)> {

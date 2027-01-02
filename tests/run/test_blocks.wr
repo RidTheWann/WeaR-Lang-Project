@@ -1,0 +1,37 @@
+# `wear run` and `wear build` leave tests out of the program; `test` is an ordinary name everywhere else.
+import sys
+
+def add(a, b):
+    return a + b
+
+test "adds two numbers":
+    print("never printed")
+    assert add(1, 2) == 4
+    missing: int = add(1, 2)
+
+uji "kata kunci Indonesia" : pastikan add(1, 1) == 2
+
+def test_style():
+    return "a function like any other"
+
+test = [1, 2, 3]
+print(test, len(test))
+test[0] = 9
+test += [4]
+for test in test:
+    print(test, end=" ")
+print()
+print(test_style())
+
+class Suite:
+    def __init__(self, test: str):
+        self.test = test
+
+    def run(self) -> str:
+        return f"run {self.test}"
+
+print(Suite(test="x").run(), Suite("y").test)
+print("test " "text", add("te", "st"))
+
+test "the last statement":
+    assert False

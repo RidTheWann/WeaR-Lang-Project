@@ -57,7 +57,7 @@ fn messages(map: &SourceMap, diags: &[Diag]) -> Vec<Message> {
 fn run(path: &str, text: &str, loader: &dyn Loader, target: Target) -> (Option<Program>, Vec<Message>) {
     let mut map = SourceMap::default();
     let main = map.add(path, text);
-    let options = Options { target, dialect: None, strict: text.starts_with("# strict") };
+    let options = Options { target, dialect: None, strict: text.starts_with("# strict"), tests: Default::default() };
     match compile(&mut map, main, loader, &options) {
         Ok(out) => {
             if let Err(e) = wear_ir::verify::verify(&out.program) {
@@ -543,7 +543,7 @@ fn structs_do_not_contain_themselves() {
 fn instance_errors_show_the_call() {
     let mut map = SourceMap::default();
     let main = map.add("t.wr", "def f(a, b): return a - b\nprint(f(1, \"x\"))");
-    let Err(diags) = compile(&mut map, main, &Files(vec![]), &Options { target: Target::Native, dialect: None, strict: false }) else { panic!("must be rejected") };
+    let Err(diags) = compile(&mut map, main, &Files(vec![]), &Options { target: Target::Native, dialect: None, strict: false, tests: Default::default() }) else { panic!("must be rejected") };
     assert_eq!(diags.len(), 1);
     assert!(diags[0].notes.iter().any(|n| n.1.en.contains("while compiling `f(int, str)`")), "{:?}", diags[0]);
 }
@@ -746,7 +746,7 @@ fn packages() {
     let source = "import colors.indo\nexport def code() -> str: return colors.name() + colors.indo.nama()";
     let mut map = wear_syntax::source::SourceMap::new();
     let main = map.add("a/main.wr", source);
-    let p = compile(&mut map, main, &files, &Options { target: Target::Js, dialect: Some("en".into()), strict: false });
+    let p = compile(&mut map, main, &files, &Options { target: Target::Js, dialect: Some("en".into()), strict: false, tests: Default::default() });
     let p = p.unwrap_or_else(|ds| panic!("{}", ds[0].msg.en)).program;
     assert_eq!(p.funcs.iter().filter(|f| f.export.is_some()).count(), 1);
     let p = p.dump();

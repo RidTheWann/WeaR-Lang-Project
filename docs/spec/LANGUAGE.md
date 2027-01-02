@@ -971,7 +971,30 @@ There is no `logging.config` or `logging.handlers`.
 
 `pprint` has `pprint pp pformat saferepr PrettyPrinter` with `width indent depth compact sort_dicts underscore_numbers`.
 
-### 8.9 `unittest`
+### 8.9 Tests
+
+```
+def add(a, b): return a + b
+
+test "adds two numbers":
+    assert add(1, 2) == 3
+
+def test_negative():
+    assert add(-1, 1) == 0
+```
+
+`wear test` runs the tests in the files and folders that are named, or in everything below the current folder: the blocks `test "name":` and the functions called
+`test_...` that can be called without arguments, both at the top of a file, and the files that use `unittest`. Other words choose the tests whose name, or whose file's
+name, contains them.
+
+* `test` is a keyword only in front of a text with a block behind it. All other commands leave the block out of the program; `wear check` and editors check it.
+* Every test is a process of its own, as many at a time as there are cores. First the file runs like an imported module, so what stands behind `if __name__ == "__main__":`
+  does not run, and then the test. What a test does to global variables, a panic, `exit` or a loop without an end (`--timeout`, 60 seconds) disturbs no other test.
+* A failed `assert` shows the condition, and what both sides of a comparison were. What the program printed is shown for failed tests only.
+* `await` can stand in a test.
+* `--target native,js,wasm` runs the tests on each of them, `-v` shows every test with its time. The exit status is 1 if one fails.
+
+#### `unittest`
 
 ```
 import unittest

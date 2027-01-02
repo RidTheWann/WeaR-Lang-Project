@@ -1117,7 +1117,7 @@ impl Parser<'_> {
 }
 
 /// Removes a leading documentation string from a function body.
-fn take_doc(body: &mut Block) -> Option<Doc> {
+pub(super) fn take_doc(body: &mut Block) -> Option<Doc> {
     let Some(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Str(s), .. }), .. }) = body.first() else {
         return None;
     };

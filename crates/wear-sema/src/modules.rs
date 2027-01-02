@@ -88,6 +88,8 @@ pub struct Loaded {
     /// See [`crate::ClassSets`].
     pub class_sets: crate::ClassSets,
     pub main: ModId,
+    /// The main file is not a program, but the module whose tests run.
+    pub tested: bool,
     /// Every file could be parsed.
     pub syntax_ok: bool,
     /// Those of [`EXITS`] that some module names.
@@ -162,6 +164,7 @@ impl Loaded {
             says_exception: false,
             std_modules: vec![],
             main: ModId(0),
+            tested: false,
             syntax_ok: true,
             redirects: false,
             reflects: false,
@@ -328,6 +331,14 @@ impl ModuleLoader<'_> {
         }
         if ast.body.iter().any(|s| matches!(&s.kind, StmtKind::Class(c) if !c.decorators.is_empty())) {
             crate::added_methods::module(&mut ast.body);
+        }
+        if self.stack.len() > 1 || self.options.tests == crate::Tests::LeaveOut {
+            crate::test_blocks::leave_out(&mut ast.body);
+        } else if self.options.tests == crate::Tests::Check {
+            crate::test_blocks::own_names(&mut ast.body);
+        } else {
+            crate::test_blocks::run(&mut ast.body, &self.map.file(file).text);
+            self.out.tested = true;
         }
         let letters = Letters::of(&self.map.file(file).text);
         let has = |words: &[&str]| words.iter().any(|w| letters.say(&self.map.file(file).text, w));

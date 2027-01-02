@@ -43,6 +43,7 @@ global = globaal
 export = exporteer
 extend = breid_uit
 weak = zwak
+test = proef
 
 [library]
 print = toon druk_af

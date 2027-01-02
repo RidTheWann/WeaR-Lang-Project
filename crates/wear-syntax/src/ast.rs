@@ -425,6 +425,9 @@ pub const YIELD: &str = "yield ";
 /// The same for `yield from v`.
 pub const YIELD_FROM: &str = "yield from ";
 
+/// `test "adds": ...` is a function with this in front of its name.
+pub const TEST: &str = "test ";
+
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     /// Magnitude only; a leading minus is `Unary(Neg, ..)`.

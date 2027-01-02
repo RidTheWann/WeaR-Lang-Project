@@ -16,10 +16,14 @@ pub struct Runnable {
     pub file: PathBuf,
     engine: Option<JsEngine>,
     /// Made by the built-in code generator, so it depends on nothing but the files of the program and the compiler.
-    quick: bool,
+    pub quick: bool,
 }
 
 impl Runnable {
+    pub fn quick(file: PathBuf) -> Runnable {
+        Runnable { file, engine: None, quick: true }
+    }
+
     pub fn command(&self, args: &[String]) -> Command {
         let mut cmd = match &self.engine {
             Some(engine) => engine.command(&self.file),
@@ -143,7 +147,7 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
                     build::write_program(&file, &code)?;
                     cache::trim(&dir);
                 }
-                return Ok(Runnable { file, engine: None, quick: true });
+                return Ok(Runnable::quick(file));
             }
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, false)?;
             let cc = build::need_cc(kind, opts)?;
@@ -193,11 +197,11 @@ fn warn_about_misplaced_options(opts: &Opts, unit: &Unit) {
 pub fn run(opts: &Opts) -> Result<i32, i32> {
     let path = project::main_file(opts, "run")?;
     let start = Instant::now();
-    if let Some(file) = again::find(&path, opts) {
+    if let Some(file) = again::find(&path, opts, "") {
         if opts.verbose {
             ui::note(&format!("unchanged, total {:.1?}: {}", start.elapsed(), file.display()));
         }
-        return start_program(Runnable { file, engine: None, quick: true }, opts);
+        return start_program(Runnable::quick(file), opts);
     }
     let kind = run_kind(opts)?;
     let before = again::before();
@@ -211,7 +215,7 @@ pub fn run(opts: &Opts) -> Result<i32, i32> {
         ui::note(&format!("front end {front_time:.1?}, total {total:.1?}: {file}"));
     }
     if unit.diags.is_empty() && runnable.quick {
-        again::remember(&path, opts, &unit.inputs, &before, &runnable.file);
+        again::remember(&path, opts, "", &unit.inputs, &before, &runnable.file);
     }
     drop(unit);
     start_program(runnable, opts)

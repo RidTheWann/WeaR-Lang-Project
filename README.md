@@ -47,7 +47,7 @@ Selamat pagi, Siti
 
 ## What it gives you
 
-- **Easy syntax.** Indentation or braces, inferred types, f-strings, comprehensions, `match`, operator overloading,
+- **Easy syntax.** Indentation or braces, inferred types, f-strings, comprehensions, `match`, pipes (`words |> sorted |> print`), operator overloading,
   generators, decorators, `async`/`await`. Many everyday Python programs run unchanged.
 - **Programs in milliseconds.** WeaR writes machine code itself on Linux and Windows (x86-64), with a code generator and a linker of its own. `wear run` and `wear build`
   need no C compiler and are [many times faster than Go](#compile-time).
@@ -99,6 +99,7 @@ wear build --target web -o index.html
 | `wear build app.wr --target web` | one HTML file |
 | `wear build app.wr --target js` | JavaScript module with TypeScript declarations |
 | `wear build app.wr --target wasm` | WebAssembly |
+| `wear test` | run the tests of a project, `test "adds": assert add(1, 2) == 3`, on all cores |
 | `wear add owner/repo` | use a package from GitHub, any git address or a folder |
 | `wear check`, `fmt`, `doc`, `repl`, `watch`, `serve`, `lsp` | tools |
 | `wear translate app.wr --to id` | the same program with Indonesian keywords |

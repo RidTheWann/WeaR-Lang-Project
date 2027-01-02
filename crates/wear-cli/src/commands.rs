@@ -9,6 +9,7 @@ use crate::ui::{self, tr};
 use crate::{clock, kilat, packages, project, wasm, web};
 use std::path::{Path, PathBuf};
 use wear_backend_c::CTarget;
+use wear_sema::Tests;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::SourceMap;
 
@@ -201,7 +202,7 @@ pub fn check(opts: &Opts) -> Result<i32, i32> {
     for path in &paths {
         let (map, diags) = match front::read_source(path) {
             Ok(text) => {
-                let unit = front::analyse(path, text, target, opts.dialect.as_deref(), DiskLoader::default());
+                let unit = front::analyse(path, text, target, opts.dialect.as_deref(), DiskLoader::default(), Tests::Check);
                 (unit.map, unit.diags)
             }
             Err(message) => {

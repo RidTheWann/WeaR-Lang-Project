@@ -311,6 +311,22 @@ impl<'a> Iterator for Exprs<'a> {
     }
 }
 
+/// Whether `await` occurs, outside functions inside.
+pub fn awaits(body: &[Stmt]) -> bool {
+    fn in_expr(e: &Expr) -> bool {
+        if matches!(e.kind, ExprKind::Await(_) | ExprKind::AsyncIter(_)) {
+            return true;
+        }
+        if matches!(e.kind, ExprKind::Lambda { .. }) {
+            return false;
+        }
+        let mut found = false;
+        each_child(e, &mut |x| found |= in_expr(x));
+        found
+    }
+    body.iter().any(|s| !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) && (stmt_exprs(s).any(in_expr) || child_blocks(s).any(|b| awaits(b))))
+}
+
 /// `return <value>` occurs in the body (nested functions excluded).
 pub fn returns_value(b: &Block) -> bool {
     b.iter().any(|s| {

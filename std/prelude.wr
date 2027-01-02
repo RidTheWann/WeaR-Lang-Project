@@ -490,6 +490,9 @@ class SystemExit(Error):
             self.code = int(code)
             self.__more = __Given((code,))
 
+# Which of the tests of its file the program runs, see test_blocks.rs.
+def __test_number() -> int: return (__env("WEAR_TEST") ?? "").to_int() ?? -1
+
 def __uncaught(e: Error):
     if isinstance(e, SystemExit):
         if e.__said:

@@ -142,7 +142,7 @@ fn language(flags: u32) -> Lang {
 fn compile_json(text: &str, lang: Lang) -> String {
     let mut map = SourceMap::new();
     let main = map.add(FILE, text);
-    let options = Options { target: Target::Js, dialect: None, strict: false };
+    let options = Options { target: Target::Js, dialect: None, strict: false, tests: Default::default() };
     match wear_sema::compile(&mut map, main, &NoFiles, &options) {
         Ok(mut output) => {
             let problems = wear_backend_js::gpu::check(&mut output.program);

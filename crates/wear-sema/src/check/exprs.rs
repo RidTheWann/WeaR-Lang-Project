@@ -651,7 +651,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | crate::test_blocks::NUMBER | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -846,7 +846,7 @@ impl<'a> Checker<'a> {
             }
             Res::None if &**n == "__name__" => {
                 let m = self.cxr().env.module;
-                let name = if m == self.loaded.main { "__main__" } else { &self.loaded.mods[m.0 as usize].name };
+                let name = if m == self.loaded.main && !self.loaded.tested { "__main__" } else { &self.loaded.mods[m.0 as usize].name };
                 str_lit(name, e.span)
             }
             // The text at the top of the file.

@@ -14,7 +14,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
-use wear_sema::Target;
+use wear_sema::{Target, Tests};
 use wear_syntax::diag::{Diag, Lang, Severity};
 use wear_syntax::dialect;
 use wear_syntax::lexer;
@@ -292,7 +292,7 @@ impl Server {
             let dialect = self.dialect.as_deref();
             let target = self.target.unwrap_or_else(|| guess_target(&doc.text, dialect));
             let loader = DiskLoader { overlay: overlay.clone(), ..Default::default() };
-            let unit = guarded(|| front::analyse(&doc.path, doc.text.clone(), target, dialect, loader));
+            let unit = guarded(|| front::analyse(&doc.path, doc.text.clone(), target, dialect, loader, Tests::Check));
             let diagnostics = match &unit {
                 Some(unit) => unit.diags.iter().map(|d| diag_to_lsp(&unit.map, d, &doc.text)).collect(),
                 None => vec![Json::obj([
