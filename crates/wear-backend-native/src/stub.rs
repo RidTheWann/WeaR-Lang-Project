@@ -178,7 +178,7 @@ impl Stub {
 impl Image {
     /// Whether this system has what programs with this runtime load at their start.
     fn runs_here(&self) -> bool {
-        #[cfg(target_env = "gnu")]
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         {
             extern "C" {
                 fn gnu_get_libc_version() -> *const std::ffi::c_char;

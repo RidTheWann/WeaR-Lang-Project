@@ -9,10 +9,9 @@
 
 use std::alloc::{handle_alloc_error, GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::ffi::{c_int, c_uint, c_void};
+use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::OnceLock;
 
 /// The sizes of the pieces are multiples of this, and so are their addresses.
 const STEP: usize = 16;
@@ -22,15 +21,76 @@ const SMALL: usize = 1 << 10;
 const FIRST_BLOCK: usize = 1 << 20;
 const LAST_BLOCK: usize = 1 << 25;
 
-/// The size of a large page. With these the system has to step in once for what takes 512 small pages.
-const PAGE: usize = 1 << 21;
-const MADV_HUGEPAGE: c_int = 14;
+/// What the systems do in different ways: telling when a thread ends, and large pages.
+#[cfg(target_os = "linux")]
+mod system {
+    use std::ffi::{c_int, c_uint, c_void};
+    use std::sync::OnceLock;
 
-extern "C" {
-    fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int;
-    fn pthread_key_create(key: *mut c_uint, end: extern "C" fn(*mut c_void)) -> c_int;
-    fn pthread_setspecific(key: c_uint, value: *const c_void) -> c_int;
+    /// The size of a large page. With these the system has to step in once for what takes 512 small pages.
+    pub const PAGE: usize = 1 << 21;
+    const MADV_HUGEPAGE: c_int = 14;
+
+    extern "C" {
+        fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int;
+        fn pthread_key_create(key: *mut c_uint, end: extern "C" fn(*mut c_void)) -> c_int;
+        fn pthread_setspecific(key: c_uint, value: *const c_void) -> c_int;
+    }
+
+    /// Only advice: small pages do as well.
+    ///
+    /// # Safety
+    /// The memory belongs to the caller.
+    pub unsafe fn large_pages(at: *mut u8, size: usize) {
+        madvise(at.cast(), size, MADV_HUGEPAGE);
+    }
+
+    /// Calls [`super::left_behind`] with `heap` when this thread ends.
+    pub fn at_end(heap: *mut c_void) {
+        extern "C" fn end(heap: *mut c_void) {
+            super::left_behind(heap)
+        }
+        static KEY: OnceLock<c_uint> = OnceLock::new();
+        // SAFETY: `key` is there to be written to. Without a key, heaps are lost with their threads, nothing worse.
+        unsafe {
+            let key = *KEY.get_or_init(|| {
+                let mut key = 0;
+                pthread_key_create(&mut key, end);
+                key
+            });
+            pthread_setspecific(key, heap);
+        }
+    }
 }
+
+#[cfg(windows)]
+mod system {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    /// Large pages need a privilege that nobody has.
+    pub const PAGE: usize = 1 << 16;
+
+    extern "system" {
+        fn FlsAlloc(end: unsafe extern "system" fn(*mut c_void)) -> u32;
+        fn FlsSetValue(index: u32, value: *const c_void) -> i32;
+    }
+
+    /// # Safety
+    /// None is needed; it is the same as on other systems.
+    pub unsafe fn large_pages(_: *mut u8, _: usize) {}
+
+    /// Calls [`super::left_behind`] with `heap` when this thread ends.
+    pub fn at_end(heap: *mut c_void) {
+        unsafe extern "system" fn end(heap: *mut c_void) {
+            super::left_behind(heap)
+        }
+        static KEY: OnceLock<u32> = OnceLock::new();
+        // SAFETY: plain calls of the system. Without a key, heaps are lost with their threads, nothing worse.
+        unsafe { FlsSetValue(*KEY.get_or_init(|| FlsAlloc(end)), heap) };
+    }
+}
+use system::PAGE;
 
 pub struct Pieces;
 
@@ -115,13 +175,6 @@ fn heap() -> *mut Heap {
 /// A thread asks for its first piece: it gets what another one has left behind, or a new heap.
 #[cold]
 fn own() -> *mut Heap {
-    static KEY: OnceLock<c_uint> = OnceLock::new();
-    let key = *KEY.get_or_init(|| {
-        let mut key = 0;
-        // SAFETY: `key` is there to be written to. Without a key, heaps are lost with their threads, nothing worse.
-        unsafe { pthread_key_create(&mut key, left_behind) };
-        key
-    });
     // SAFETY: the exchange makes the whole list our own, so nobody else sees these heaps until they are put back.
     unsafe {
         let mut h = IDLE.swap(null_mut(), Ordering::Acquire);
@@ -139,14 +192,14 @@ fn own() -> *mut Heap {
             rest = next;
         }
         HEAP.set(h);
-        pthread_setspecific(key, h.cast());
+        system::at_end(h.cast());
         h
     }
 }
 
 /// The system calls this at the end of a thread. If the thread still asks for something after that, it gets a heap once
 /// more, and this is called again.
-extern "C" fn left_behind(h: *mut c_void) {
+fn left_behind(h: *mut c_void) {
     HEAP.set(null_mut());
     // SAFETY: it was the heap of this thread, which has just forgotten it.
     unsafe { set_aside(h.cast()) };
@@ -204,8 +257,7 @@ impl Heap {
             return false;
         }
         if size >= PAGE {
-            // Only advice: small pages do as well.
-            madvise(p.cast(), size, MADV_HUGEPAGE);
+            system::large_pages(p, size);
         }
         (self.at, self.left, self.block) = (p, size, size);
         true

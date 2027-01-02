@@ -9,7 +9,7 @@ mod clock;
 mod commands;
 mod doc;
 mod front;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod heap;
 mod json;
 mod kilat;
@@ -35,7 +35,7 @@ use front::{EXIT_INTERNAL, EXIT_USAGE};
 use ui::tr;
 use wear_syntax::diag::Lang;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[global_allocator]
 static PIECES: heap::Pieces = heap::Pieces;
 
