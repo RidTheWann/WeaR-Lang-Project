@@ -19,6 +19,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wear-backend-native"
+version = "2.0.0"
+dependencies = [
+ "wear-backend-c",
+ "wear-ir",
+ "wear-syntax",
+]
+
+[[package]]
 name = "wear-cli"
 version = "2.0.0"
 dependencies = [
