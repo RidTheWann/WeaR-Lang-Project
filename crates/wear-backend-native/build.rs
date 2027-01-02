@@ -4,7 +4,7 @@
 //! The ones for Linux are made when the compiler itself is for x86-64 Linux, because they need its headers and
 //! libraries. The ones for Windows need nothing but a C compiler that can make ELF files, so every compiler has them if
 //! there is one: gcc or clang on Linux, clang with lld elsewhere. Without them it makes programs with the C backend
-//! only.
+//! only, so nothing that is missing here is an error, but there is a warning.
 
 // The crate itself uses more of these.
 #[allow(dead_code)]
@@ -31,7 +31,7 @@ const ONLY_FULL: [&str; 2] = ["game", "http"];
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let text = stubs(&out).unwrap_or_else(|message| {
-        eprintln!("the runtime of the built-in code generator does not compile:\n{message}");
+        eprintln!("{message}");
         exit(1)
     });
     fs::write(out.join("stub.rs"), text).expect("OUT_DIR is writable");
@@ -84,20 +84,19 @@ fn stubs(out: &Path) -> Result<String, String> {
         let windows = windows.as_ref();
         let windows = windows.map(|cc| threads.spawn(|| runtime.stub(cc, "Windows", Variant::Windows, None)));
         let linux = linux.as_ref().map(|cc| runtime.stub(cc, "Linux", Variant::Full, Some(Variant::Core)));
-        (linux.transpose(), windows.map(joined).transpose())
-    });
-    // Programs for other systems are extra: whoever builds the compiler may have a C compiler that we do not know.
-    let windows = windows.unwrap_or_else(|message| {
-        println!("cargo:warning=no programs for Windows without a C compiler, because the runtime does not compile");
-        message.lines().take(20).for_each(|line| println!("cargo:warning={line}"));
-        None
+        (linux, windows.map(joined))
     });
 
     let mut s = String::new();
     let externals: Vec<&str> = runtime.externals.iter().map(|(name, _)| name.as_str()).collect();
     let _ = writeln!(s, "#[allow(dead_code)]\nstatic EXTERNALS: &[&str] = &{externals:?};");
-    for (name, stub) in [("LINUX", linux?), ("WINDOWS", windows)] {
-        let _ = writeln!(s, "static {name}: Option<Stub> = {};", stub.unwrap_or("None".into()));
+    for (system, stub) in [("Linux", linux), ("Windows", windows)] {
+        let stub = stub.unwrap_or(Ok("None".into())).unwrap_or_else(|message| {
+            println!("cargo:warning=programs for {system} need a C compiler, because the runtime does not compile:");
+            message.lines().take(20).for_each(|line| println!("cargo:warning={line}"));
+            "None".into()
+        });
+        let _ = writeln!(s, "static {}: Option<Stub> = {stub};", system.to_uppercase());
     }
     Ok(s)
 }
