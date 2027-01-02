@@ -100,7 +100,7 @@ fn only_calls(b: &Block, n: &Name) -> bool {
     b.iter().all(|s| match &s.kind {
         StmtKind::Func(f) => !scan::free_names(&f.params, &f.body).contains(n),
         StmtKind::Class(_) => !scan::mentions_name(s, n),
-        _ => scan::stmt_exprs(s).into_iter().all(|e| expr(e, n)) && scan::child_blocks(s).into_iter().all(|b| only_calls(b, n)),
+        _ => scan::stmt_exprs(s).all(|e| expr(e, n)) && scan::child_blocks(s).all(|b| only_calls(b, n)),
     })
 }
 
@@ -127,7 +127,7 @@ fn gives_nothing_away(deco: &FuncDef) -> bool {
             StmtKind::Func(f) => !f.is_async && !scan::yields(&f.body) && fine(&f.body, false, keeps),
             StmtKind::Return(Some(Expr { kind: ExprKind::Name(_), .. })) if returned => true,
             StmtKind::Class(_) => false,
-            _ => !scan::stmt_exprs(s).into_iter().any(keeps) && scan::child_blocks(s).into_iter().all(|b| fine(b, returned, keeps)),
+            _ => !scan::stmt_exprs(s).any(keeps) && scan::child_blocks(s).all(|b| fine(b, returned, keeps)),
         })
     }
     let inner_fine = wrappers.iter().all(|w| !w.body.iter().any(|s| matches!(&s.kind, StmtKind::Func(_))));
@@ -174,7 +174,7 @@ impl Pass<'_> {
         let mut front = method(&early, any_params(names, first), None, vec![], first);
         let run = Expr { span: Span { hi: place.lo + 1, ..place }, ..crate::callables::passed(item(first), &front) };
         let f = Rc::make_mut(&mut front);
-        f.body = vec![stmt(StmtKind::Return(Some(run)), first)];
+        f.body = vec![stmt(StmtKind::Return(Some(run)), first)].into();
         f.decorators.extend(called.map(|n| called_mark(n, first)));
         let empty = Expr { kind: ExprKind::List(vec![none(Span { lo: place.lo + 1, ..list })]), span: list };
         out.splice(i..i, [assign(name(&slot, first), empty), stmt(StmtKind::Func(front), first)]);

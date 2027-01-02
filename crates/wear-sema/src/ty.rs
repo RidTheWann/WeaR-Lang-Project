@@ -2,7 +2,7 @@
 //! function body can be checked again when an int literal turns out to be a float.
 
 use crate::scan::Name;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_ir::{FloatKind, IntKind};
 use wear_syntax::source::Span;
@@ -102,7 +102,7 @@ pub struct Types {
     pub restarts: Vec<Origin>,
     /// Literals that must be a `Json`, and parameters that must be a complex number.
     pub dynamic: Vec<Origin>,
-    pub decl_names: Vec<Rc<str>>,
+    pub decl_names: Vec<wear_syntax::name::Name>,
     /// Some use was put off, so everything is checked again: `ERROR` stands for a type that is not
     /// known yet and must not spoil the variables it meets.
     pub loose: bool,
@@ -165,7 +165,7 @@ impl Types {
     pub fn new() -> Self {
         let mut t = Types {
             terms: vec![],
-            ids: HashMap::new(),
+            ids: HashMap::default(),
             vars: vec![],
             trail: vec![],
             restarts: vec![],
@@ -604,7 +604,7 @@ impl Types {
 
     /// The captured type with new variables for the literals and for what was open.
     pub fn renew(&mut self, k: &Known, lit: &mut dyn FnMut(&mut Self, &[Origin]) -> Ty) -> Ty {
-        let mut made: HashMap<u32, Ty> = HashMap::new();
+        let mut made: HashMap<u32, Ty> = HashMap::default();
         self.renew_in(k.ty, k, lit, &mut made)
     }
 

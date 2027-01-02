@@ -10,7 +10,7 @@ use wear_syntax::ast::BinOp;
 fn returns_self(b: &ast::Block) -> bool {
     let is_self = |e: &ast::Expr| matches!(&e.kind, ast::ExprKind::Name(n) if &**n == "self");
     b.iter().any(|s| {
-        matches!(&s.kind, ast::StmtKind::Return(Some(e)) if is_self(e)) || crate::scan::child_blocks(s).into_iter().any(returns_self)
+        matches!(&s.kind, ast::StmtKind::Return(Some(e)) if is_self(e)) || crate::scan::child_blocks(s).any(returns_self)
     })
 }
 

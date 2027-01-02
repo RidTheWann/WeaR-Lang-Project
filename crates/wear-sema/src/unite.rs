@@ -7,7 +7,8 @@
 use crate::modules::{Loaded, ModId};
 use crate::rebind::{self, Site};
 use crate::scan::Name;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -174,7 +175,7 @@ impl Unions {
     fn rebuild(&mut self, l: &mut Loaded, m: usize) {
         let mut body = self.plain[m].clone().expect("a module of the program");
         let known = classes(&body);
-        let mut top: HashMap<Name, Name> = HashMap::new();
+        let mut top: HashMap<Name, Name> = HashMap::default();
         for g in &self.groups[m] {
             let title: Name = g.iter().map(|n| &**n).collect::<Vec<_>>().join(" | ").into();
             top.extend(g.iter().map(|n| (n.clone(), title.clone())));
@@ -264,7 +265,7 @@ fn hidden(name: &Name, compared: bool, reflects: bool, span: Span) -> Stmt {
         generics: vec![],
         params: vec![param("self", None), param("other", Some(named(name, span)))],
         ret: Some(named(&"bool".into(), span)),
-        body: vec![Stmt { kind: StmtKind::Return(Some(same)), span }],
+        body: vec![Stmt { kind: StmtKind::Return(Some(same)), span }].into(),
         export: false,
         is_async: false,
         decorators: vec![],
@@ -328,7 +329,7 @@ fn is_none(t: &TypeExpr) -> bool {
 
 /// `Expr = Union[Num, Add]`
 fn shorts(body: &Block) -> HashMap<Name, Vec<Name>> {
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     for s in body {
         if let StmtKind::TypeAlias { name, ty, .. } = &s.kind {
             if let Some(names) = members(ty, &out) {
@@ -356,7 +357,7 @@ fn members(t: &TypeExpr, short: &HashMap<Name, Vec<Name>>) -> Option<Vec<Name>> 
 
 fn mentions_union(s: &Stmt) -> bool {
     let mut any = false;
-    each_type(&mut vec![s.clone()], false, &mut |t| any |= members(t, &HashMap::new()).is_some());
+    each_type(&mut vec![s.clone()], false, &mut |t| any |= members(t, &HashMap::default()).is_some());
     any
 }
 

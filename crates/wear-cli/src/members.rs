@@ -28,7 +28,7 @@ impl File {
         let id = map.add("", text);
         let (module, diags) = front::parse(&map, id, dialect);
         let broken = diags.iter().any(|d| d.is_error());
-        File { path, std, text: std::mem::take(&mut map.files[0].text), module, broken }
+        File { path, std, text: std::mem::take(&mut map.files[0].text).into_owned(), module, broken }
     }
 }
 

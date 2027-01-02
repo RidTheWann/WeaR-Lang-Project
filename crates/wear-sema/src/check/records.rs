@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::ty::Origin;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_ir::{FloatKind, IntKind};
 
 #[derive(Default)]

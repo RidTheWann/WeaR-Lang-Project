@@ -15,7 +15,7 @@ use crate::scan;
 use crate::tir::*;
 use crate::ty::*;
 use crate::uses::LamBodies;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 
 pub type Kinds = u8;
 
@@ -151,7 +151,7 @@ pub fn analyse(c: &mut Checker, lams: &LamBodies, canon: &[InstId]) -> Raising {
         }
     }
     let of = |i: usize| canon.get(i).map_or(i, |c| c.ix());
-    let mut next: HashMap<usize, Vec<(usize, Kinds)>> = HashMap::new();
+    let mut next: HashMap<usize, Vec<(usize, Kinds)>> = HashMap::default();
     let mut kinds = vec![0; n + 1];
     let mut todo = vec![];
     let mut raise = |i: usize, k: Kinds, todo: &mut Vec<usize>| {

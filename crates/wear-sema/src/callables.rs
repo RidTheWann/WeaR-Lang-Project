@@ -58,7 +58,7 @@ fn functions(b: &Block, out: &mut Vec<Rc<FuncDef>>) {
         if let StmtKind::Func(f) = &s.kind {
             out.push(f.clone());
         }
-        scan::child_blocks(s).into_iter().for_each(|b| functions(b, out));
+        scan::child_blocks(s).for_each(|b| functions(b, out));
     }
 }
 
@@ -115,7 +115,7 @@ fn rebound(b: &Block, n: &Name) -> bool {
                     StmtKind::Class(c) => c.name.name == *n || c.methods.iter().any(|m| is(&m.params) || below(&m.body, n, is)),
                     _ => false,
                 };
-                own || scan::stmt_exprs(s).into_iter().any(|e| lambda(e, is)) || scan::child_blocks(s).into_iter().any(|b| below(b, n, is))
+                own || scan::stmt_exprs(s).any(|e| lambda(e, is)) || scan::child_blocks(s).any(|b| below(b, n, is))
             })
         }
         below(b, n, &is)

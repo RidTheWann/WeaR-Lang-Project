@@ -1088,7 +1088,7 @@ impl Parser<'_> {
         Ok(Expr { kind: ExprKind::Call { callee, args }, span: self.span_from(start) })
     }
 
-    fn word_operand(&mut self, text: Rc<str>, kw: Option<Kw>, soft: bool) -> P<Expr> {
+    fn word_operand(&mut self, text: Name, kw: Option<Kw>, soft: bool) -> P<Expr> {
         let start = self.pos;
         let span = self.span();
         let lit = |kind| Ok(Expr { kind, span });
@@ -1277,7 +1277,7 @@ impl Parser<'_> {
             return None;
         }
         let span = callee.span;
-        let param: Rc<str> = "__x".into();
+        let param: Name = "__x".into();
         let var = || Expr { kind: ExprKind::Name(param.clone()), span };
         let attr = |of: Expr, name: &str| {
             let name = Ident { name: name.into(), span };
@@ -1310,9 +1310,8 @@ impl Parser<'_> {
         let pairs = std::mem::replace(&mut self.pairs, pairs);
         let pos = std::mem::replace(&mut self.pos, 0);
         let nl = std::mem::replace(&mut self.nl, false);
-        let n = self.toks.len();
-        let layout = Layout { marks: vec![0; n], parent: vec![NONE; n], anchor: vec![NONE; n] };
-        let layout = std::mem::replace(&mut self.layout, layout);
+        // The formatter leaves f-strings alone.
+        let layout = std::mem::take(&mut self.layout);
         let brace_end = self.brace_end;
         let place = self.place();
         // An empty `{}` was reported by the lexer.

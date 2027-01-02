@@ -703,7 +703,7 @@ impl<'a> Checker<'a> {
         // An object that is iterated ends with the loop, also in the middle of a function.
         let walks = matches!(i.src, Src::Walk { .. });
         let mut out = i.setup;
-        self.frame().scopes.push(HashMap::new());
+        self.frame().scopes.push(HashMap::default());
         let head = self.cxr().flow.clone();
         let own = std::mem::take(&mut self.cx().next_loop);
         self.push_loop(own, orelse.is_some(), span);
@@ -966,7 +966,7 @@ impl<'a> Checker<'a> {
             }
             None => {
                 // Look for more mistakes with loop variables of unknown type.
-                self.frame().scopes.push(HashMap::new());
+                self.frame().scopes.push(HashMap::default());
                 let own = std::mem::take(&mut self.cx().next_loop);
                 self.cx().loops.push(own);
                 let mut out = vec![];
@@ -1068,7 +1068,7 @@ impl<'a> Checker<'a> {
             CompClause::For { target, iter } => match self.iter_any(iter) {
                 Some(i) => self.run_loop(i, target, &mut |s| s.clauses(rest, inner), None, iter.span),
                 None => {
-                    self.frame().scopes.push(HashMap::new());
+                    self.frame().scopes.push(HashMap::default());
                     let mut out = vec![];
                     self.bind_target(target, TExpr::error(iter.span), &mut out);
                     self.clauses(rest, inner);

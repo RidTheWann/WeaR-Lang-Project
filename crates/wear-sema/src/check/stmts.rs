@@ -80,7 +80,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn block(&mut self, b: &'a Block) -> TBlock {
-        self.frame().scopes.push(HashMap::new());
+        self.frame().scopes.push(HashMap::default());
         let mut out = vec![];
         if !self.at_module_top() {
             self.local_functions(b);
@@ -124,7 +124,7 @@ impl<'a> Checker<'a> {
         if defs.is_empty() {
             return;
         }
-        let mut seen: HashMap<Name, Span> = HashMap::new();
+        let mut seen: HashMap<Name, Span> = HashMap::default();
         for f in &defs {
             if let Some(first) = seen.insert(f.name.name.clone(), f.name.span) {
                 self.diag(
@@ -155,7 +155,7 @@ impl<'a> Checker<'a> {
             _ => &**n == "self" && s.cxr().env.self_ty.is_some(),
         };
         // Variables of this very block that are declared with `var` or `const` above the function.
-        let mut above: HashSet<Name> = HashSet::new();
+        let mut above: HashSet<Name> = HashSet::default();
         let mut declared = vec![];
         for s in b {
             match &s.kind {
@@ -179,7 +179,7 @@ impl<'a> Checker<'a> {
         }
         let env = &self.cxr().env;
         let (module, is_std, generics) = (env.module, env.is_std, env.generics.clone());
-        let mut funcs: HashMap<Name, FnId> = HashMap::new();
+        let mut funcs: HashMap<Name, FnId> = HashMap::default();
         for f in &env.frames {
             for s in &f.scopes {
                 for (n, b) in s {
@@ -1874,7 +1874,7 @@ impl<'a> Checker<'a> {
                             && same
                             && is_old(&a)
                             && !m.is_comparison()
-                            && (local || !crate::uses::mentions(&b, old_var, &HashMap::new())) =>
+                            && (local || !crate::uses::mentions(&b, old_var, &HashMap::default())) =>
                     {
                         out.push(st(TS::OpAssign(place, m, *b), span));
                         return out;
@@ -2369,7 +2369,7 @@ impl<'a> Checker<'a> {
         fn answers(b: &Block) -> bool {
             b.iter().any(|s| match &s.kind {
                 StmtKind::Return(Some(e)) => !matches!(e.kind, ExprKind::None | ExprKind::Bool(false)),
-                _ => scan::child_blocks(s).into_iter().any(answers),
+                _ => scan::child_blocks(s).any(answers),
             })
         }
         if self.find_method(ty, name, None).is_some_and(|(f, _)| answers(&self.d.func(f).def.body)) {
@@ -2491,7 +2491,7 @@ impl<'a> Checker<'a> {
                     t
                 }
             };
-            self.frame().scopes.push(HashMap::new());
+            self.frame().scopes.push(HashMap::default());
             let v = match &h.name {
                 Some(n) => self.declare(&n.name, ty, n.span, VarKind::Block),
                 None => self.new_var("e", ty, h.span, VarKind::Temp),
@@ -2743,8 +2743,8 @@ impl<'a> Checker<'a> {
     /// Functions whose parameters all have types are checked even if nothing calls them; in the
     /// others only the names are looked up.
     pub(super) fn check_unused(&mut self) {
-        let mut exports: HashMap<&'a str, Span> = HashMap::new();
-        let mut used: HashSet<FnId> = HashSet::new();
+        let mut exports: HashMap<&'a str, Span> = HashMap::default();
+        let mut used: HashSet<FnId> = HashSet::default();
         for i in &self.insts {
             if let InstKind::Fn(f) = i.kind {
                 used.insert(f);

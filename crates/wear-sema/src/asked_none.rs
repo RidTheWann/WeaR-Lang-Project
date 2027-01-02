@@ -7,7 +7,7 @@
 //! ```
 
 use crate::scan::{self, each_child, Name};
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
@@ -37,7 +37,7 @@ fn functions(b: &Block, asked: &HashSet<Name>, out: &mut HashSet<Span>) {
             StmtKind::Func(f) => scope(&f.body, Some(asked), out),
             StmtKind::Class(c) => c.methods.iter().for_each(|m| scope(&m.body, None, out)),
             StmtKind::Extend(c) => c.methods.iter().for_each(|m| scope(&m.body, None, out)),
-            _ => scan::child_blocks(s).into_iter().for_each(|b| functions(b, asked, out)),
+            _ => scan::child_blocks(s).for_each(|b| functions(b, asked, out)),
         }
     }
 }
@@ -52,8 +52,8 @@ fn block(b: &Block, f: &mut dyn FnMut(&Expr)) {
         each_child(e, &mut |c| expr(c, f));
     }
     for s in b {
-        scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, f));
-        scan::child_blocks(s).into_iter().for_each(|b| block(b, f));
+        scan::stmt_exprs(s).for_each(|e| expr(e, f));
+        scan::child_blocks(s).for_each(|b| block(b, f));
     }
 }
 
@@ -93,7 +93,7 @@ fn values(b: &Block, asked: &HashSet<Name>, out: &mut HashSet<Span>) {
                 given(t, value, asked, out);
             }
         }
-        scan::child_blocks(s).into_iter().for_each(|b| values(b, asked, out));
+        scan::child_blocks(s).for_each(|b| values(b, asked, out));
     }
     block(b, &mut |e| match &e.kind {
         ExprKind::Walrus { name, value } if asked.contains(&name.name) => place(value, out),

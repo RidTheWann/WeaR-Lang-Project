@@ -7,7 +7,7 @@ use crate::decls::Decls;
 use crate::lower::*;
 use crate::tir::{TBlock, TCatch, TExpr, VarId, TK};
 use crate::ty::*;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_ir::*;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
@@ -37,7 +37,7 @@ pub struct Views {
 
 impl Views {
     pub fn new(d: &Decls) -> Views {
-        let mut below: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
+        let mut below: HashMap<DeclId, Vec<DeclId>> = HashMap::default();
         for l in d.types.iter().filter_map(|t| t.link) {
             below.entry(l.of).or_default().push(l.class);
         }

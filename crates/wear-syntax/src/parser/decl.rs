@@ -7,7 +7,7 @@ struct Header {
     generics: Vec<Ident>,
     base: Option<TypeExpr>,
     more: Vec<TypeExpr>,
-    unsaid: Vec<(usize, Rc<str>)>,
+    unsaid: Vec<(usize, Name)>,
     options: Vec<Arg>,
     is_protocol: bool,
     /// Fields that the header itself names.
@@ -249,16 +249,16 @@ impl Parser<'_> {
         if is_async {
             // Behind decorators it starts a line of its own.
             if self.pos != at && self.tok().first {
-                self.layout.parent[self.pos] = self.opener;
-                self.layout.anchor[self.pos] = at as u32;
+                self.set_parent(self.pos);
+                self.set_anchor(self.pos, at);
             }
             self.bump_kw();
         }
         let def = self.pos;
         // `def` behind decorators or `export` is what the body is indented against.
         if def != at {
-            self.layout.parent[def] = self.opener;
-            self.layout.anchor[def] = at as u32;
+            self.set_parent(def);
+            self.set_anchor(def, at);
         }
         self.bump_kw();
         let place = self.place();
@@ -342,7 +342,7 @@ impl Parser<'_> {
                 self.error(g.span, "an exported function cannot be generic", "fungsi yang diekspor tidak boleh generik");
             }
         }
-        Ok(FuncDef { name, generics, params, ret, body, export, decorators, cls, is_async, doc, span: self.span_from(at) })
+        Ok(FuncDef { name, generics, params, ret, body: body.into(), export, decorators, cls, is_async, doc, span: self.span_from(at) })
     }
 
     /// Reports a `*` parameter where the number of arguments must be fixed.
@@ -364,8 +364,8 @@ impl Parser<'_> {
         while self.at(Op::At) {
             let at = self.pos;
             if at != first {
-                self.layout.parent[at] = self.opener;
-                self.layout.anchor[at] = first as u32;
+                self.set_parent(at);
+                self.set_anchor(at, first);
             }
             // Every line is read like a statement of its own.
             self.item_start = at;
@@ -438,13 +438,13 @@ impl Parser<'_> {
     }
 
     /// Text that documents a class: a string that stands alone.
-    fn member_doc(&mut self, doc: &mut Option<String>, first: bool) -> bool {
+    fn member_doc(&mut self, doc: &mut Option<Doc>, first: bool) -> bool {
         let Tok::Str(s) = self.tok().kind.clone() else { return false };
         if !first {
             self.error(self.span(), "a text can only stand at the start of the body, as documentation", "teks hanya boleh berada di awal isi, sebagai dokumentasi");
         }
         self.bump();
-        *doc = Some(clean_doc(&s));
+        *doc = Some(clean_doc(&s).into());
         true
     }
 
@@ -464,8 +464,8 @@ impl Parser<'_> {
     /// At `class` or `struct`; `start` is the first token of its decorators.
     pub(super) fn class(&mut self, is_struct: bool, start: usize, decorators: Vec<Decorator>) -> P<ClassDef> {
         if start != self.pos {
-            self.layout.parent[self.pos] = self.opener;
-            self.layout.anchor[self.pos] = start as u32;
+            self.set_parent(self.pos);
+            self.set_anchor(self.pos, start);
         }
         let at = self.bump_kw();
         let what = if is_struct { ("a struct", "struct") } else { ("a class", "kelas") };
@@ -565,7 +565,7 @@ impl Parser<'_> {
                 }
                 (None | Some("field_names"), ExprKind::List(xs) | ExprKind::Tuple(xs)) => {
                     let word = |x: &Expr| match &x.kind {
-                        ExprKind::Str(s) => Some(Ident { name: s.clone(), span: x.span }),
+                        ExprKind::Str(s) => Some(Ident { name: Name::new(s), span: x.span }),
                         _ => None,
                     };
                     names = Some(xs.iter().map(word).collect::<Option<Vec<_>>>()?);
@@ -1117,13 +1117,13 @@ impl Parser<'_> {
 }
 
 /// Removes a leading documentation string from a function body.
-fn take_doc(body: &mut Block) -> Option<String> {
+fn take_doc(body: &mut Block) -> Option<Doc> {
     let Some(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Str(s), .. }), .. }) = body.first() else {
         return None;
     };
     let doc = clean_doc(s);
     body.remove(0);
-    Some(doc)
+    Some(doc.into())
 }
 
 /// Drops the indentation that the lines of a documentation string share.

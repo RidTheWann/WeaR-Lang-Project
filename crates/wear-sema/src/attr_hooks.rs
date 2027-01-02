@@ -7,7 +7,8 @@
 use crate::decorate::{attr, blocks_mut, call, exprs_mut, ident, name, parts_mut};
 use crate::modules::{Loaded, ModId};
 use crate::scan::{self, Name};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -159,7 +160,7 @@ pub fn run(l: &mut Loaded, hooks: Vec<Hook>, diags: &mut Vec<Diag>) {
                 let (chain, more) = chain(&body, m, c, kind, &hooks);
                 if !chain.is_empty() {
                     let line = line(&body, c);
-                    let mut known: HashMap<Name, Vec<Name>> = HashMap::new();
+                    let mut known: HashMap<Name, Vec<Name>> = HashMap::default();
                     for c in line.iter().rev() {
                         let own = c.fields.iter().filter_map(|f| Some((&f.name.name, f.default.as_ref()?)));
                         known.extend(lists(own.chain(c.consts.iter().map(|c| (&c.0.name, &c.2)))).into_iter().map(|(n, v)| (format!(".{n}").into(), v)));
@@ -237,7 +238,7 @@ fn line<'b>(body: &'b Block, c: &'b ClassDef) -> Vec<&'b ClassDef> {
 fn lists<'b>(all: impl Iterator<Item = (&'b Name, &'b Expr)>) -> HashMap<Name, Vec<Name>> {
     fn texts(e: &Expr) -> Option<Vec<Name>> {
         let text = |e: &Expr| match &e.kind {
-            ExprKind::Str(s) => Some(s.clone()),
+            ExprKind::Str(s) => Some(Name::new(s)),
             _ => None,
         };
         match &e.kind {
@@ -296,7 +297,7 @@ fn asks_for_field(b: &Block, key: &Name, diags: &mut Vec<Diag>) {
     }
     for s in b {
         let mut at = None;
-        scan::stmt_exprs(s).into_iter().for_each(|e| find(e, key, &mut at));
+        scan::stmt_exprs(s).for_each(|e| find(e, key, &mut at));
         if let Some(at) = at {
             diags.push(
                 Diag::error(
@@ -310,7 +311,7 @@ fn asks_for_field(b: &Block, key: &Name, diags: &mut Vec<Diag>) {
                 ),
             );
         }
-        scan::child_blocks(s).into_iter().for_each(|b| asks_for_field(b, key, diags));
+        scan::child_blocks(s).for_each(|b| asks_for_field(b, key, diags));
     }
 }
 
@@ -358,8 +359,8 @@ impl Names {
                 }
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e));
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+            scan::stmt_exprs(s).for_each(|e| self.expr(e));
+            scan::child_blocks(s).for_each(|b| self.block(b));
         }
     }
 
@@ -420,10 +421,10 @@ impl Names {
                 }
                 if let (ExprKind::Name(f), Some(Arg { value: Expr { kind: ExprKind::Str(n), .. }, .. })) = (&callee.kind, args.get(1)) {
                     match &**f {
-                        "getattr" => drop(self.read.insert(n.clone())),
+                        "getattr" => drop(self.read.insert(Name::new(n))),
                         "hasattr" | crate::reflect::HAS => {
-                            self.read.insert(n.clone());
-                            self.asked.insert(n.clone());
+                            self.read.insert(Name::new(n));
+                            self.asked.insert(Name::new(n));
                         }
                         _ => {}
                     }
@@ -466,7 +467,7 @@ fn rebound(f: &FuncDef) -> bool {
                 StmtKind::Try { handlers, .. } => handlers.iter().any(|h| h.name.as_ref().is_some_and(|n| n.name == *key)),
                 _ => false,
             };
-            here || scan::stmt_exprs(s).into_iter().any(|e| expr(e, key)) || scan::child_blocks(s).into_iter().any(|b| block(b, key))
+            here || scan::stmt_exprs(s).any(|e| expr(e, key)) || scan::child_blocks(s).any(|b| block(b, key))
         })
     }
     block(&f.body, key) || scan::plain_locals(&f.body, &[], false).contains_key(key)
@@ -519,10 +520,10 @@ impl Ctx<'_> {
         out.params.remove(1);
         if self.fixed {
             let span = out.name.span;
-            let mut args = vec![Expr { kind: ExprKind::Str(self.attr.clone()), span }];
+            let mut args = vec![Expr { kind: ExprKind::Str((*self.attr).into()), span }];
             args.extend(out.params.iter().skip(1).map(|p| name(&p.name.name, span)));
             let run = call(attr("self", &f.name, span), args, span);
-            out.body = vec![Stmt { kind: if out.params.len() == 1 { StmtKind::Return(Some(run)) } else { StmtKind::Expr(run) }, span }];
+            out.body = vec![Stmt { kind: if out.params.len() == 1 { StmtKind::Return(Some(run)) } else { StmtKind::Expr(run) }, span }].into();
             return out;
         }
         self.block(&mut out.body);
@@ -545,10 +546,10 @@ impl Ctx<'_> {
         fn local(b: &Block, all: &dyn Fn(&FuncDef) -> bool) -> Option<Rc<FuncDef>> {
             b.iter().find_map(|s| match &s.kind {
                 StmtKind::Func(f) if all(f) => Some(f.clone()),
-                _ => scan::child_blocks(s).into_iter().find_map(|b| local(b, all)),
+                _ => scan::child_blocks(s).find_map(|b| local(b, all)),
             })
         }
-        inline(&mut out.body, &mut HashMap::new());
+        inline(&mut out.body, &mut HashMap::default());
         if let Some(w) = local(&out.body, &all) {
             (c.args, c.rest) = (w.params[0].name.name.clone(), w.params[1].name.name.clone());
             c.wrapper = Some(w);
@@ -585,7 +586,7 @@ impl Ctx<'_> {
         }
         parts_mut(e, &mut |x| self.expr(x));
         if matches!(&e.kind, ExprKind::Name(x) if x == self.key) {
-            e.kind = ExprKind::Str(self.attr.clone());
+            e.kind = ExprKind::Str((*self.attr).into());
         }
         self.above(e);
         own_dict(e);
@@ -604,7 +605,7 @@ impl Ctx<'_> {
             _ => return,
         };
         if let Some(all) = self.known.get(&key) {
-            e.kind = ExprKind::Bool(all.contains(a) == (*op == CmpOp::In));
+            e.kind = ExprKind::Bool(all.iter().any(|t| **t == **a) == (*op == CmpOp::In));
         }
     }
 
@@ -639,7 +640,7 @@ fn own_dict(e: &mut Expr) {
     let ExprKind::Attr { obj, name: m, .. } = &obj.kind else { return };
     if let (true, "__dict__", ExprKind::Str(n)) = (is_self(obj), &*m.name, &index.kind) {
         let me = call(name("object", span), vec![name("self", span)], span);
-        e.kind = ExprKind::Attr { obj: Box::new(me), name: ident(n.clone(), index.span), optional: false };
+        e.kind = ExprKind::Attr { obj: Box::new(me), name: ident(&**n, index.span), optional: false };
     }
 }
 
@@ -661,7 +662,7 @@ fn get(e: &mut Expr) {
     let ExprKind::Call { callee, args } = &mut e.kind else { return };
     if let (ExprKind::Name(f), [Arg { name: None, value: obj }, Arg { name: None, value: Expr { kind: ExprKind::Str(n), span } }]) = (&callee.kind, &args[..]) {
         if &**f == "getattr" {
-            e.kind = ExprKind::Attr { obj: Box::new(obj.clone()), name: ident(n.clone(), *span), optional: false };
+            e.kind = ExprKind::Attr { obj: Box::new(obj.clone()), name: ident(&**n, *span), optional: false };
         }
     }
 }
@@ -826,7 +827,7 @@ fn fold(e: &mut Expr) {
                 FPart::Expr { expr, spec: None } => text(expr),
                 _ => None,
             };
-            match parts.iter().map(part).collect::<Option<Vec<Name>>>() {
+            match parts.iter().map(part).collect::<Option<Vec<Rc<str>>>>() {
                 Some(all) => ExprKind::Str(all.concat().into()),
                 None => return,
             }

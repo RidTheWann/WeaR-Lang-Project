@@ -956,7 +956,7 @@ impl<'a> Checker<'a> {
             let Some(n) = a.name else { continue };
             let x = self.av(&a.value, Some(item));
             let x = self.coerce(x, item, &Why::Value);
-            items.push((TExpr::new(TK::Str(n.name.clone()), STR, n.span), x));
+            items.push((TExpr::new(TK::Str(n.name.into()), STR, n.span), x));
         }
         if !items.is_empty() {
             args.push(CallArg { name: Some(&last.name), value: Av::T(TExpr::new(TK::DictLit(items), ty, span)) });
@@ -2586,7 +2586,7 @@ impl<'a> Checker<'a> {
     fn is_behind_property(&self, ty: Ty, field: &str) -> bool {
         let shown = crate::attr_props::shown(field);
         let TyK::Nom(d, _) = self.t.get(ty) else { return false };
-        let reads = |f: &FnId| self.d.func(*f).def.body.iter().any(|s| scan::stmt_exprs(s).into_iter().any(|e| matches!(&e.kind, ExprKind::Attr { name, .. } if *name.name == *field)));
+        let reads = |f: &FnId| self.d.func(*f).def.body.iter().any(|s| scan::stmt_exprs(s).any(|e| matches!(&e.kind, ExprKind::Attr { name, .. } if *name.name == *field)));
         shown != field && self.d.find_method(d, shown).is_some_and(|(_, fs)| fs.iter().all(|f| self.d.func(*f).marks.getter && !reads(f)))
     }
 
@@ -3448,7 +3448,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         // Element types: T, K, V.
-        let mut vars: HashMap<char, Ty> = HashMap::new();
+        let mut vars: HashMap<char, Ty> = HashMap::default();
         let mut out = vec![];
         for (c, a) in params.chars().zip(&args) {
             let want = self.code_type(c, &mut vars);
@@ -3532,7 +3532,8 @@ pub fn same_literal(a: &Expr, b: &Expr) -> bool {
     match (&a.kind, &b.kind) {
         (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
         (ExprKind::Float(x), ExprKind::Float(y)) => x == y,
-        (ExprKind::Str(x), ExprKind::Str(y)) | (ExprKind::Name(x), ExprKind::Name(y)) => x == y,
+        (ExprKind::Str(x), ExprKind::Str(y)) => x == y,
+        (ExprKind::Name(x), ExprKind::Name(y)) => x == y,
         (ExprKind::Bool(x), ExprKind::Bool(y)) => x == y,
         (ExprKind::None, ExprKind::None) => true,
         (ExprKind::Unary(x, a), ExprKind::Unary(y, b)) => x == y && same_literal(a, b),

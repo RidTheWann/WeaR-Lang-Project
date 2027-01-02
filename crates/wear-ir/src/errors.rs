@@ -10,7 +10,7 @@ use crate::types::{ClassId, Type, TypeId};
 use crate::verify::is_subclass;
 use crate::walk::{self, Node};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 
 /// One bit per error class. The last bit stands for all classes that have no bit of their own.
 pub type Set = u128;
@@ -38,7 +38,7 @@ struct Known {
 
 /// Functions that are used as values, so that any call of a value may be a call of them.
 pub fn function_values(p: &Program) -> HashSet<FuncId> {
-    let mut values = HashSet::new();
+    let mut values = HashSet::default();
     for f in &p.funcs {
         walk::each_expr(Node::Block(&f.body), &mut |x| {
             if let ExprKind::FuncRef(f) | ExprKind::Closure { func: f, .. } = x.kind {

@@ -8,7 +8,7 @@
 //! the guard says no: `case [n] if n > 3` becomes `case [__case_n] if __bound(n := __case_n) and n > 3`.
 
 use crate::scan::{self, Name};
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -17,29 +17,34 @@ use wear_syntax::source::Span;
 pub const BOUND: &str = "__bound";
 
 pub fn module(body: &mut Block) {
-    let mut used: HashSet<Name> = HashSet::new();
-    fn of_functions(b: &Block, used: &mut HashSet<Name>) {
-        for s in b {
-            let fs = match &s.kind {
-                StmtKind::Func(f) => std::slice::from_ref(f),
-                StmtKind::Class(c) => &c.methods[..],
-                StmtKind::Enum(c) => &c.methods[..],
-                StmtKind::Extend(c) => &c.methods[..],
-                _ => &[],
-            };
-            for f in fs {
-                used.extend(scan::unbound_names(&f.params, &f.body).into_iter().map(|n| n.0));
-            }
-            scan::child_blocks(s).into_iter().for_each(|b| of_functions(b, used));
-        }
+    let names = loop_names(body);
+    if !names.is_empty() {
+        let mut used = HashSet::default();
+        of_functions(body, &names, &mut used);
+        read_inside(body, &names, &mut vec![], &mut used);
+        let mut globals = vec![];
+        scan::declared_globals(body, &mut globals);
+        used.extend(globals.into_iter().map(|g| g.name));
+        function(body, names, &used);
     }
-    of_functions(body, &mut used);
-    read_inside(body, &mut vec![], &mut used);
-    let mut globals = vec![];
-    scan::declared_globals(body, &mut globals);
-    used.extend(globals.into_iter().map(|g| g.name));
-    function(body, &used);
     inside(body);
+}
+
+/// Names that the functions in this block and the methods of its classes read, all those in `names` among them.
+fn of_functions(b: &Block, names: &[Name], used: &mut HashSet<Name>) {
+    for s in b {
+        let fs = match &s.kind {
+            StmtKind::Func(f) => std::slice::from_ref(f),
+            StmtKind::Class(c) => &c.methods[..],
+            StmtKind::Enum(c) => &c.methods[..],
+            StmtKind::Extend(c) => &c.methods[..],
+            _ => &[],
+        };
+        for f in fs.iter().filter(|f| scan::mentions_any(&f.params, &f.body, names)) {
+            used.extend(scan::unbound_names(&f.params, &f.body).into_iter().map(|n| n.0));
+        }
+        scan::child_blocks(s).for_each(|b| of_functions(b, names, used));
+    }
 }
 
 /// The functions of a block, wherever they are.
@@ -49,12 +54,15 @@ fn inside(b: &mut Block) {
             return;
         }
         let f = Rc::make_mut(f);
-        let mut globals = vec![];
-        scan::declared_globals(&f.body, &mut globals);
-        let mut kept = globals.into_iter().map(|g| g.name).collect();
-        nonlocals(&f.body, &mut kept);
-        read_inside(&f.body, &mut vec![], &mut kept);
-        function(&mut f.body, &kept);
+        let names = loop_names(&f.body);
+        if !names.is_empty() {
+            let mut globals = vec![];
+            scan::declared_globals(&f.body, &mut globals);
+            let mut kept = globals.into_iter().map(|g| g.name).collect();
+            nonlocals(&f.body, &mut kept);
+            read_inside(&f.body, &names, &mut vec![], &mut kept);
+            function(&mut f.body, names, &kept);
+        }
         inside(&mut f.body);
     };
     for s in b {
@@ -76,29 +84,25 @@ fn nonlocals(b: &Block, out: &mut HashSet<Name>) {
             StmtKind::Func(f) => nonlocals(&f.body, out),
             _ => {}
         }
-        scan::child_blocks(s).into_iter().for_each(|b| nonlocals(b, out));
+        scan::child_blocks(s).for_each(|b| nonlocals(b, out));
     }
 }
 
-/// Names that the functions in this block read, but for those defined in a loop over that name: they mean the one
-/// of their round. `loops`: the names of the loops and cases around the block.
-fn read_inside(b: &Block, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
+/// Names that the functions in this block read, all those in `names` among them, but for those defined in a loop over
+/// that name: they mean the one of their round. `loops`: the names of the loops and cases around the block.
+fn read_inside(b: &Block, names: &[Name], loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
     for s in b {
         let around = loops.len();
         match &s.kind {
-            StmtKind::Func(f) => {
-                let names = scan::unbound_names(&f.params, &f.body).into_iter().map(|n| n.0);
-                out.extend(names.filter(|n| !loops.contains(n)));
+            StmtKind::Func(f) if scan::mentions_any(&f.params, &f.body, names) => {
+                let read = scan::unbound_names(&f.params, &f.body).into_iter().map(|n| n.0);
+                out.extend(read.filter(|n| !loops.contains(n)));
             }
-            StmtKind::For { target, .. } => {
-                let mut names = vec![];
-                scan::target_names(target, &mut names);
-                loops.extend(names.into_iter().map(|n| n.0));
-            }
+            StmtKind::For { target, .. } => scan::each_target(target, &mut |n, _| loops.push(n)),
             StmtKind::Match { arms, .. } => {
                 for a in arms {
                     loops.extend(captures(a));
-                    read_inside(&a.body, loops, out);
+                    read_inside(&a.body, names, loops, out);
                     loops.truncate(around);
                 }
                 continue;
@@ -108,7 +112,7 @@ fn read_inside(b: &Block, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
         for e in scan::stmt_exprs(s) {
             lambdas(e, loops, out);
         }
-        scan::child_blocks(s).into_iter().for_each(|b| read_inside(b, loops, out));
+        scan::child_blocks(s).for_each(|b| read_inside(b, names, loops, out));
         loops.truncate(around);
     }
 }
@@ -126,7 +130,7 @@ fn binds_in_blocks(b: &Block) -> bool {
     b.iter().any(|s| match &s.kind {
         StmtKind::For { .. } | StmtKind::Match { .. } => true,
         StmtKind::Func(f) => binds_in_blocks(&f.body),
-        _ => scan::child_blocks(s).into_iter().any(binds_in_blocks),
+        _ => scan::child_blocks(s).any(binds_in_blocks),
     })
 }
 
@@ -138,37 +142,37 @@ fn captures(a: &MatchArm) -> Vec<Name> {
     names
 }
 
-/// `kept`: names that others may read at any time.
-fn function(b: &mut Block, kept: &HashSet<Name>) {
-    let mut names = vec![];
-    loop_names(b, &mut names);
-    names.sort();
-    names.dedup();
-    let mut found = HashSet::new();
-    for n in names {
-        let mut l = Live { name: n.clone(), found: HashSet::new(), stop: false, next: false, error: false };
-        let out = kept.contains(&n);
-        l.error = out;
+/// `names`: what the loops and cases in the block give values to, `kept`: names that others may read at any time.
+fn function(b: &mut Block, names: Vec<Name>, kept: &HashSet<Name>) {
+    let mut found = HashSet::default();
+    for name in names {
+        let out = kept.contains(&name);
+        let mut l = Live { name, found: HashSet::default(), stop: false, next: false, error: out };
         l.block(b, out);
-        found.extend(l.found.into_iter().map(|at| (at, n.clone())));
+        found.extend(l.found.into_iter().map(|at| (at, name)));
     }
     if !found.is_empty() {
         rewrite(b, &found);
     }
 }
 
-fn loop_names(b: &Block, out: &mut Vec<Name>) {
-    for s in b {
-        if let StmtKind::For { target, .. } = &s.kind {
-            let mut names = vec![];
-            scan::target_names(target, &mut names);
-            out.extend(names.into_iter().map(|n| n.0));
+/// The names that loops and cases in this block give values to.
+fn loop_names(b: &Block) -> Vec<Name> {
+    fn block(b: &Block, out: &mut Vec<Name>) {
+        for s in b {
+            match &s.kind {
+                StmtKind::For { target, .. } => scan::each_target(target, &mut |n, _| out.push(n)),
+                StmtKind::Match { arms, .. } => out.extend(arms.iter().flat_map(captures)),
+                _ => {}
+            }
+            scan::child_blocks(s).for_each(|b| block(b, out));
         }
-        if let StmtKind::Match { arms, .. } = &s.kind {
-            out.extend(arms.iter().flat_map(captures));
-        }
-        scan::child_blocks(s).into_iter().for_each(|b| loop_names(b, out));
     }
+    let mut names = vec![];
+    block(b, &mut names);
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn rewrite(b: &mut Block, found: &HashSet<(Span, Name)>) {
@@ -269,9 +273,9 @@ impl Live {
     }
 
     fn binds(&self, t: &Expr) -> bool {
-        let mut names = vec![];
-        scan::target_names(t, &mut names);
-        names.iter().any(|n| n.0 == self.name)
+        let mut found = false;
+        scan::each_target(t, &mut |n, _| found |= n == self.name);
+        found
     }
 
     fn reads(&self, e: &Expr) -> bool {
@@ -360,8 +364,11 @@ impl Live {
             StmtKind::Raise(a, b) => a.iter().chain(b).any(|e| self.reads(e)),
             StmtKind::Break => self.stop,
             StmtKind::Continue => self.next,
-            StmtKind::Func(f) => live || scan::unbound_names(&f.params, &f.body).iter().any(|n| n.0 == self.name),
-            _ => live || scan::stmt_exprs(s).into_iter().any(|e| self.reads(e)),
+            StmtKind::Func(f) => {
+                let asks = || scan::mentions_any(&f.params, &f.body, &[self.name]) && scan::unbound_names(&f.params, &f.body).iter().any(|n| n.0 == self.name);
+                live || asks()
+            }
+            _ => live || scan::stmt_exprs(s).any(|e| self.reads(e)),
         }
     }
 
@@ -398,7 +405,7 @@ fn leaves(b: &Block, is: &dyn Fn(&StmtKind) -> bool) -> bool {
     b.iter().any(|s| match &s.kind {
         k if is(k) => true,
         StmtKind::While { orelse, .. } | StmtKind::For { orelse, .. } => orelse.as_ref().is_some_and(|b| leaves(b, is)),
-        _ => scan::child_blocks(s).into_iter().any(|b| leaves(b, is)),
+        _ => scan::child_blocks(s).any(|b| leaves(b, is)),
     })
 }
 

@@ -412,7 +412,7 @@ impl<'a> Checker<'a> {
             return false;
         }
         // One site may be checked more than once; two different answers are none.
-        let mut found: HashMap<Site, Option<Learned>> = HashMap::new();
+        let mut found: HashMap<Site, Option<Learned>> = HashMap::default();
         for i in s.sites..self.sites.len() {
             let (site, ty, _) = self.sites[i];
             let Some(k) = self.learned(ty) else { continue };

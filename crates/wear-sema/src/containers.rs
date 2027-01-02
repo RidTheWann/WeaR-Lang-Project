@@ -13,7 +13,7 @@
 
 use crate::decorate::{call, ident, method, name, param, rewrite, stmt};
 use crate::scan::Name;
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;

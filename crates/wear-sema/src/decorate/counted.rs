@@ -78,7 +78,7 @@ pub(super) fn counted(f: &mut FuncDef, limit: Expr, nested: bool) -> Block {
             kind => body.push(stmt(kind, s.span)),
         }
     }
-    f.body = body;
+    f.body = body.into();
     f.decorators.push(Decorator { expr: name("counted", at), span: at });
     before
 }

@@ -368,7 +368,7 @@ pub fn convert(c: ClassDef, kind: Kind, more: Vec<Rc<FuncDef>>, diags: &mut Vec<
 }
 
 /// `class Perm(Flag)`; `__Flag` in the library does the work.
-fn flags(class: Ident, all: Vec<(Ident, Expr)>, own: Vec<Rc<FuncDef>>, kind: Kind, doc: Option<String>, span: Span, diags: &mut Vec<Diag>) -> ClassDef {
+fn flags(class: Ident, all: Vec<(Ident, Expr)>, own: Vec<Rc<FuncDef>>, kind: Kind, doc: Option<Doc>, span: Span, diags: &mut Vec<Diag>) -> ClassDef {
     let at = class.span;
     let mut values: Vec<(Ident, i64)> = vec![];
     for (n, v) in all {

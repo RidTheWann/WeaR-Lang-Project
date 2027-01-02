@@ -267,7 +267,7 @@ impl<'a> Checker<'a> {
         let is_std = self.is_std_mod(module);
         let ret = Ret { ty: UNIT, inferred: false, written: None, first: None, ended: None, gen: None, is_async: false, undecided: false };
         let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
-        let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
+        let frame = Frame { scopes: vec![HashMap::default()], plain: Rc::default(), globals: HashSet::default(), lambda, ret };
         let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
         let saved = std::mem::replace(&mut self.cx().env, env);
         let init = self.cx().init.take();
@@ -1428,8 +1428,8 @@ impl<'a> Checker<'a> {
         let TyK::Nom(id, _) = self.t.get(class) else { return None };
         let init = |id: DeclId| self.d.find_method(id, "__init__").map(|(owner, fs)| (owner, self.d.func(fs[0]))).filter(|f| !f.1.is_std);
         fn calls_init(b: &ast::Block) -> bool {
-            let direct = |s| scan::stmt_exprs(s).into_iter().any(|e| scan::calls_name(e, "__init__"));
-            b.iter().any(|s| direct(s) || scan::child_blocks(s).into_iter().any(calls_init))
+            let direct = |s| scan::stmt_exprs(s).any(|e| scan::calls_name(e, "__init__"));
+            b.iter().any(|s| direct(s) || scan::child_blocks(s).any(calls_init))
         }
         let sets = |f: &ast::FuncDef| {
             let mut names = vec![];

@@ -11,7 +11,7 @@
 //! the last one only if `x` turns out to be a float, which the checker finds out.
 
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
@@ -162,9 +162,9 @@ impl Finder {
                 }
                 StmtKind::Return(Some(e)) => self.expr(e, Some("return")),
                 StmtKind::Yield(Some(e)) => self.expr(e, Some("yield")),
-                _ => scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e, None)),
+                _ => scan::stmt_exprs(s).for_each(|e| self.expr(e, None)),
             }
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+            scan::child_blocks(s).for_each(|b| self.block(b));
         }
     }
 

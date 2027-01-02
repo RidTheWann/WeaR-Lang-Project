@@ -18,6 +18,7 @@
 use crate::decorate::{blocks_mut, name};
 use crate::rebind::{everywhere, everywhere_in, MARK};
 use crate::scan::{self, Name};
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
@@ -34,18 +35,29 @@ pub fn variables_first(b: &mut Block) {
 }
 
 fn first(b: &mut Block, count: &mut usize) {
-    for j in 1..b.len() {
-        let StmtKind::Func(f) = &b[j].kind else { continue };
-        let n = f.name.name.clone();
-        let is_def = |s: &Stmt| matches!(&s.kind, StmtKind::Func(f) if f.name.name == n);
-        let Some(i) = b[..j].iter().position(|s| gives(s, &n)).filter(|i| !is_def(&b[*i])) else { continue };
-        let own = |s: &Stmt| !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_));
-        if b[i..j].iter().any(is_def) || b[i..j].iter().any(|s| !own(s) && mentions_inside(s, &n)) {
-            continue;
+    // The first statement that gives a value to a name.
+    let mut given: HashMap<Name, usize> = HashMap::default();
+    let end = b.iter().rposition(|s| matches!(s.kind, StmtKind::Func(_))).map_or(0, |last| last + 1);
+    for j in 0..end {
+        if let StmtKind::Func(f) = &b[j].kind {
+            let n = f.name.name;
+            let is_def = |s: &Stmt| matches!(&s.kind, StmtKind::Func(f) if f.name.name == n);
+            let own = |s: &Stmt| !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_));
+            let Some(&i) = given.get(&n).filter(|i| !is_def(&b[**i])) else {
+                given.entry(n).or_insert(j);
+                continue;
+            };
+            if !b[i..j].iter().any(is_def) && !b[i..j].iter().any(|s| !own(s) && mentions_inside(s, &n)) {
+                *count += 1;
+                let new: Name = format!("{n}{MARK}v{count}").into();
+                b[i..j].iter_mut().filter(|s| own(s)).for_each(|s| everywhere(std::slice::from_mut(s), &n, &new));
+                given.insert(n, j);
+            }
+        } else {
+            each_given(&b[j], &mut |n| {
+                given.entry(n).or_insert(j);
+            });
         }
-        *count += 1;
-        let new: Name = format!("{n}{MARK}v{count}").into();
-        b[i..j].iter_mut().filter(|s| own(s)).for_each(|s| everywhere(std::slice::from_mut(s), &n, &new));
     }
     for s in b {
         match &mut s.kind {
@@ -72,7 +84,7 @@ fn scope(b: &mut Block, top: bool, count: &mut usize) {
     }
     let mut names = vec![];
     for s in b.iter() {
-        scan::child_blocks(s).into_iter().for_each(|b| defined(b, &mut names));
+        scan::child_blocks(s).for_each(|b| defined(b, &mut names));
     }
     names.sort();
     names.dedup();
@@ -88,10 +100,26 @@ fn scope(b: &mut Block, top: bool, count: &mut usize) {
 /// get another one, `if fast: step = quick`, so that from there on the name is the one or the other.
 fn replaced(b: &mut Block, top: bool, count: &mut usize) -> Vec<Name> {
     let mut either = vec![];
+    // The statements that give a value to the name of a function, also in a branch or a loop. What is renamed below
+    // stands in front of the next one that counts.
+    let mut given: HashMap<Name, Vec<usize>> = HashMap::default();
+    for s in b.iter() {
+        if let StmtKind::Func(f) = &s.kind {
+            given.insert(f.name.name, vec![]);
+        }
+    }
+    if given.is_empty() {
+        return either;
+    }
+    for (j, s) in b.iter().enumerate() {
+        let mut add = |n| if let Some(at) = given.get_mut(&n) { at.push(j) };
+        each_given(s, &mut add);
+        each_given_inside(s, &mut add);
+    }
     for i in 0..b.len() {
         let StmtKind::Func(f) = &b[i].kind else { continue };
         let n = f.name.name.clone();
-        let Some(j) = (i + 1..b.len()).find(|&j| gives(&b[j], &n) || gives_inside(&b[j], &n)) else { continue };
+        let Some(j) = given.get(&n).and_then(|at| at.iter().copied().find(|j| *j > i)) else { continue };
         let used = b[i + 1..j].iter().any(|s| !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) && uses(s, &n));
         if !gives(&b[j], &n) && b[j..].iter().any(|s| calls(s, &n)) {
             if (used || !top) && !either.contains(&n) {
@@ -121,20 +149,29 @@ fn replaced(b: &mut Block, top: bool, count: &mut usize) -> Vec<Name> {
 
 /// The statement itself gives this name a value.
 fn gives(s: &Stmt, n: &Name) -> bool {
-    let mut names = vec![];
-    match &s.kind {
-        StmtKind::Func(f) => return f.name.name == *n,
-        StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| scan::target_names(t, &mut names)),
-        StmtKind::For { target, .. } => scan::target_names(target, &mut names),
-        _ => {}
-    }
-    names.iter().any(|m| m.0 == *n)
+    let mut found = false;
+    each_given(s, &mut |m| found |= m == *n);
+    found
 }
 
-/// An assignment in a branch or a loop does.
-fn gives_inside(s: &Stmt, n: &Name) -> bool {
-    let plain = |s: &Stmt| matches!(s.kind, StmtKind::Assign { .. } | StmtKind::For { .. });
-    !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) && scan::child_blocks(s).into_iter().flatten().any(|s| plain(s) && gives(s, n) || gives_inside(s, n))
+/// The names that the statement itself gives a value.
+fn each_given(s: &Stmt, f: &mut dyn FnMut(Name)) {
+    match &s.kind {
+        StmtKind::Func(def) => f(def.name.name),
+        StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| scan::each_target(t, &mut |n, _| f(n))),
+        StmtKind::For { target, .. } => scan::each_target(target, &mut |n, _| f(n)),
+        _ => {}
+    }
+}
+
+/// Those that an assignment in a branch or a loop gives a value.
+fn each_given_inside(s: &Stmt, f: &mut dyn FnMut(Name)) {
+    for s in scan::child_blocks(s).flatten() {
+        if matches!(s.kind, StmtKind::Assign { .. } | StmtKind::For { .. }) {
+            each_given(s, f);
+        }
+        each_given_inside(s, f);
+    }
 }
 
 fn calls(s: &Stmt, n: &Name) -> bool {
@@ -143,11 +180,11 @@ fn calls(s: &Stmt, n: &Name) -> bool {
         scan::each_child(e, &mut |c| found |= inside(c, n));
         found
     }
-    scan::stmt_exprs(s).into_iter().any(|e| inside(e, n)) || scan::child_blocks(s).into_iter().flatten().any(|s| calls(s, n))
+    scan::stmt_exprs(s).any(|e| inside(e, n)) || scan::child_blocks(s).flatten().any(|s| calls(s, n))
 }
 
 fn uses(s: &Stmt, n: &Name) -> bool {
-    scan::stmt_exprs(s).into_iter().any(|e| mentions(e, n)) || scan::child_blocks(s).into_iter().flatten().any(|s| uses(s, n))
+    scan::stmt_exprs(s).any(|e| mentions(e, n)) || scan::child_blocks(s).flatten().any(|s| uses(s, n))
 }
 
 fn functions(b: &mut Block, count: &mut usize) {
@@ -167,7 +204,7 @@ fn functions(b: &mut Block, count: &mut usize) {
 }
 
 fn has_inner(b: &Block) -> bool {
-    b.iter().any(|s| matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || scan::child_blocks(s).into_iter().any(has_inner))
+    b.iter().any(|s| matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || scan::child_blocks(s).any(has_inner))
 }
 
 /// The names of the functions in a block and the blocks in it.
@@ -176,14 +213,14 @@ fn defined(b: &Block, out: &mut Vec<Name>) {
         if let StmtKind::Func(f) = &s.kind {
             out.push(f.name.name.clone());
         }
-        scan::child_blocks(s).into_iter().for_each(|b| defined(b, out));
+        scan::child_blocks(s).for_each(|b| defined(b, out));
     }
 }
 
 fn imported(b: &Block, n: &Name) -> bool {
     b.iter().any(|s| match &s.kind {
         StmtKind::Import(Import::From { names, .. }) => names.iter().any(|(m, alias)| alias.as_ref().unwrap_or(m).name == *n),
-        _ => scan::child_blocks(s).into_iter().any(|b| imported(b, n)),
+        _ => scan::child_blocks(s).any(|b| imported(b, n)),
     })
 }
 
@@ -197,9 +234,9 @@ fn reads_outside(b: &Block, n: &Name) -> bool {
         let here = match &s.kind {
             StmtKind::Func(f) => !is_def(s, n) && scan::unbound_names(&f.params, &f.body).iter().any(|u| u.0 == *n),
             StmtKind::Class(c) => c.methods.iter().any(|m| scan::unbound_names(&m.params, &m.body).iter().any(|u| u.0 == *n)),
-            _ => scan::stmt_exprs(s).into_iter().any(|e| mentions(e, n)),
+            _ => scan::stmt_exprs(s).any(|e| mentions(e, n)),
         };
-        here || scan::child_blocks(s).into_iter().any(|b| !b.iter().any(|s| is_def(s, n)) && reads_outside(b, n))
+        here || scan::child_blocks(s).any(|b| !b.iter().any(|s| is_def(s, n)) && reads_outside(b, n))
     })
 }
 

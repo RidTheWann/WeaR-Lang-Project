@@ -10,7 +10,7 @@ use crate::decls::*;
 use crate::modules::{Loaded, ModId};
 use crate::scan::{self, Name};
 use crate::ty::DeclId;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
@@ -40,7 +40,7 @@ enum Member<'a> {
 
 pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
     let mut out = vec![];
-    let mut done = HashMap::new();
+    let mut done = HashMap::default();
     for i in 0..d.types.len() as u32 {
         if d.types[i as usize].link.is_none() {
             implied(d, l, DeclId(i), &mut done, &mut out);
@@ -156,7 +156,7 @@ fn implied<'a>(
         return m.clone();
     }
     let t = d.ty(c);
-    let mut own = HashMap::new();
+    let mut own = HashMap::default();
     if t.kind != TypeKind::Class || !t.generics.is_empty() {
         return own;
     }
@@ -212,7 +212,7 @@ fn getter(name: &str, span: Span, body: StmtKind) -> FuncDef {
         generics: vec![],
         params: vec![Param { name: Ident { name: "self".into(), span }, ty: None, default: None, star: false, named: false, rest: false }],
         ret: None,
-        body: vec![Stmt { kind: body, span }],
+        body: vec![Stmt { kind: body, span }].into(),
         export: false,
         is_async: false,
         decorators: vec![],

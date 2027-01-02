@@ -117,7 +117,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             self.cx().flow = fall.clone();
-            self.frame().scopes.push(HashMap::new());
+            self.frame().scopes.push(HashMap::default());
             let mut alts: Vec<(TExpr, Binds, Pat)> = vec![];
             for p in patterns {
                 let mut binds = vec![];
@@ -125,7 +125,7 @@ impl<'a> Checker<'a> {
                 let (test, pat) = self.pattern(p, v.clone(), true, &mut binds);
                 let wrong = self.mistakes() > before;
                 doubtful |= wrong;
-                let mut seen: HashSet<Name> = HashSet::new();
+                let mut seen: HashSet<Name> = HashSet::default();
                 for (n, _) in &binds {
                     if !seen.insert(n.name.clone()) {
                         let n = n.clone();
@@ -347,7 +347,7 @@ impl<'a> Checker<'a> {
         }
         // The variables are filled in as part of the test.
         let mut pre = vec![];
-        let mut vars: HashMap<Name, VarId> = HashMap::new();
+        let mut vars: HashMap<Name, VarId> = HashMap::default();
         let mut out: Option<TExpr> = None;
         for (test, binds, _) in alts {
             let mut fill = vec![];

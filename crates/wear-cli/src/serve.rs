@@ -211,7 +211,6 @@ fn page(server: &Server) -> String {
     let opts = &server.opts;
     let before = stamp(std::slice::from_ref(&server.file));
     let built = front::read_source(&server.file).map_err(|message| (message, vec![])).and_then(|text| {
-        front::note_language(&text);
         let kind = build::Kind::Web;
         let dialect = opts.dialect.as_deref();
         let unit = front::analyse(&server.file, text, kind.sema_target(opts), dialect, Default::default());

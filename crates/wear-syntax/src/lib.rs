@@ -8,9 +8,13 @@ pub mod diag;
 pub mod dialect;
 pub mod fmt;
 pub mod lexer;
+pub mod map;
+pub mod name;
+pub mod pack;
 pub mod parser;
+pub mod scan;
 pub mod source;
 pub mod token;
 pub mod translate;
 
-pub use parser::{parse_module, parse_snippet, ParseOptions};
+pub use parser::{parse_module, parse_read, parse_snippet, ParseOptions};

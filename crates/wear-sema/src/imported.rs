@@ -3,7 +3,7 @@
 use crate::decorate::{ident, stmt};
 use crate::modules::ModId;
 use crate::scan::Name;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
@@ -56,7 +56,7 @@ pub fn find(ast: &Module, imports: &HashMap<Span, ModId>, library: &str, star: &
             Import::From { names, .. } if !names.is_empty() => {
                 lib.names.extend(names.iter().map(|(n, alias)| (alias.as_ref().unwrap_or(n).name.clone(), n.name.clone())));
             }
-            _ => lib.names.extend(star.iter().map(|n| ((*n).into(), (*n).into()))),
+            _ => lib.names.extend(star.iter().map(|n| (Name::new(n), Name::new(n)))),
         }
     }
     found.map(|(m, at)| (lib, m, at))

@@ -10,7 +10,7 @@ use crate::decorate::{blocks_mut, call, ident, method, name, named_type, param, 
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::{self, Name};
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;

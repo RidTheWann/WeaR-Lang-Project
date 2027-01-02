@@ -152,7 +152,7 @@ fn mentions_dict(s: &Stmt) -> bool {
         scan::each_child(e, &mut |c| found |= within(c));
         found
     }
-    scan::stmt_exprs(s).into_iter().any(within) || scan::child_blocks(s).into_iter().any(|b| b.iter().any(mentions_dict))
+    scan::stmt_exprs(s).any(within) || scan::child_blocks(s).any(|b| b.iter().any(mentions_dict))
 }
 
 /// `setattr(self, name, value)` with a name that is no text in the program.
@@ -164,7 +164,7 @@ fn sets_own(b: &Block) -> bool {
             }
             _ => false,
         };
-        here || scan::child_blocks(s).into_iter().any(sets_own)
+        here || scan::child_blocks(s).any(sets_own)
     })
 }
 
@@ -234,7 +234,7 @@ impl Pass<'_> {
                             // See `attr_hooks::own_dicts`.
                             ExprKind::Str(_) if is(of, "self") => return,
                             ExprKind::Str(n) => {
-                                let target = Expr { kind: ExprKind::Attr { obj: Box::new(of.clone()), name: ident(n.clone(), index.span), optional: false }, span: target.span };
+                                let target = Expr { kind: ExprKind::Attr { obj: Box::new(of.clone()), name: ident(&**n, index.span), optional: false }, span: target.span };
                                 StmtKind::Assign { targets: vec![target], value: value.clone() }
                             }
                             _ => StmtKind::Expr(set(of.clone(), (**index).clone(), value.clone(), span)),
@@ -265,7 +265,7 @@ impl Pass<'_> {
         if let ExprKind::Index { obj, index } = &e.kind {
             if let (ExprKind::Attr { .. }, ExprKind::Str(n), Some(of)) = (&obj.kind, &index.kind, owner(obj)) {
                 if !is(of, "self") {
-                    e.kind = ExprKind::Attr { obj: Box::new(of.clone()), name: ident(n.clone(), index.span), optional: false };
+                    e.kind = ExprKind::Attr { obj: Box::new(of.clone()), name: ident(&**n, index.span), optional: false };
                 }
                 return;
             }

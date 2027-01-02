@@ -14,7 +14,7 @@ use crate::decorate::{blocks_mut, exprs_mut, ident, name, parts_mut};
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::Name;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;

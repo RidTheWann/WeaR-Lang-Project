@@ -6,7 +6,7 @@ use crate::decls::Decls;
 use crate::modules::ModId;
 use crate::scan::{each_child, Name};
 use crate::ty::DeclId;
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
@@ -20,7 +20,7 @@ struct Default<'a> {
 
 /// Reports such defaults and returns where they are.
 pub fn endless(d: &Decls, diags: &mut Vec<Diag>) -> HashSet<Span> {
-    let mut found = HashSet::new();
+    let mut found = HashSet::default();
     for i in 0..d.types.len() {
         for x in defaults(d, DeclId(i as u32)) {
             if found.contains(&x.value.span) {

@@ -110,7 +110,7 @@ fn expr(e: &mut Expr, first: &mut Block, count: &mut Names) {
         generics: vec![],
         params: std::mem::take(params),
         ret: None,
-        body,
+        body: body.into(),
         export: false,
         decorators: vec![],
         cls: None,

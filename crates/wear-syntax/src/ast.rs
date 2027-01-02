@@ -3,10 +3,89 @@
 //! The parser produces *canonical* names: every localized keyword is gone and
 //! `cetak x`, `print x` and `print(x)` all become a call to the name `print`.
 
+use crate::name::Name;
+use crate::pack;
 use crate::source::{FileId, Span};
+use std::borrow::Cow;
+use std::cell::OnceCell;
+use std::fmt;
+use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 pub type Block = Vec<Stmt>;
+
+/// A documentation string without its indentation.
+pub type Doc = Cow<'static, str>;
+
+/// The body of a function. That of a library function is read when something looks at it, see [`pack`].
+#[derive(Clone, Default)]
+pub struct Code {
+    block: OnceCell<Block>,
+    packed: Option<pack::Place>,
+}
+
+impl Code {
+    pub(crate) fn packed(place: pack::Place) -> Code {
+        Code { block: OnceCell::new(), packed: Some(place) }
+    }
+}
+
+impl Deref for Code {
+    type Target = Block;
+    #[inline]
+    fn deref(&self) -> &Block {
+        self.block.get_or_init(|| self.packed.map_or(vec![], |p| p.read()))
+    }
+}
+
+impl DerefMut for Code {
+    fn deref_mut(&mut self) -> &mut Block {
+        let _ = Code::deref(self);
+        self.block.get_mut().expect("it has just been read")
+    }
+}
+
+impl From<Block> for Code {
+    fn from(b: Block) -> Code {
+        Code { block: b.into(), packed: None }
+    }
+}
+
+impl From<Code> for Block {
+    fn from(mut c: Code) -> Block {
+        std::mem::take(&mut *c)
+    }
+}
+
+impl<'a> IntoIterator for &'a Code {
+    type Item = &'a Stmt;
+    type IntoIter = std::slice::Iter<'a, Stmt>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Code {
+    type Item = &'a mut Stmt;
+    type IntoIter = std::slice::IterMut<'a, Stmt>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
+    }
+}
+
+impl IntoIterator for Code {
+    type Item = Stmt;
+    type IntoIter = std::vec::IntoIter<Stmt>;
+    fn into_iter(self) -> Self::IntoIter {
+        Block::from(self).into_iter()
+    }
+}
+
+impl fmt::Debug for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (**self).fmt(f)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Module {
@@ -16,7 +95,7 @@ pub struct Module {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ident {
-    pub name: Rc<str>,
+    pub name: Name,
     pub span: Span,
 }
 
@@ -157,7 +236,7 @@ pub struct FuncDef {
     /// Methods list `self` as an ordinary first parameter without a type.
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
-    pub body: Block,
+    pub body: Code,
     /// `export def ...`
     pub export: bool,
     /// `@static` and friends, outermost first.
@@ -166,7 +245,7 @@ pub struct FuncDef {
     pub cls: Option<Ident>,
     /// `async def`
     pub is_async: bool,
-    pub doc: Option<String>,
+    pub doc: Option<Doc>,
     pub span: Span,
 }
 
@@ -225,7 +304,7 @@ pub struct ClassDef {
     /// `class Button(Widget, Clickable)`: the base classes after the first one.
     pub more: Vec<TypeExpr>,
     /// `ABC`, `Protocol` and `Generic`, with the number of base classes before each: only `__mro__` tells of them.
-    pub unsaid: Vec<(usize, Rc<str>)>,
+    pub unsaid: Vec<(usize, Name)>,
     /// `class Csv(Exporter, name="csv")`: for `__init_subclass__` of the base class.
     pub options: Vec<Arg>,
     /// `class Drawable(Protocol)`
@@ -235,7 +314,7 @@ pub struct ClassDef {
     pub consts: Vec<(Ident, Option<TypeExpr>, Expr)>,
     pub methods: Vec<Rc<FuncDef>>,
     pub decorators: Vec<Decorator>,
-    pub doc: Option<String>,
+    pub doc: Option<Doc>,
     pub span: Span,
 }
 
@@ -260,7 +339,7 @@ pub struct EnumDef {
     pub generics: Vec<Ident>,
     pub variants: Vec<VariantDef>,
     pub methods: Vec<Rc<FuncDef>>,
-    pub doc: Option<String>,
+    pub doc: Option<Doc>,
     pub span: Span,
 }
 
@@ -344,7 +423,7 @@ pub enum ExprKind {
     Bool(bool),
     None,
     /// `self`/`diri` is the name `self`.
-    Name(Rc<str>),
+    Name(Name),
     List(Vec<Expr>),
     Tuple(Vec<Expr>),
     Set(Vec<Expr>),

@@ -17,7 +17,7 @@
 use crate::decorate::{attr, ident, name, rewrite, stmt};
 use crate::modules::Loaded;
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -57,8 +57,8 @@ fn method<'a>(c: &'a ClassDef, n: &str) -> Option<&'a Rc<FuncDef>> {
 pub fn metaclasses(l: &mut Loaded, diags: &mut Vec<Diag>) {
     let is_type = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, args } if args.is_empty() && path.len() == 1 && &*path[0].name == "type");
     let user = || l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body);
-    let mut metas: HashMap<Name, Rc<ClassDef>> = HashMap::new();
-    let mut classes: HashMap<Name, Rc<ClassDef>> = HashMap::new();
+    let mut metas: HashMap<Name, Rc<ClassDef>> = HashMap::default();
+    let mut classes: HashMap<Name, Rc<ClassDef>> = HashMap::default();
     for s in user() {
         let StmtKind::Class(c) = &s.kind else { continue };
         match c.base.as_ref().is_some_and(is_type) {
@@ -88,7 +88,7 @@ pub fn metaclasses(l: &mut Loaded, diags: &mut Vec<Diag>) {
         }
         None
     };
-    let mut makers: HashMap<Name, [Rc<FuncDef>; 3]> = HashMap::new();
+    let mut makers: HashMap<Name, [Rc<FuncDef>; 3]> = HashMap::default();
     for c in classes.values() {
         let Some(m) = of(c).and_then(|n| metas.get(&n)) else { continue };
         if let Some(f) = method(m, "__call__").filter(|f| f.params.first().is_some_and(|p| !p.star)) {
@@ -213,8 +213,8 @@ fn handed(params: &[Param], span: Span) -> Vec<Arg> {
 }
 
 pub fn run(l: &mut Loaded) {
-    let mut all: HashMap<Name, Known> = HashMap::new();
-    let mut twice: HashSet<Name> = HashSet::new();
+    let mut all: HashMap<Name, Known> = HashMap::default();
+    let mut twice: HashSet<Name> = HashSet::default();
     for s in l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body) {
         let StmtKind::Class(c) = &s.kind else { continue };
         let last = |t: &TypeExpr| match &t.kind {
@@ -228,7 +228,7 @@ pub fn run(l: &mut Loaded) {
     }
     let mut found: Vec<&Name> = all.iter().filter(|(_, k)| method(&k.class, "__new__").is_some()).map(|x| x.0).collect();
     found.sort();
-    let mut classes: HashSet<Name> = HashSet::new();
+    let mut classes: HashSet<Name> = HashSet::default();
     for first in found {
         // All classes above and below: `super().__init__()` goes from one to the other.
         let mut family = vec![first.clone()];
@@ -317,8 +317,8 @@ fn each(b: &Block, f: &mut dyn FnMut(&Expr)) {
         scan::each_child(e, &mut |x| of(x, f));
     }
     for s in b {
-        scan::stmt_exprs(s).into_iter().for_each(|e| of(e, f));
-        scan::child_blocks(s).into_iter().for_each(|b| each(b, f));
+        scan::stmt_exprs(s).for_each(|e| of(e, f));
+        scan::child_blocks(s).for_each(|b| each(b, f));
     }
 }
 
@@ -371,7 +371,7 @@ fn made(class: &Name, shared: bool, new: Option<(Name, Rc<FuncDef>)>, init: Opti
     let given = |f: &FuncDef| -> Vec<Arg> {
         let own = &f.params[1..];
         let reads: HashSet<Name> = {
-            let mut out = HashSet::new();
+            let mut out = HashSet::default();
             each(&f.body, &mut |e| {
                 if let (ExprKind::Name(n), None) = (&e.kind, new_call(e)) {
                     out.insert(n.clone());

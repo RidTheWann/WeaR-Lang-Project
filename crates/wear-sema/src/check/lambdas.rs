@@ -132,7 +132,7 @@ impl<'a> Checker<'a> {
         };
         // `lambda x, i=i: x + i` called with one argument: the default belongs to the closure.
         let mut fixed = vec![];
-        self.frame().scopes.push(HashMap::new());
+        self.frame().scopes.push(HashMap::default());
         if let LamSrc::Lambda { params, .. } = &src {
             for p in &params[count..] {
                 let Some(e) = &p.default else { continue };
@@ -642,7 +642,7 @@ impl<'a> Checker<'a> {
                 scan::walrus_names(e, &mut found);
                 found.into_iter().filter(|f| !names.contains(&f.0)).collect()
             }
-            _ => HashMap::new(),
+            _ => HashMap::default(),
         };
         self.lambdas[id.ix()].writes = match &src {
             LamSrc::Lambda { body: LambdaBody::Block(b), .. } => Some(Rc::new(scan::writes(b))),
@@ -652,7 +652,7 @@ impl<'a> Checker<'a> {
         if let LamSrc::Def(d) = &src {
             self.share_nested_ret(&d.name.name, ret);
         }
-        let globals = HashSet::new();
+        let globals = HashSet::default();
         let gen = match &src {
             LamSrc::Lambda { body: LambdaBody::Block(b), .. } => self.yield_type(b, ret),
             LamSrc::Def(d) => self.yield_type(&d.body, ret),
@@ -668,7 +668,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let ret_info = Ret { ty: ret, inferred, written, first: None, ended: None, gen, is_async, undecided: false };
-        let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
+        let frame = Frame { scopes: vec![HashMap::default()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
         self.cx().env.frames.push(frame);
         let mut vars = vec![];
         for (i, t) in params.iter().enumerate() {

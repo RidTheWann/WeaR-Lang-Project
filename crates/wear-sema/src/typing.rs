@@ -9,7 +9,7 @@
 use crate::decorate::{blocks_mut, rewrite, OPEN};
 use crate::modules::{ModId, Parsed};
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -57,17 +57,23 @@ fn gets_values(path: &[Ident], args: &[TypeExpr]) -> bool {
 
 /// Returns whether an annotation says that values of several plain types are meant: `int | str`, `dict[str, Any]`.
 /// `classes` gets `T` for the parameter `kind: type[T]`.
+/// Whether the module imports something that is handled here.
+pub fn is_imported(body: &Block) -> bool {
+    let mut t = Typing::default();
+    body.iter().for_each(|s| if let StmtKind::Import(i) = &s.kind { t.import(i) });
+    !t.names.is_empty()
+}
+
 pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is_std: bool, classes: &mut HashMap<Span, Name>) -> bool {
     let mut t = Typing { is_std, ..Typing::default() };
-    let own: HashSet<Name> = body.iter().filter_map(defined).collect();
-    t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n) && !is_std).map(|n| (n.to_string(), n)));
+    if !is_std {
+        let own: HashSet<Name> = body.iter().filter_map(defined).collect();
+        t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n)).map(|n| (n.to_string(), n)));
+    }
     for s in body.iter() {
         if let StmtKind::Import(i) = &s.kind {
             t.import(i);
         }
-    }
-    if is_std && t.names.is_empty() {
-        return false;
     }
     t.find_joinable(body);
     t.definitions(body);
@@ -764,7 +770,7 @@ impl Typing {
             return;
         }
         let several = mods.iter().any(|m| !m.is_std);
-        let mut by_fields = HashSet::new();
+        let mut by_fields = HashSet::default();
         for (name, p) in &mut found {
             if let Some(new) = with_properties(p, body) {
                 let own = body.iter_mut().find_map(|s| if let StmtKind::Class(c) = &mut s.kind { (c.span == p.span).then_some(c) } else { None });
@@ -866,7 +872,7 @@ fn alone(b: &Block, name: &str) -> usize {
     let count = |s: &Stmt| match &s.kind {
         StmtKind::Func(f) => one(f),
         StmtKind::Class(c) => c.methods.iter().map(|m| one(m)).sum::<usize>() + c.bases().filter(|b| is(b, name)).count(),
-        _ => scan::child_blocks(s).into_iter().map(|b| alone(b, name)).sum(),
+        _ => scan::child_blocks(s).map(|b| alone(b, name)).sum(),
     };
     b.iter().map(count).sum()
 }

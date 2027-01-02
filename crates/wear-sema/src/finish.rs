@@ -5,7 +5,8 @@ use crate::check::{Checker, InstKind, Op};
 use crate::lower::{bi, concat, ex, st, text, Lower, Syn};
 use crate::ty::*;
 use crate::walk::{walk_expr, walk_stmt, Visit};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+use wear_syntax::map::{HashMap, HashSet};
 use wear_ir::errors::{function_values, Errors};
 use wear_ir::verify::is_subclass;
 use wear_ir::walk::{each_expr, each_stmt, Node};
@@ -62,9 +63,9 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
 
     // Everything that is only known from the tables: overrides, texts of classes, `__del__`, hash
     // and equality functions. Each of these can make new functions and classes necessary.
-    let mut vtable: HashMap<(usize, ClassId), FuncId> = HashMap::new();
+    let mut vtable: HashMap<(usize, ClassId), FuncId> = HashMap::default();
     let mut key_ops: BTreeMap<TypeId, KeyOps> = BTreeMap::new();
-    let mut dels: HashMap<ClassId, FuncId> = HashMap::new();
+    let mut dels: HashMap<ClassId, FuncId> = HashMap::default();
     loop {
         l.drain();
         let before = (l.funcs.len(), l.made.len(), l.slots.len(), l.types.len());
@@ -374,14 +375,14 @@ fn raising(p: &mut Program) {
 /// The checker puts `except SystemExit: raise` before every `except Exception`, and the same for
 /// `KeyboardInterrupt`. Removes it where no such error can leave the body of the `try`.
 fn exit_handlers(p: &mut Program) {
-    crate::modules::EXITS.iter().for_each(|name| exit_handler(p, name));
+    crate::scan::EXITS.iter().for_each(|name| exit_handler(p, name));
 }
 
 fn exit_handler(p: &mut Program, name: &str) {
     let Some(exit) = p.classes.iter().position(|c| c.name == name) else { return };
     let exit = ClassId(exit as u32);
     let again = |c: &Catch| matches!(&c.body[..], [Stmt { kind: StmtKind::Raise(e), .. }] if matches!(e.kind, ExprKind::Local(v) if Some(v) == c.var));
-    let mut useless: HashMap<*const Stmt, usize> = HashMap::new();
+    let mut useless: HashMap<*const Stmt, usize> = HashMap::default();
     let e = Errors::new(p);
     for f in &p.funcs {
         each_stmt(Node::Block(&f.body), &mut |s| {
@@ -663,13 +664,13 @@ fn is_harmless(t: &TypeTable, e: &Expr) -> bool {
 fn local_globals(p: &mut Program) {
     let mut users: Vec<Vec<usize>> = vec![vec![]; p.globals.len()];
     for (i, f) in p.funcs.iter_mut().enumerate() {
-        let mut g = Globals(HashSet::new());
+        let mut g = Globals(HashSet::default());
         g.block(&mut f.body);
         g.0.iter().for_each(|g| users[g.0 as usize].push(i));
     }
     // Functions `main` calls without arguments: the top-level code of the modules.
     let once: HashSet<usize> = module_starts(p).into_iter().map(|f| f.0 as usize).collect();
-    let mut called: HashMap<FuncId, u32> = HashMap::new();
+    let mut called: HashMap<FuncId, u32> = HashMap::default();
     struct Count<'a>(&'a mut HashMap<FuncId, u32>);
     impl Visit for Count<'_> {
         fn expr(&mut self, e: &mut Expr) {
@@ -688,7 +689,7 @@ fn local_globals(p: &mut Program) {
     let new = numbers(&keep);
     for i in 0..p.funcs.len() {
         let mine: Vec<usize> = (0..keep.len()).filter(|g| !keep[*g] && users[*g] == [i]).collect();
-        let mut map: HashMap<GlobalId, LocalId> = HashMap::new();
+        let mut map: HashMap<GlobalId, LocalId> = HashMap::default();
         let mut body = std::mem::take(&mut p.funcs[i].body);
         for g in mine {
             let id = GlobalId(g as u32);
@@ -698,7 +699,7 @@ fn local_globals(p: &mut Program) {
             f.locals.push(Local { name: info.name.clone(), ty: info.ty, boxed: false, mutated: false, hidden: false });
             map.insert(id, l);
             let uses = |s: &mut Stmt| {
-                let mut u = Globals(HashSet::new());
+                let mut u = Globals(HashSet::default());
                 u.stmt(s);
                 u.0.contains(&id)
             };
@@ -706,7 +707,7 @@ fn local_globals(p: &mut Program) {
             let span = body[at].span;
             let mut first = None;
             if let StmtKind::Assign(Expr { kind: ExprKind::Global(h), .. }, v) = &mut body[at].kind {
-                let mut u = Globals(HashSet::new());
+                let mut u = Globals(HashSet::default());
                 u.expr(v);
                 if *h == id && !u.0.contains(&id) {
                     first = Some(std::mem::replace(v, text("", span)));
@@ -770,7 +771,7 @@ fn checked_globals(p: &mut Program) {
         }
     }
     let collect = |b: &mut dyn FnMut(&mut Refs)| {
-        let mut r = Refs { funcs: HashSet::new(), slots: HashSet::new(), closures: false, globals: HashSet::new() };
+        let mut r = Refs { funcs: HashSet::default(), slots: HashSet::default(), closures: false, globals: HashSet::default() };
         b(&mut r);
         r
     };
@@ -782,9 +783,9 @@ fn checked_globals(p: &mut Program) {
     values.extend(p.funcs.iter().enumerate().filter(|(_, f)| f.export.is_some()).map(|(i, _)| FuncId(i as u32)));
     // Functions the runtime may call at any time.
     let hidden: Vec<FuncId> = p.classes.iter().filter_map(|c| c.del).chain(p.key_ops.values().flat_map(|k| [k.hash, k.eq])).collect();
-    let mut reached: HashSet<FuncId> = HashSet::new();
-    let mut early: HashSet<GlobalId> = HashSet::new();
-    let mut safe: HashSet<GlobalId> = HashSet::new();
+    let mut reached: HashSet<FuncId> = HashSet::default();
+    let mut early: HashSet<GlobalId> = HashSet::default();
+    let mut safe: HashSet<GlobalId> = HashSet::default();
     let mut reach = |start: Refs, early: &mut HashSet<GlobalId>| {
         let mut todo: Vec<FuncId> = vec![];
         let add = |r: &Refs, todo: &mut Vec<FuncId>, early: &mut HashSet<GlobalId>| {
@@ -867,7 +868,7 @@ impl Visit for Mutated<'_> {
 fn mutations(p: &mut Program) {
     let inout: Vec<bool> = p.funcs.iter().map(|f| f.self_inout).collect();
     for f in &mut p.funcs {
-        let mut m = Mutated { types: &p.types, inout: &inout, locals: HashSet::new() };
+        let mut m = Mutated { types: &p.types, inout: &inout, locals: HashSet::default() };
         m.block(&mut f.body);
         for l in m.locals {
             f.locals[l.0 as usize].mutated = true;

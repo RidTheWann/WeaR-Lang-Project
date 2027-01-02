@@ -641,10 +641,10 @@ fn stops_raise_only_inside_try() {
 /// the subclass, so no test of a single class sees a mistake in the library.
 #[test]
 fn library_overrides_fit() {
-    use std::collections::HashMap;
+    use wear_syntax::map::HashMap;
     use wear_syntax::ast::{ClassDef, FuncDef, StmtKind, TypeExpr, TypeExprKind};
     let mut map = SourceMap::default();
-    let mut classes: HashMap<String, std::rc::Rc<ClassDef>> = HashMap::new();
+    let mut classes: HashMap<String, std::rc::Rc<ClassDef>> = HashMap::default();
     for name in crate::std_module_names().chain(["prelude"]) {
         let (module, _) = wear_syntax::parse_snippet(&mut map, name, crate::std_source(name).expect("a module"));
         for s in module.body {

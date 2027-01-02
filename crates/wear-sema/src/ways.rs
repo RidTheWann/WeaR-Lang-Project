@@ -3,7 +3,7 @@
 //! The checker compares the two (`Checker::unshared`), because only it knows which values are of any kind.
 
 use crate::scan::Name;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use wear_syntax::ast::*;
 
 /// A step from a container to a value in it.

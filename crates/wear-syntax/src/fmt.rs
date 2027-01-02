@@ -5,7 +5,7 @@
 //! again, so the program can never change its meaning.
 
 use crate::diag::Diag;
-use crate::parser::{mark, parse_source, ParseOptions, Parsed, NONE, TOP};
+use crate::parser::{mark, parse_source, ParseOptions, Parsed, Wanted, NONE, TOP};
 use crate::source::{FileId, Span};
 use crate::token::{Op, Token};
 
@@ -17,12 +17,12 @@ pub fn format(text: &str, opts: &ParseOptions) -> Result<String, Vec<Diag>> {
     let crlf = text.find('\n').is_some_and(|i| text[..i].ends_with('\r'));
     // Positions in messages stay right: diagnostics show lines and columns, and `\r` ends a line.
     let source = text.replace("\r\n", "\n");
-    let parsed = parse_source(&source, FileId(0), opts, false);
+    let parsed = parse_source(&source, FileId(0), opts, Wanted::Layout);
     if parsed.has_errors() {
-        return Err(if crlf { parse_source(text, FileId(0), opts, false).diags } else { parsed.diags });
+        return Err(if crlf { parse_source(text, FileId(0), opts, Wanted::Layout).diags } else { parsed.diags });
     }
     let out = Formatter::new(&source, &parsed).run();
-    let again = parse_source(&out, FileId(0), opts, false);
+    let again = parse_source(&out, FileId(0), opts, Wanted::Layout);
     if !same(&source, &parsed, &out, &again) {
         return Err(vec![Diag::error(
             Span::default(),

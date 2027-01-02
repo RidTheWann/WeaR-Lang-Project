@@ -11,7 +11,8 @@
 use crate::gen_use::Consumer;
 use crate::lower::{ex, st};
 use crate::walk::{walk_expr, walk_stmt, Visit};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+use wear_syntax::map::HashSet;
 use wear_ir::walk::{each_expr, each_stmt, Node};
 use wear_ir::*;
 use wear_syntax::source::Span;
@@ -25,7 +26,7 @@ pub struct Closers {
 
 impl Closers {
     pub fn new() -> Self {
-        Closers { closers: BTreeMap::new(), done: HashSet::new() }
+        Closers { closers: BTreeMap::new(), done: HashSet::default() }
     }
 
     /// Puts loops over generators of these types into a `try` that closes them. True if there were
@@ -186,7 +187,7 @@ fn stepped(f: &Func, steps: &HashSet<FuncId>) -> Vec<usize> {
 /// are only called by name.
 fn single_use(p: &Program, values: &[usize], steps: &HashSet<FuncId>) -> HashSet<(usize, LocalId)> {
     let methods: HashSet<usize> = p.classes.iter().flat_map(|c| &c.vtable).flatten().map(|f| f.0 as usize).collect();
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     for (i, f) in p.funcs.iter().enumerate() {
         if f.is_closure || f.export.is_some() || values.contains(&i) || methods.contains(&i) {
             continue;
@@ -223,7 +224,7 @@ impl Fresh {
             });
         }
         let params = single_use(p, &values, steps);
-        let mut f = Fresh { funcs: vec![true; n], slots: vec![true; p.slots.len()], kept: HashSet::new(), params, senders: Senders::new(p) };
+        let mut f = Fresh { funcs: vec![true; n], slots: vec![true; p.slots.len()], kept: HashSet::default(), params, senders: Senders::new(p) };
         loop {
             let mut change = false;
             for (i, g) in p.funcs.iter().enumerate() {

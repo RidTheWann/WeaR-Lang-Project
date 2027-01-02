@@ -19,7 +19,7 @@
 
 use crate::decorate::{ident, rewrite};
 use crate::scan::{self, Name};
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
@@ -64,7 +64,7 @@ fn named(e: &mut Expr, dicts: &[&str], update: bool) {
     }
     let items = std::mem::take(args).into_iter().map(|a| match a.name {
         Some(n) if &*n.name == "**" => (None, a.value),
-        Some(n) => (Some(Expr { kind: ExprKind::Str(n.name), span: n.span }), a.value),
+        Some(n) => (Some(Expr { kind: ExprKind::Str(n.name.into()), span: n.span }), a.value),
         None if call => (None, a.value),
         None => (None, crate::decorate::call(crate::decorate::name("dict", span), vec![a.value], span)),
     });
@@ -76,7 +76,7 @@ fn named(e: &mut Expr, dicts: &[&str], update: bool) {
 }
 
 fn block(b: &mut Block, top: bool) {
-    let mut attrs = Attrs::new();
+    let mut attrs = Attrs::default();
     for s in b.iter() {
         let StmtKind::Assign { targets, .. } = &s.kind else { continue };
         for t in targets {
@@ -172,7 +172,7 @@ fn kept(b: &Block, f: &mut dyn FnMut(Name, &str)) {
             });
             kept(&w.body, f);
         }
-        scan::child_blocks(s).into_iter().for_each(|b| kept(b, f));
+        scan::child_blocks(s).for_each(|b| kept(b, f));
     }
 }
 
@@ -249,7 +249,7 @@ fn changed(b: &Block, f: &mut dyn FnMut(&Expr)) {
         match &s.kind {
             StmtKind::Assign { targets, .. } => targets.iter().for_each(&mut *f),
             StmtKind::AugAssign { target, .. } => f(target),
-            _ => scan::child_blocks(s).into_iter().for_each(|b| changed(b, f)),
+            _ => scan::child_blocks(s).for_each(|b| changed(b, f)),
         }
     }
 }

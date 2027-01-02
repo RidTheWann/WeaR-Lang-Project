@@ -9,7 +9,8 @@ use crate::tir::*;
 use crate::ty::*;
 use crate::uses::{self, LamBodies, Uses};
 use crate::views::{Access, Views};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_ir::*;
 use wear_syntax::diag::Diag;
@@ -209,7 +210,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     pub fn new(c: &'c mut Checker<'a>) -> Self {
         // Instances whose types turned out to be the same are one function.
         let mut canon: Vec<InstId> = vec![];
-        let mut keys: HashMap<(InstKey, Ty), InstId> = HashMap::new();
+        let mut keys: HashMap<(InstKey, Ty), InstId> = HashMap::default();
         c.keys.clear();
         for i in 0..c.insts.len() {
             let id = InstId(i as u32);
@@ -231,7 +232,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             canon.push(first);
         }
         // One of them may leave out loops, because its list stays empty.
-        let mut whole: HashMap<InstId, InstId> = HashMap::new();
+        let mut whole: HashMap<InstId, InstId> = HashMap::default();
         for (i, first) in canon.iter().enumerate() {
             if c.insts[first.ix()].idle && !c.insts[i].idle {
                 whole.entry(*first).or_insert(InstId(i as u32));
@@ -258,27 +259,27 @@ impl<'c, 'a> Lower<'c, 'a> {
             class_ty: vec![],
             made: vec![],
             constructed,
-            glob_ids: HashMap::new(),
-            synth: HashMap::new(),
+            glob_ids: HashMap::default(),
+            synth: HashMap::default(),
             class_texts: vec![],
             diags: vec![],
             generators: vec![],
             steppers: vec![],
-            coroutines: HashMap::new(),
-            ty_of: HashMap::new(),
+            coroutines: HashMap::default(),
+            ty_of: HashMap::default(),
             views,
-            ids: HashMap::new(),
-            class_ids: HashMap::new(),
-            struct_ids: HashMap::new(),
-            enum_ids: HashMap::new(),
+            ids: HashMap::default(),
+            class_ids: HashMap::default(),
+            struct_ids: HashMap::default(),
+            enum_ids: HashMap::default(),
             canon,
-            func_ids: HashMap::new(),
+            func_ids: HashMap::default(),
             queue: VecDeque::new(),
-            ext_ids: HashMap::new(),
-            slot_ids: HashMap::new(),
+            ext_ids: HashMap::default(),
+            slot_ids: HashMap::default(),
             lams,
             changes,
-            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::new(), before_exit: vec![], own: None },
+            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::default(), before_exit: vec![], own: None },
             fns: vec![],
             raising,
         }
@@ -581,7 +582,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             _ => None,
         };
         let own = own.filter(|v| !uses.vars[v.ix()].is_assigned());
-        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::new(), before_exit, own };
+        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::default(), before_exit, own };
         let raises = self.raising.of(i);
         self.function(f, None, raises, &body.params, &body.stmts);
     }
@@ -602,7 +603,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn function(&mut self, f: FuncId, lam: Option<LamId>, raises: Kinds, params: &[VarId], body: &TBlock) {
         let uses = self.src.uses.clone();
         let span = self.funcs[f.0 as usize].span;
-        self.fns.push(FnState { lam, locals: vec![], map: HashMap::new(), captures: vec![], raises, object: None });
+        self.fns.push(FnState { lam, locals: vec![], map: HashMap::default(), captures: vec![], raises, object: None });
         for v in params {
             let l = self.local(*v, false);
             self.f().map.insert(*v, l);
@@ -2117,7 +2118,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             return f;
         }
         let locals = std::mem::take(&mut self.funcs[f.0 as usize].locals);
-        self.fns.push(FnState { lam: None, locals, map: HashMap::new(), captures: vec![], raises: 0, object: None });
+        self.fns.push(FnState { lam: None, locals, map: HashMap::default(), captures: vec![], raises: 0, object: None });
         let a = ex(ExprKind::Local(LocalId(0)), ty, span);
         let b = ex(ExprKind::Local(LocalId(1)), ty, span);
         let body = match s {

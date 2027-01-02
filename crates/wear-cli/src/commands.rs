@@ -203,7 +203,6 @@ pub fn check(opts: &Opts) -> Result<i32, i32> {
         let path = Path::new(file);
         let (map, diags) = match front::read_source(path) {
             Ok(text) => {
-                front::note_language(&text);
                 let unit = front::analyse(path, text, target, opts.dialect.as_deref(), DiskLoader::default());
                 (unit.map, unit.diags)
             }

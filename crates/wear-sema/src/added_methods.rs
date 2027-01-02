@@ -20,7 +20,7 @@
 
 use crate::decorate::{attr, call, each_block, ident, name, rewrite, rewrite_expr, stmt};
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -70,7 +70,7 @@ fn change(body: &mut Block, n: &Name) -> Option<()> {
         return None;
     }
     let mut out = vec![];
-    let mut done = HashSet::new();
+    let mut done = HashSet::default();
     for (i, s) in body.iter().enumerate() {
         let StmtKind::Class(c) = &s.kind else { continue };
         let places: Vec<usize> = (0..c.decorators.len()).filter(|k| function(&c.decorators[*k]) == Some(n)).collect();
@@ -120,7 +120,7 @@ fn used_elsewhere(body: &mut Block, n: &Name) -> bool {
             if let StmtKind::Func(f) = &s.kind {
                 found |= f.decorators.iter().any(|d| function(d) == Some(n));
             }
-            found |= scan::stmt_exprs(s).into_iter().any(|e| scan::mentions(e, n));
+            found |= scan::stmt_exprs(s).any(|e| scan::mentions(e, n));
         }
         top = false;
     });
@@ -129,13 +129,13 @@ fn used_elsewhere(body: &mut Block, n: &Name) -> bool {
 
 /// The function that gets the class, and what `@tagged("red")` gives for the parameters of the function around it.
 fn applied(f: &Rc<FuncDef>, d: &Decorator) -> Option<(Rc<FuncDef>, HashMap<Name, Expr>)> {
-    let ExprKind::Call { args, .. } = &d.expr.kind else { return Some((f.clone(), HashMap::new())) };
+    let ExprKind::Call { args, .. } = &d.expr.kind else { return Some((f.clone(), HashMap::default())) };
     let [inside @ .., Stmt { kind: StmtKind::Return(Some(Expr { kind: ExprKind::Name(r), .. })), .. }] = &f.body[..] else { return None };
     let inner = match inside {
         [Stmt { kind: StmtKind::Func(g), .. }] | [Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Str(_), .. }), .. }, Stmt { kind: StmtKind::Func(g), .. }] if g.name.name == *r => g,
         _ => return None,
     };
-    let mut given = HashMap::new();
+    let mut given = HashMap::default();
     let mut by_place = args.iter().filter(|a| a.name.is_none());
     for p in &f.params {
         if p.star || p.rest {
@@ -169,7 +169,7 @@ fn plan(f: &FuncDef, given: &HashMap<Name, Expr>) -> Option<Plan> {
     if r != cls || f.is_async || !f.decorators.is_empty() {
         return None;
     }
-    let mut p = Plan { cls: cls.clone(), methods: vec![], values: vec![], before: HashMap::new(), done: HashSet::new() };
+    let mut p = Plan { cls: cls.clone(), methods: vec![], values: vec![], before: HashMap::default(), done: HashSet::default() };
     let functions: HashMap<Name, (&Rc<FuncDef>, Span)> = body.iter().filter_map(|s| if let StmtKind::Func(g) = &s.kind { Some((g.name.name.clone(), (g, s.span))) } else { None }).collect();
     let locals = scan::writes(&f.body).names;
     for s in body {
@@ -257,7 +257,7 @@ fn plan(f: &FuncDef, given: &HashMap<Name, Expr>) -> Option<Plan> {
     // What is gone may be used by nothing that stays.
     let gone: Vec<&Name> = functions.iter().filter(|(_, g)| p.done.contains(&g.1)).map(|g| g.0).chain(p.before.keys()).collect();
     let stays = |s: &&Stmt| !p.done.contains(&s.span);
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     for s in body.iter().filter(stays) {
         scan::used_names(std::slice::from_ref(s).to_vec().as_ref(), &mut names);
     }
@@ -371,13 +371,13 @@ fn earlier(c: &mut ClassDef, m: &mut FuncDef, alias: &Name, of: &Ident, replaces
             }
             None if c.base.is_none() => {
                 m.params.retain(|q| !q.star && !q.rest);
-                vec![stmt(StmtKind::Pass, m.span)]
+                vec![stmt(StmtKind::Pass, m.span)].into()
             }
             None => {
                 let StmtKind::Expr(x) = &m.body[at].kind else { return None };
                 let mut x = x.clone();
                 over(&mut x, of);
-                vec![stmt(StmtKind::Expr(x), m.body[at].span)]
+                vec![stmt(StmtKind::Expr(x), m.body[at].span)].into()
             }
         };
         m.body.splice(at..=at, instead);
@@ -482,9 +482,9 @@ fn same_call(s: &Stmt, params: &[Param]) -> bool {
 
 /// `nonlocal made`
 fn shares(b: &Block) -> bool {
-    b.iter().any(|s| matches!(s.kind, StmtKind::Nonlocal(_)) || scan::child_blocks(s).into_iter().any(shares))
+    b.iter().any(|s| matches!(s.kind, StmtKind::Nonlocal(_)) || scan::child_blocks(s).any(shares))
 }
 
 fn has_return(b: &Block) -> bool {
-    b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || scan::child_blocks(s).into_iter().any(has_return))
+    b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || scan::child_blocks(s).any(has_return))
 }

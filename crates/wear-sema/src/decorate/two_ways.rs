@@ -24,7 +24,7 @@ pub(super) fn with_options(def: &FuncDef) -> Option<FuncDef> {
         if !same || scan::free_names(&own.params, &missing).contains(func) {
             return None;
         }
-        own.body = missing;
+        own.body = missing.into();
         return Some(own);
     }
     if !calls_itself(last, def, &missing) {
@@ -41,10 +41,10 @@ pub(super) fn with_options(def: &FuncDef) -> Option<FuncDef> {
         body.insert(0, stmt(StmtKind::Nonlocal(changed), at));
     }
     let mut run = def.clone();
-    (run.params, run.decorators, run.body) = (vec![Param { default: None, ..def.params[0].clone() }], vec![], body);
+    (run.params, run.decorators, run.body) = (vec![Param { default: None, ..def.params[0].clone() }], vec![], body.into());
     (run.name, run.export, run.doc) = (inner.clone(), false, None);
     own.ret = None;
-    own.body = vec![stmt(StmtKind::Func(Rc::new(run)), at), stmt(StmtKind::Return(Some(name(&inner.name, at))), at)];
+    own.body = vec![stmt(StmtKind::Func(Rc::new(run)), at), stmt(StmtKind::Return(Some(name(&inner.name, at))), at)].into();
     Some(own)
 }
 

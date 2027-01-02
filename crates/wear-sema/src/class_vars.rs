@@ -17,7 +17,7 @@ use crate::class_attrs::ClassAttrs;
 use crate::decorate::{blocks_mut, call, ident, name, param, stmt};
 use crate::modules::Loaded;
 use crate::scan::{self, Name};
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -109,7 +109,7 @@ fn new_attrs(l: &mut Loaded) {
         let ExprKind::Call { args, .. } = &e.kind else { return };
         let [x, Arg { value: Expr { kind: ExprKind::Str(n), .. }, .. }] = &args[..] else { return };
         if tests.contains(&e.span) {
-            let value = Expr { kind: ExprKind::Attr { obj: Box::new(x.value.clone()), name: ident(n.clone(), e.span), optional: false }, span: e.span };
+            let value = Expr { kind: ExprKind::Attr { obj: Box::new(x.value.clone()), name: ident(&**n, e.span), optional: false }, span: e.span };
             e.kind = ExprKind::Compare(Box::new(value), vec![(CmpOp::IsNot, Expr { kind: ExprKind::None, span: e.span })]);
         }
     };
@@ -202,7 +202,7 @@ impl Setters<'_> {
             generics: vec![],
             params,
             ret: None,
-            body,
+            body: body.into(),
             export: false,
             decorators: vec![],
             cls: Some(ident("cls", attr.span)),
@@ -227,7 +227,7 @@ impl Setters<'_> {
                 StmtKind::Func(f) => self.holds(&f.body),
                 _ => false,
             };
-            found || scan::child_blocks(s).into_iter().any(|b| self.holds(b))
+            found || scan::child_blocks(s).any(|b| self.holds(b))
         })
     }
 }

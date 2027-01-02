@@ -5,7 +5,7 @@
 //! `[f(x) for x in xs]` a loop.
 
 use crate::scan::{self, Name};
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -30,7 +30,7 @@ pub fn module(body: &mut Block) {
     }
     let mut out = vec![];
     for s in body.iter_mut() {
-        inside(s, &HashSet::new(), &mut taken, &mut out);
+        inside(s, &HashSet::default(), &mut taken, &mut out);
     }
     let (imports, classes): (Vec<_>, Vec<_>) = out.into_iter().partition(|s| matches!(s.kind, StmtKind::Import(_)));
     body.splice(0..0, imports);
@@ -106,7 +106,7 @@ fn wanted(s: &Stmt) -> bool {
         StmtKind::Class(_) | StmtKind::Enum(_) | StmtKind::Import(_) => true,
         StmtKind::Func(f) => f.body.iter().any(wanted),
         StmtKind::Expr(e) => matches!(e.kind, ExprKind::Cond { .. } | ExprKind::ListComp { .. }),
-        _ => scan::child_blocks(s).into_iter().flatten().any(wanted),
+        _ => scan::child_blocks(s).flatten().any(wanted),
     }
 }
 

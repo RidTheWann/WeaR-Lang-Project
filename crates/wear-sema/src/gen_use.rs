@@ -14,7 +14,7 @@
 
 use crate::lower::{ex, st};
 use crate::walk::{walk_expr, walk_stmt, Visit};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_ir::*;
 
 /// Runs a visitor over the bodies of all functions.
@@ -88,7 +88,7 @@ pub fn lift(p: &mut Program, gens: &[FuncId]) {
     }
     let mut c = Closures::default();
     all_bodies(p, &mut c);
-    let mut lifted: HashMap<FuncId, Vec<TypeId>> = HashMap::new();
+    let mut lifted: HashMap<FuncId, Vec<TypeId>> = HashMap::default();
     for f in gens {
         let g = &mut p.funcs[f.0 as usize];
         let mut own = Recursive(false);
@@ -130,7 +130,7 @@ pub fn lift(p: &mut Program, gens: &[FuncId]) {
 /// Calls of functions that only hand their parameters on to a generator, such as `map` for
 /// generators, become calls of the generator.
 pub fn forward(p: &mut Program, gens: &[FuncId]) {
-    let mut to: HashMap<FuncId, FuncId> = HashMap::new();
+    let mut to: HashMap<FuncId, FuncId> = HashMap::default();
     for (i, f) in p.funcs.iter().enumerate() {
         let [Stmt { kind: StmtKind::Return(Some(Expr { kind: ExprKind::Call(g, args), .. })), .. }] = &f.body[..] else { continue };
         let same = args.len() == f.params.len()
@@ -214,7 +214,7 @@ pub fn one_name(p: &mut Program, steppers: &HashSet<FuncId>) {
     let same = p.funcs.iter().enumerate().filter(|(_, f)| itself(f)).map(|(i, _)| FuncId(i as u32)).collect();
     all_bodies(p, &mut Unwrap(same));
     for f in &mut p.funcs {
-        let mut c = Copies { steppers, found: vec![], declared: f.params.iter().copied().collect(), bad: HashSet::new() };
+        let mut c = Copies { steppers, found: vec![], declared: f.params.iter().copied().collect(), bad: HashSet::default() };
         c.block(&mut f.body);
         c.bad.extend((0..f.locals.len()).filter(|i| f.locals[*i].boxed).map(|i| LocalId(i as u32)));
         // A copy that is used in another way spoils its original, and that all other copies.
@@ -226,7 +226,7 @@ pub fn one_name(p: &mut Program, steppers: &HashSet<FuncId>) {
             }
         }
         c.found.retain(|x| !c.bad.contains(&x.0));
-        let mut to = HashMap::new();
+        let mut to = HashMap::default();
         for (l, from) in &c.found {
             // The copy of a copy comes after it.
             let first = to.get(from).copied().unwrap_or(*from);
@@ -320,7 +320,7 @@ fn steps_param(b: &mut Block, u: &ParamUse, steppers: &HashSet<FuncId>) -> bool 
 
 /// The variable is only asked for elements.
 fn only_steps(b: &mut Block, var: LocalId, steppers: &HashSet<FuncId>) -> bool {
-    let mut c = Candidates { steppers, bad: HashSet::new() };
+    let mut c = Candidates { steppers, bad: HashSet::default() };
     c.block(b);
     !c.bad.contains(&var)
 }
@@ -348,17 +348,17 @@ impl Visit for Candidates<'_> {
 pub fn specialise(p: &mut Program, gens: &mut Vec<FuncId>, coroutines: &mut HashMap<FuncId, LocalId>, steppers: &HashSet<FuncId>) {
     let mut known: HashSet<FuncId> = gens.iter().copied().collect();
     // (function, parameter, generator) -> copy
-    let mut copies: HashMap<(FuncId, usize, FuncId), FuncId> = HashMap::new();
-    let mut fit: HashMap<(FuncId, usize), bool> = HashMap::new();
+    let mut copies: HashMap<(FuncId, usize, FuncId), FuncId> = HashMap::default();
+    let mut fit: HashMap<(FuncId, usize), bool> = HashMap::default();
     // A recursive function could be copied for ever longer chains of generators.
-    let mut depth: HashMap<FuncId, u32> = HashMap::new();
+    let mut depth: HashMap<FuncId, u32> = HashMap::default();
     let mut at = 0;
     // The copies are looked through as well, and a changed function once more: `any(g(h()))`.
     while at < p.funcs.len() {
         let mut body = std::mem::take(&mut p.funcs[at].body);
         let mut found = vec![];
         Created { gens: &known, found: &mut found }.block(&mut body);
-        let mut use_copy: HashMap<(FuncId, usize, FuncId), FuncId> = HashMap::new();
+        let mut use_copy: HashMap<(FuncId, usize, FuncId), FuncId> = HashMap::default();
         for key in found {
             let (f, i, g) = key;
             let deep = depth.get(&f).max(depth.get(&g)).copied().unwrap_or(0) + 1;
@@ -529,7 +529,7 @@ pub fn consumers(f: &mut Func, gens: &HashSet<FuncId>, steppers: &HashSet<FuncId
     v.block(&mut f.body);
     let mut found = v.found;
     if !found.is_empty() {
-        let mut c = Candidates { steppers, bad: HashSet::new() };
+        let mut c = Candidates { steppers, bad: HashSet::default() };
         c.block(&mut f.body);
         found.retain(|x| !f.locals[x.var.0 as usize].boxed && !c.bad.contains(&x.var));
     }

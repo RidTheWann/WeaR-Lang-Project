@@ -10,7 +10,7 @@
 //! values of any kind, each with types of its own.
 
 use super::*;
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use wear_syntax::ast::{Expr, ExprKind};
 
 /// A function in a literal

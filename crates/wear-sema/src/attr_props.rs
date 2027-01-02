@@ -17,7 +17,7 @@ use crate::decorate::{attr, call, ident, method, name, param, stmt};
 use crate::decls::has_mark;
 use crate::modules::Loaded;
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -42,7 +42,7 @@ struct Uses {
 }
 
 pub fn run(l: &mut Loaded) {
-    let mut uses: HashMap<Name, Uses> = HashMap::new();
+    let mut uses: HashMap<Name, Uses> = HashMap::default();
     let classes = || l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body).filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some(c) } else { None });
     for m in classes().flat_map(|c| c.methods.iter().map(move |m| (c, m))) {
         if has_mark(m.1, "property") && m.1.decorators.iter().all(|d| !matches!(&*d.path(), "static")) {

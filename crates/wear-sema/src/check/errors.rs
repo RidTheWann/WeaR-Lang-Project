@@ -304,6 +304,6 @@ fn calls_init(b: &Block) -> bool {
         found
     }
     b.iter().any(|s| {
-        !matches!(s.kind, StmtKind::Func(_)) && scan::stmt_exprs(s).into_iter().any(expr) || scan::child_blocks(s).into_iter().any(calls_init)
+        !matches!(s.kind, StmtKind::Func(_)) && scan::stmt_exprs(s).any(expr) || scan::child_blocks(s).any(calls_init)
     })
 }

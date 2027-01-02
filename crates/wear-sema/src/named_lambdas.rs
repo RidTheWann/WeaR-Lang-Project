@@ -10,7 +10,7 @@
 
 use crate::decorate::{call, name, stmt};
 use crate::scan::{self, each_child, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
@@ -18,9 +18,9 @@ use wear_syntax::ast::*;
 pub const LAMBDA: &str = "<lambda>";
 
 pub fn module(b: &mut Block) {
-    let mut shared = HashSet::new();
+    let mut shared = HashSet::default();
     b.iter().for_each(|s| globals(s, &mut shared));
-    let mut times = HashMap::new();
+    let mut times = HashMap::default();
     assigned(b, false, &mut times);
     shared.iter().for_each(|n| *times.entry(n.clone()).or_insert(0) += 2);
     block(b, &Scope { times, uses: uses(b), shared: &shared });
@@ -57,7 +57,7 @@ fn function(f: &mut FuncDef, shared: &HashSet<Name>) {
     if !has_lambda(&f.body) {
         return;
     }
-    let mut times = HashMap::new();
+    let mut times = HashMap::default();
     assigned(&f.body, true, &mut times);
     f.params.iter().map(|p| &p.name.name).chain(shared).for_each(|n| *times.entry(n.clone()).or_insert(0) += 2);
     let scope = Scope { times, uses: uses(&f.body), shared };
@@ -72,7 +72,7 @@ fn has_lambda(b: &Block) -> bool {
             StmtKind::Class(c) => c.methods.iter().any(|m| has_lambda(&m.body)),
             _ => false,
         };
-        inner || lambda_of(s).is_some() || scan::child_blocks(s).into_iter().any(has_lambda)
+        inner || lambda_of(s).is_some() || scan::child_blocks(s).any(has_lambda)
     })
 }
 
@@ -99,7 +99,7 @@ fn define(s: &mut Stmt, own: Name) {
         generics: vec![],
         params: std::mem::take(params),
         ret: None,
-        body: vec![stmt(StmtKind::Return(Some(x.clone())), x.span)],
+        body: vec![stmt(StmtKind::Return(Some(x.clone())), x.span)].into(),
         export: false,
         decorators: vec![Decorator { expr: mark, span: at }],
         cls: None,
@@ -141,15 +141,15 @@ fn assigned(b: &Block, inner: bool, out: &mut HashMap<Name, u32>) {
             StmtKind::Try { handlers, .. } => found.extend(handlers.iter().filter_map(|h| h.name.as_ref()).map(|n| (n.name.clone(), n.span))),
             _ => {}
         }
-        scan::stmt_exprs(s).into_iter().for_each(|e| scan::walrus_names(e, &mut found));
+        scan::stmt_exprs(s).for_each(|e| scan::walrus_names(e, &mut found));
         found.into_iter().for_each(|(n, _)| *out.entry(n).or_insert(0) += 1);
-        scan::child_blocks(s).into_iter().for_each(|b| assigned(b, inner, out));
+        scan::child_blocks(s).for_each(|b| assigned(b, inner, out));
     }
 }
 
 /// The body of a function or module has one statement that gives `name` a value.
 pub fn has_one_value(b: &Block, name: &Name) -> bool {
-    let (mut times, mut shared) = (HashMap::new(), HashSet::new());
+    let (mut times, mut shared) = (HashMap::default(), HashSet::default());
     assigned(b, false, &mut times);
     b.iter().for_each(|s| globals(s, &mut shared));
     times.get(name) == Some(&1) && !shared.contains(name)
@@ -161,7 +161,7 @@ fn globals(s: &Stmt, out: &mut HashSet<Name>) {
         StmtKind::Global(names) | StmtKind::Nonlocal(names) => out.extend(names.iter().map(|n| n.name.clone())),
         StmtKind::Func(f) => f.body.iter().for_each(|s| globals(s, out)),
         StmtKind::Class(c) => c.methods.iter().flat_map(|m| &m.body).for_each(|s| globals(s, out)),
-        _ => scan::child_blocks(s).into_iter().flatten().for_each(|s| globals(s, out)),
+        _ => scan::child_blocks(s).flatten().for_each(|s| globals(s, out)),
     }
 }
 
@@ -189,11 +189,11 @@ fn uses(b: &Block) -> HashMap<Name, u32> {
                 }
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, out));
-            scan::child_blocks(s).into_iter().for_each(|b| code(b, out));
+            scan::stmt_exprs(s).for_each(|e| expr(e, out));
+            scan::child_blocks(s).for_each(|b| code(b, out));
         }
     }
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     code(b, &mut out);
     out
 }

@@ -1,6 +1,7 @@
 //! Tokens. Layout is not turned into tokens: every token knows whether it is the first one on
 //! its line and in which column it stands, and the parser decides where newlines matter.
 
+use crate::name::Name;
 use std::rc::Rc;
 
 macro_rules! keywords {
@@ -103,7 +104,8 @@ macro_rules! ops {
             }
         }
 
-        /// Longest spelling first, so that the first match is the right one.
+        /// Longest spelling first: the first one that fits is the right one.
+        #[cfg(test)]
         pub(crate) const OPS: &[(&str, Op)] = &[$(($text, Op::$name),)*];
     };
 }
@@ -189,7 +191,7 @@ impl Op {
 pub enum Tok {
     Eof,
     /// Identifier or keyword. `soft` keywords may also be identifiers.
-    Word { text: Rc<str>, kw: Option<Kw>, soft: bool },
+    Word { text: Name, kw: Option<Kw>, soft: bool },
     Int(u64),
     Float(f64),
     /// `2j`
@@ -265,14 +267,14 @@ impl Token {
             _ => None,
         }
     }
-    pub fn word(&self) -> Option<&Rc<str>> {
+    pub fn word(&self) -> Option<&Name> {
         match &self.kind {
             Tok::Word { text, .. } => Some(text),
             _ => None,
         }
     }
     /// A word that can be used as a name here.
-    pub fn name(&self) -> Option<&Rc<str>> {
+    pub fn name(&self) -> Option<&Name> {
         match &self.kind {
             Tok::Word { text, kw, soft } if kw.is_none() || *soft => Some(text),
             _ => None,

@@ -8,3 +8,6 @@ repository.workspace = true
 [dependencies]
 wear-syntax = { path = "../wear-syntax" }
 wear-ir = { path = "../wear-ir" }
+
+[build-dependencies]
+wear-syntax = { path = "../wear-syntax" }

@@ -74,7 +74,7 @@ impl<'a> Checker<'a> {
         let mut arms = vec![];
         for k in 0..rounds {
             self.cx().flow = start.clone();
-            self.frame().scopes.push(HashMap::new());
+            self.frame().scopes.push(HashMap::default());
             let mut b = vec![];
             let x = self.in_round(elem, k);
             self.bind_target(target, x, &mut b);

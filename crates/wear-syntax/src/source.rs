@@ -1,5 +1,12 @@
 //! Source files and byte spans.
 
+use crate::diag::Lang;
+use crate::dialect::{self, Words};
+use crate::lexer::{self, Lexed};
+use std::borrow::Cow;
+use std::ops::Deref;
+use std::sync::OnceLock;
+
 /// Index of a file inside a [`SourceMap`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FileId(pub u32);
@@ -27,9 +34,33 @@ impl Span {
 pub struct SourceFile {
     /// Path as shown to the user (`main.wr`, `<std>/math.wr`).
     pub path: String,
-    pub text: String,
+    pub text: Cow<'static, str>,
     /// Byte offset of the start of every line.
-    pub line_starts: Vec<u32>,
+    pub line_starts: LineStarts,
+}
+
+/// A list that is made when somebody asks for it, if the text is a part of the compiler: almost no program needs the
+/// lines of the library.
+#[derive(Clone, Debug)]
+pub struct LineStarts {
+    list: OnceLock<Vec<u32>>,
+    text: &'static str,
+}
+
+impl LineStarts {
+    fn find(text: &str) -> Vec<u32> {
+        let mut all = Vec::with_capacity(text.len() / 32 + 1);
+        all.push(0);
+        all.extend(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i as u32 + 1));
+        all
+    }
+}
+
+impl Deref for LineStarts {
+    type Target = Vec<u32>;
+    fn deref(&self) -> &Vec<u32> {
+        self.list.get_or_init(|| LineStarts::find(self.text))
+    }
 }
 
 /// All files taking part in one compilation.
@@ -49,14 +80,29 @@ impl SourceMap {
         if text.starts_with('\u{feff}') {
             text.drain(..'\u{feff}'.len_utf8());
         }
-        let mut line_starts = vec![0u32];
-        for (i, b) in text.bytes().enumerate() {
-            if b == b'\n' {
-                line_starts.push(i as u32 + 1);
-            }
-        }
-        self.files.push(SourceFile { path: path.into(), text, line_starts });
+        let line_starts = LineStarts { list: LineStarts::find(&text).into(), text: "" };
+        self.push(SourceFile { path: path.into(), text: text.into(), line_starts })
+    }
+
+    /// Adds a file that is a part of the compiler.
+    pub fn add_static(&mut self, path: impl Into<String>, text: &'static str) -> FileId {
+        self.push(SourceFile { path: path.into(), text: text.into(), line_starts: LineStarts { list: OnceLock::new(), text } })
+    }
+
+    fn push(&mut self, file: SourceFile) -> FileId {
+        self.files.push(file);
         FileId(self.files.len() as u32 - 1)
+    }
+
+    /// The language for messages about a file, see [`dialect::detect`]. If the words of the file had to be read for
+    /// that, they come along, so that the parser need not read them again.
+    pub fn language(&self, file: FileId) -> (Lang, Option<Lexed>) {
+        let text = &self.file(file).text;
+        if let Some(lang) = dialect::said(text) {
+            return (lang, None);
+        }
+        let read = lexer::lex(text, file, &Words::new(None));
+        (dialect::of_words(&read), Some(read))
     }
 
     pub fn file(&self, id: FileId) -> &SourceFile {

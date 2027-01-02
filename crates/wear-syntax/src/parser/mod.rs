@@ -15,10 +15,11 @@ mod tests;
 use crate::ast::*;
 use crate::diag::Diag;
 use crate::dialect::{self, Words};
-use crate::lexer::{self, match_brackets, NO_PAIR};
+use crate::lexer::{self, match_brackets, Lexed, NO_PAIR};
+use crate::name::Name;
 use crate::source::{FileId, SourceMap, Span};
 use crate::token::{Comment, Kw, Op, Tok, Token};
-use std::collections::{HashMap, HashSet};
+use crate::map::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[derive(Clone, Debug, Default)]
@@ -32,7 +33,12 @@ pub struct ParseOptions {
 
 /// Parses a file of `map`. The module is complete when no diagnostic is an error.
 pub fn parse_module(map: &SourceMap, file: FileId, opts: &ParseOptions) -> (Module, Vec<Diag>) {
-    let parsed = parse_source(&map.file(file).text, file, opts, false);
+    parse_read(map, file, opts, None)
+}
+
+/// The same for who has asked for the [language](SourceMap::language) of the file before, which gives `read`.
+pub fn parse_read(map: &SourceMap, file: FileId, opts: &ParseOptions, read: Option<Lexed>) -> (Module, Vec<Diag>) {
+    let parsed = parse_tokens(&map.file(file).text, file, opts, Wanted::Tree, read);
     (parsed.module, parsed.diags)
 }
 
@@ -58,7 +64,7 @@ pub fn parse_expr_str(
     }
     let lexed = lexer::lex_range(src, file, &words, lo, hi);
     diags.extend(lexed.diags);
-    let mut p = Parser::new(src, file, &words, lexed.tokens, diags);
+    let mut p = Parser::new(src, file, &words, lexed.tokens, diags, Wanted::Tree);
     p.nl = false;
     let expr = p.whole_expr();
     let mut diags = p.diags;
@@ -83,7 +89,17 @@ pub(crate) struct Use {
     pub kind: UseKind,
 }
 
-/// Facts about tokens that the formatter needs, indexed like the tokens.
+/// What the parser has to note besides the tree.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Wanted {
+    Tree,
+    /// The layout, for the formatter.
+    Layout,
+    /// Every use and binding of a name, to translate the file.
+    Names,
+}
+
+/// Facts about tokens that the formatter needs, indexed like the tokens. Empty if nobody wants them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Layout {
     pub marks: Vec<u16>,
@@ -92,6 +108,13 @@ pub(crate) struct Layout {
     /// For `:` and `{` that open a block: the token whose line the block is indented against. For
     /// `else` and other clauses: the first token of their statement.
     pub anchor: Vec<u32>,
+}
+
+impl Layout {
+    /// For `n` tokens.
+    fn new(n: usize) -> Layout {
+        Layout { marks: vec![0; n], parent: vec![NONE; n], anchor: vec![NONE; n] }
+    }
 }
 
 pub(crate) mod mark {
@@ -120,7 +143,7 @@ pub(crate) struct Parsed {
     pub comments: Vec<Comment>,
     pub layout: Layout,
     pub uses: Vec<Use>,
-    pub binds: HashSet<(usize, Rc<str>)>,
+    pub binds: HashSet<(usize, Name)>,
     pub scopes: HashMap<usize, usize>,
 }
 
@@ -177,25 +200,29 @@ fn words_for(src: &str, file: FileId, opts: &ParseOptions) -> (Words, Vec<Diag>)
     (Words::new(chosen), diags)
 }
 
-/// `track` records every use and binding of a name (needed for translation only).
-pub(crate) fn parse_source(src: &str, file: FileId, opts: &ParseOptions, track: bool) -> Parsed {
-    let (words, mut early) = words_for(src, file, opts);
-    let lexed = lexer::lex(src, file, &words);
-    early.extend(lexed.diags);
-    let run = |hidden: HashSet<(usize, Rc<str>)>| {
-        let mut p = Parser::new(src, file, &words, lexed.tokens.clone(), early.clone());
-        p.track = track;
+pub(crate) fn parse_source(src: &str, file: FileId, opts: &ParseOptions, wanted: Wanted) -> Parsed {
+    parse_tokens(src, file, opts, wanted, None)
+}
+
+/// `read`: what the lexer makes of the file with the words of English and Indonesian, if that is known.
+fn parse_tokens(src: &str, file: FileId, opts: &ParseOptions, wanted: Wanted, read: Option<Lexed>) -> Parsed {
+    let (words, early) = words_for(src, file, opts);
+    let lex = || lexer::lex(src, file, &words);
+    let run = |lexed: Lexed, hidden: HashSet<(usize, Name)>| {
+        let mut diags = early.clone();
+        diags.extend(lexed.diags);
+        let mut p = Parser::new(src, file, &words, lexed.tokens, diags, wanted);
         p.keep_names = opts.keep_names;
         p.hidden = hidden;
         let body = p.module();
-        (body, p)
+        (body, p, lexed.comments)
     };
-    let (mut body, mut p) = run(HashSet::new());
+    let (mut body, mut p, mut comments) = run(read.filter(|_| words.usual).unwrap_or_else(lex), HashSet::default());
     // A localized library name that the file defines itself is an ordinary name. Definitions may
     // follow their use, so the second pass starts with the knowledge of the first one.
     let hidden: HashSet<_> = p.binds.iter().filter(|(_, n)| words.library(n).is_some()).cloned().collect();
     if !hidden.is_empty() {
-        (body, p) = run(hidden);
+        (body, p, comments) = run(lex(), hidden);
     }
     let Parser { mut diags, toks, layout, uses, binds, scopes, .. } = p;
     tidy(&mut diags);
@@ -203,7 +230,7 @@ pub(crate) fn parse_source(src: &str, file: FileId, opts: &ParseOptions, track: 
         module: Module { file, body },
         diags,
         tokens: toks,
-        comments: lexed.comments,
+        comments,
         layout,
         uses,
         binds,
@@ -303,21 +330,21 @@ pub(crate) struct Parser<'a> {
     /// Classes from the body of the class that was read last; they stand in front of it.
     inner: Vec<Stmt>,
     /// Names of all functions defined in the file.
-    defs: HashSet<Rc<str>>,
+    defs: HashSet<Name>,
     /// Parameters of the functions around the current statement.
-    params: Vec<Rc<str>>,
+    params: Vec<Name>,
     layout: Layout,
     scope: Vec<usize>,
     scopes: HashMap<usize, usize>,
-    binds: HashSet<(usize, Rc<str>)>,
+    binds: HashSet<(usize, Name)>,
     /// Localized library names that are ordinary names in a scope.
-    hidden: HashSet<(usize, Rc<str>)>,
+    hidden: HashSet<(usize, Name)>,
     track: bool,
     uses: Vec<Use>,
 }
 
 impl<'a> Parser<'a> {
-    fn new(src: &'a str, file: FileId, words: &'a Words, mut toks: Vec<Token>, mut diags: Vec<Diag>) -> Self {
+    fn new(src: &'a str, file: FileId, words: &'a Words, mut toks: Vec<Token>, mut diags: Vec<Diag>, wanted: Wanted) -> Self {
         let pairs = match_brackets(&mut toks, file, &mut diags);
         func_names(&mut toks, &pairs);
         let defs = toks
@@ -356,12 +383,12 @@ impl<'a> Parser<'a> {
             defs,
             inner: vec![],
             params: vec![],
-            layout: Layout { marks: vec![0; n], parent: vec![NONE; n], anchor: vec![NONE; n] },
+            layout: Layout::new(if wanted == Wanted::Layout { n } else { 0 }),
             scope: vec![MODULE_SCOPE],
-            scopes: HashMap::new(),
-            binds: HashSet::new(),
-            hidden: HashSet::new(),
-            track: false,
+            scopes: HashMap::default(),
+            binds: HashSet::default(),
+            hidden: HashSet::default(),
+            track: wanted == Wanted::Names,
             uses: vec![],
         }
     }
@@ -439,6 +466,17 @@ impl<'a> Parser<'a> {
     fn mark(&mut self, i: usize, flag: u16) {
         if let Some(m) = self.layout.marks.get_mut(i) {
             *m |= flag;
+        }
+    }
+    /// The statement or clause that begins with token `i` stands in the current block.
+    fn set_parent(&mut self, i: usize) {
+        if let Some(p) = self.layout.parent.get_mut(i) {
+            *p = self.opener;
+        }
+    }
+    fn set_anchor(&mut self, i: usize, anchor: usize) {
+        if let Some(a) = self.layout.anchor.get_mut(i) {
+            *a = anchor as u32;
         }
     }
 
@@ -576,7 +614,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Canonical spelling of a localized library name.
-    fn canonical(&self, name: &Rc<str>) -> Rc<str> {
+    fn canonical(&self, name: &Name) -> Name {
         match self.words.library(name) {
             Some(c) if !self.is_hidden(name) => c.clone(),
             _ => name.clone(),
@@ -592,7 +630,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Remembers that the current scope defines `name`.
-    fn bind(&mut self, name: &Rc<str>) {
+    fn bind(&mut self, name: &Name) {
         if self.track || self.words.library(name).is_some() {
             let scope = *self.scope.last().unwrap_or(&MODULE_SCOPE);
             self.binds.insert((scope, name.clone()));
@@ -715,7 +753,7 @@ impl<'a> Parser<'a> {
                         break;
                     }
                     if t.is(Op::Semi) {
-                        self.layout.parent[self.pos] = self.opener;
+                        self.set_parent(self.pos);
                     }
                 }
                 self.bump();
@@ -754,7 +792,7 @@ impl<'a> Parser<'a> {
             started = true;
             let s = self.pos;
             self.item_start = s;
-            self.layout.parent[s] = self.opener;
+            self.set_parent(s);
             let mut result = item(self);
             if result.is_ok() {
                 result = match self.end_item(s, commas) {
@@ -914,7 +952,7 @@ impl<'a> Parser<'a> {
 
     fn begin_block(&mut self, o: usize, at: usize) {
         self.mark(o, mark::BLOCK_OPEN);
-        self.layout.anchor[o] = at as u32;
+        self.set_anchor(o, at);
         self.opener = o as u32;
     }
 
@@ -925,7 +963,7 @@ impl<'a> Parser<'a> {
         if self.at(Op::RBrace) {
             let c = self.bump();
             self.mark(c, mark::BLOCK_CLOSE);
-            self.layout.anchor[c] = at as u32;
+            self.set_anchor(c, at);
             self.brace_end = self.pos;
         }
     }

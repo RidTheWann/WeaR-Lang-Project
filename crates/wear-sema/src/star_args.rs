@@ -43,7 +43,7 @@ fn has_star(f: &FuncDef) -> bool {
 fn inner(s: &Stmt) -> bool {
     match &s.kind {
         StmtKind::Func(f) => has_star(f),
-        _ => scan::child_blocks(s).into_iter().flatten().any(inner),
+        _ => scan::child_blocks(s).flatten().any(inner),
     }
 }
 
@@ -98,9 +98,9 @@ impl Uses<'_> {
             }
             let over = matches!(&s.kind, StmtKind::For { iter, .. } if self.is(iter));
             if !over {
-                scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e));
+                scan::stmt_exprs(s).for_each(|e| self.expr(e));
             }
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+            scan::child_blocks(s).for_each(|b| self.block(b));
         }
     }
 

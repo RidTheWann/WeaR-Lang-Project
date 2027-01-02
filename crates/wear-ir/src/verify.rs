@@ -6,7 +6,7 @@ use crate::dump::builtin_info;
 use crate::errors::Errors;
 use crate::hir::*;
 use crate::types::*;
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 
 /// Checks a whole program and returns every problem found (at most 50).
 pub fn verify(p: &Program) -> Result<(), Vec<String>> {
@@ -66,7 +66,7 @@ fn program(p: &Program, errors: &mut Vec<String>) {
         }
     }
     let nf = p.funcs.len() as u32;
-    let mut symbols: HashSet<&str> = HashSet::new();
+    let mut symbols: HashSet<&str> = HashSet::default();
     let all = p
         .classes
         .iter()

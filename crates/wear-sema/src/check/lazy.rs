@@ -22,8 +22,8 @@ fn lookups(s: &Stmt, me: &Name, key: &Name, out: &mut Vec<Name>) {
         }
         scan::each_child(e, &mut |x| of(x, me, key, out));
     }
-    scan::stmt_exprs(s).into_iter().for_each(|e| of(e, me, key, out));
-    scan::child_blocks(s).into_iter().flatten().for_each(|s| lookups(s, me, key, out));
+    scan::stmt_exprs(s).for_each(|e| of(e, me, key, out));
+    scan::child_blocks(s).flatten().for_each(|s| lookups(s, me, key, out));
 }
 
 impl<'a> Checker<'a> {

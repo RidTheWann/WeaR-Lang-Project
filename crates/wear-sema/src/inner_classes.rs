@@ -15,7 +15,7 @@ use crate::decls::Decls;
 use crate::decorate::{blocks_mut, rewrite, rewrite_expr};
 use crate::modules::Loaded;
 use crate::scan::Name;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -122,14 +122,14 @@ fn collect(b: &mut Block, out: &mut Classes) {
 }
 
 fn has_class(s: &Stmt) -> bool {
-    matches!(s.kind, StmtKind::Class(_) | StmtKind::Enum(_)) || crate::scan::child_blocks(s).into_iter().flatten().any(has_class)
+    matches!(s.kind, StmtKind::Class(_) | StmtKind::Enum(_)) || crate::scan::child_blocks(s).flatten().any(has_class)
 }
 
 impl Classes {
     /// The class `name` in the body of `class` or of one above it.
     fn find(&self, class: &str, name: &str) -> Option<Name> {
         let mut todo = vec![Name::from(class)];
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         while let Some(c) = todo.pop() {
             if let Some(n) = self.inner.get(&*format!("{c}.{name}")) {
                 return Some(n.clone());
@@ -145,7 +145,7 @@ impl Classes {
     fn replaced(&self, class: &Name, name: &str) -> Option<&Name> {
         let is_below = |c: &&Name| {
             let mut todo = vec![*c];
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             while let Some(c) = todo.pop() {
                 if seen.insert(c) {
                     todo.extend(self.bases.get(c).into_iter().flatten());

@@ -6,7 +6,7 @@
 //! nobody caught.
 
 use crate::walk::{walk_expr, walk_stmt, Visit};
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use wear_ir::*;
 use wear_syntax::source::{FileId, SourceMap, Span};
 
@@ -98,7 +98,7 @@ fn failing(p: &mut Program, std: &[bool]) -> Vec<bool> {
     let mut fails = vec![];
     let mut calls = vec![];
     for (i, f) in p.funcs.iter_mut().enumerate() {
-        let mut s = Scan { types: &p.types, fails: f.raises, calls: HashSet::new() };
+        let mut s = Scan { types: &p.types, fails: f.raises, calls: HashSet::default() };
         if std[i] {
             s.block(&mut f.body);
         }

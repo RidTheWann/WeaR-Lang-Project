@@ -102,7 +102,7 @@ fn first(e: &Expr) -> Option<Span> {
 }
 
 fn block_asks(b: &Block) -> bool {
-    b.iter().any(|s| scan::stmt_exprs(s).into_iter().any(asks) || scan::child_blocks(s).into_iter().any(block_asks))
+    b.iter().any(|s| scan::stmt_exprs(s).any(asks) || scan::child_blocks(s).any(block_asks))
 }
 
 /// Statements behind this one are reached.
@@ -111,7 +111,7 @@ fn goes_on(b: &Block) -> bool {
         b.iter().any(|s| match &s.kind {
             StmtKind::Break => true,
             StmtKind::While { .. } | StmtKind::For { .. } => false,
-            _ => scan::child_blocks(s).into_iter().any(leaves),
+            _ => scan::child_blocks(s).any(leaves),
         })
     }
     !b.iter().any(|s| match &s.kind {
@@ -129,7 +129,7 @@ fn goes_on(b: &Block) -> bool {
 fn returns(b: &Block, value: bool) -> bool {
     b.iter().any(|s| match &s.kind {
         StmtKind::Return(e) => e.as_ref().is_some_and(|e| !matches!(e.kind, ExprKind::None)) == value,
-        _ => scan::child_blocks(s).into_iter().any(|b| returns(b, value)),
+        _ => scan::child_blocks(s).any(|b| returns(b, value)),
     })
 }
 
@@ -219,8 +219,8 @@ fn may_be_none(b: &Block, n: &Name) -> bool {
                 StmtKind::Match { subject, .. } => out.0 |= is(subject),
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, is, out));
-            scan::child_blocks(s).into_iter().for_each(|b| block(b, is, out));
+            scan::stmt_exprs(s).for_each(|e| expr(e, is, out));
+            scan::child_blocks(s).for_each(|b| block(b, is, out));
         }
     }
     let mut out = (false, false);
@@ -294,7 +294,7 @@ impl Sends<'_> {
         let old = f.body.clone();
         let around = Around { body: &old, result };
         let mut body = vec![];
-        self.steps(old.clone(), &around, &mut body);
+        self.steps(old.to_vec(), &around, &mut body);
         if ends {
             body.push(self.finish(None, &around, span));
         }
@@ -341,7 +341,7 @@ impl Sends<'_> {
             name: ident(steps_name.clone(), span),
             params,
             ret: elem.map(|e| TypeExpr { span, kind: TypeExprKind::Name { path: vec![ident("iter", span)], args: vec![e] } }),
-            body,
+            body: body.into(),
             export: false,
             decorators: f.decorators.iter().filter(kept).cloned().collect(),
             doc: None,
@@ -359,7 +359,7 @@ impl Sends<'_> {
         let made = call(name("__Mail", span), vec![], at_start);
         let ty = (!mail.is_empty()).then(|| TypeExpr { span, kind: TypeExprKind::Name { path: vec![ident("__Mail", span)], args: mail } });
         let decl = StmtKind::Decl { kind: DeclKind::Var, target: name(MAIL, span), ty, value: Some(made) };
-        f.body = vec![stmt(decl, span)];
+        f.body = vec![stmt(decl, span)].into();
         if handles_exit(&old) {
             let yes = Expr { kind: ExprKind::Bool(true), span };
             f.body.push(stmt(StmtKind::Assign { targets: vec![attr(MAIL, &ident("exits", span), span)], value: yes }, span));
@@ -387,7 +387,7 @@ impl Sends<'_> {
                     );
                 }
             }
-            scan::child_blocks(s).into_iter().for_each(|b| self.only_out(b, en, id));
+            scan::child_blocks(s).for_each(|b| self.only_out(b, en, id));
         }
     }
 
@@ -663,11 +663,11 @@ impl Sends<'_> {
 fn handles_exit(b: &Block) -> bool {
     b.iter().any(|s| {
         let named = |t: &TypeExpr| matches!(&t.kind, TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "GeneratorExit"));
-        matches!(&s.kind, StmtKind::Try { handlers, .. } if handlers.iter().any(|h| h.types.iter().any(named))) || scan::child_blocks(s).into_iter().any(handles_exit)
+        matches!(&s.kind, StmtKind::Try { handlers, .. } if handlers.iter().any(|h| h.types.iter().any(named))) || scan::child_blocks(s).any(handles_exit)
     })
 }
 
 /// Functions or classes stand somewhere in the block.
 fn has_functions(b: &Block) -> bool {
-    b.iter().any(|s| matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || scan::child_blocks(s).into_iter().any(has_functions))
+    b.iter().any(|s| matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || scan::child_blocks(s).any(has_functions))
 }

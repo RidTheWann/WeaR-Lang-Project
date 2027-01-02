@@ -12,7 +12,7 @@ use crate::decorate::{call, name, param, rewrite};
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::{self, Name};
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -48,7 +48,7 @@ struct Pass<'a> {
 pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, diags: &mut Vec<Diag>) {
     for (library, alias, star) in [("struct", "struct.lib", FUNCTIONS), ("array", "array.lib", &["array"][..])] {
         let Some((lib, module, at)) = imported::find(ast, imports, library, star) else { continue };
-        let mut pass = Pass { lib, alias, known: HashMap::new(), diags: &mut *diags };
+        let mut pass = Pass { lib, alias, known: HashMap::default(), diags: &mut *diags };
         pass.collect(&ast.body);
         let mut f = |e: &mut Expr| if library == "struct" { pass.structs(e) } else { pass.arrays(e) };
         rewrite(&mut ast.body, &mut f);
@@ -131,7 +131,7 @@ impl Pass<'_> {
                 StmtKind::Func(f) => self.function(f),
                 _ => {}
             }
-            scan::child_blocks(s).into_iter().for_each(|b| self.collect(b));
+            scan::child_blocks(s).for_each(|b| self.collect(b));
         }
     }
 

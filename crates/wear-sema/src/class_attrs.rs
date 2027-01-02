@@ -6,7 +6,7 @@
 use crate::class_vars::{of_type, SET};
 use crate::modules::Loaded;
 use crate::scan::{child_blocks, each_child, mentions, pattern_names, stmt_exprs, sure_fields, target_names, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -259,7 +259,7 @@ impl ClassAttrs {
         others.into_iter().for_each(|n| {
             self.vars.insert(n, None);
         });
-        child_blocks(s).into_iter().for_each(|b| b.iter().for_each(|s| self.names(s)));
+        child_blocks(s).for_each(|b| b.iter().for_each(|s| self.names(s)));
     }
 
     /// The class an expression stands for. `class`: the one around it; `cls`: its name there.
@@ -293,8 +293,8 @@ impl ClassAttrs {
             StmtKind::For { target, .. } => self.target(target, class, cls),
             _ => {}
         }
-        stmt_exprs(s).into_iter().for_each(|e| self.expr(e, class, cls));
-        child_blocks(s).into_iter().for_each(|b| self.block(b, class, cls));
+        stmt_exprs(s).for_each(|e| self.expr(e, class, cls));
+        child_blocks(s).for_each(|b| self.block(b, class, cls));
     }
 
     fn method(&mut self, m: &FuncDef, class: Option<&Name>) {
@@ -343,7 +343,7 @@ impl ClassAttrs {
                         ExprKind::Name(n) if &**n == "self" => class.cloned(),
                         _ => self.class_of(&x.value, class, cls),
                     };
-                    self.asked.push((n.clone(), of, e.span));
+                    self.asked.push((Name::new(n), of, e.span));
                 }
                 (ExprKind::Name(f), _) => self.asks_any |= &**f == "hasattr",
                 _ => {}

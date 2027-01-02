@@ -1,12 +1,15 @@
 //! Loading of source files: imports, search paths, cycles, the embedded standard library.
 
 use crate::{decorate, Home, Loader, Options};
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::{Block, Expr, ExprKind, FieldDef, Ident, Import, Module, Stmt, StmtKind, TypeExpr, TypeExprKind};
 use wear_syntax::diag::Diag;
+use wear_syntax::lexer::Lexed;
+use wear_syntax::pack::Packed;
+use wear_syntax::scan::{Facts, EXITS};
 use wear_syntax::source::{FileId, SourceMap, Span};
-use wear_syntax::{parse_module, ParseOptions};
+use wear_syntax::{parse_read, ParseOptions};
 
 /// Index into [`Loaded::mods`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -17,108 +20,21 @@ pub const PRELUDE: ModId = ModId(0);
 /// The error behind an error: `raise A from b`.
 pub const CAUSE: &str = "__cause__";
 
-const STD: &[(&str, &str)] = &[
-    ("prelude", include_str!("../../../std/prelude.wr")),
-    ("_host", include_str!("../../../std/_host.wr")),
-    ("_pack", include_str!("../../../std/_pack.wr")),
-    ("_process", include_str!("../../../std/_process.wr")),
-    ("abc", include_str!("../../../std/abc.wr")),
-    ("argparse", include_str!("../../../std/argparse.wr")),
-    ("array", include_str!("../../../std/array.wr")),
-    ("asyncio", include_str!("../../../std/asyncio.wr")),
-    ("base64", include_str!("../../../std/base64.wr")),
-    ("binascii", include_str!("../../../std/binascii.wr")),
-    ("bisect", include_str!("../../../std/bisect.wr")),
-    ("calendar", include_str!("../../../std/calendar.wr")),
-    ("cmath", include_str!("../../../std/cmath.wr")),
-    ("collections", include_str!("../../../std/collections.wr")),
-    ("collections/abc", include_str!("../../../std/collections/abc.wr")),
-    ("colorsys", include_str!("../../../std/colorsys.wr")),
-    ("concurrent", include_str!("../../../std/concurrent.wr")),
-    ("concurrent/futures", include_str!("../../../std/concurrent/futures.wr")),
-    ("concurrent/futures/process", include_str!("../../../std/concurrent/futures/process.wr")),
-    ("configparser", include_str!("../../../std/configparser.wr")),
-    ("contextlib", include_str!("../../../std/contextlib.wr")),
-    ("copy", include_str!("../../../std/copy.wr")),
-    ("csv", include_str!("../../../std/csv.wr")),
-    ("dataclasses", include_str!("../../../std/dataclasses.wr")),
-    ("datetime", include_str!("../../../std/datetime.wr")),
-    ("decimal", include_str!("../../../std/decimal.wr")),
-    ("difflib", include_str!("../../../std/difflib.wr")),
-    ("encoding", include_str!("../../../std/encoding.wr")),
-    ("enum", include_str!("../../../std/enum.wr")),
-    ("errno", include_str!("../../../std/errno.wr")),
-    ("fnmatch", include_str!("../../../std/fnmatch.wr")),
-    ("fractions", include_str!("../../../std/fractions.wr")),
-    ("functools", include_str!("../../../std/functools.wr")),
-    ("game", include_str!("../../../std/game.wr")),
-    ("getopt", include_str!("../../../std/getopt.wr")),
-    ("getpass", include_str!("../../../std/getpass.wr")),
-    ("glob", include_str!("../../../std/glob.wr")),
-    ("gpu", include_str!("../../../std/gpu.wr")),
-    ("graphlib", include_str!("../../../std/graphlib.wr")),
-    ("hashlib", include_str!("../../../std/hashlib.wr")),
-    ("heapq", include_str!("../../../std/heapq.wr")),
-    ("hmac", include_str!("../../../std/hmac.wr")),
-    ("html", include_str!("../../../std/html.wr")),
-    ("http", include_str!("../../../std/http.wr")),
-    ("io", include_str!("../../../std/io.wr")),
-    ("ipaddress", include_str!("../../../std/ipaddress.wr")),
-    ("itertools", include_str!("../../../std/itertools.wr")),
-    ("json", include_str!("../../../std/json.wr")),
-    ("keyword", include_str!("../../../std/keyword.wr")),
-    ("logging", include_str!("../../../std/logging.wr")),
-    ("math", include_str!("../../../std/math.wr")),
-    ("multiprocessing", include_str!("../../../std/multiprocessing.wr")),
-    ("multiprocessing/connection", include_str!("../../../std/multiprocessing/connection.wr")),
-    ("multiprocessing/dummy", include_str!("../../../std/multiprocessing/dummy.wr")),
-    ("multiprocessing/pool", include_str!("../../../std/multiprocessing/pool.wr")),
-    ("operator", include_str!("../../../std/operator.wr")),
-    ("os", include_str!("../../../std/os.wr")),
-    ("os/path", include_str!("../../../std/os/path.wr")),
-    ("pathlib", include_str!("../../../std/pathlib.wr")),
-    ("platform", include_str!("../../../std/platform.wr")),
-    ("pprint", include_str!("../../../std/pprint.wr")),
-    ("queue", include_str!("../../../std/queue.wr")),
-    ("random", include_str!("../../../std/random.wr")),
-    ("re", include_str!("../../../std/re.wr")),
-    ("sched", include_str!("../../../std/sched.wr")),
-    ("secrets", include_str!("../../../std/secrets.wr")),
-    ("shlex", include_str!("../../../std/shlex.wr")),
-    ("shutil", include_str!("../../../std/shutil.wr")),
-    ("statistics", include_str!("../../../std/statistics.wr")),
-    ("string", include_str!("../../../std/string.wr")),
-    ("struct", include_str!("../../../std/struct.wr")),
-    ("subprocess", include_str!("../../../std/subprocess.wr")),
-    ("sys", include_str!("../../../std/sys.wr")),
-    ("tempfile", include_str!("../../../std/tempfile.wr")),
-    ("testing", include_str!("../../../std/testing.wr")),
-    ("text", include_str!("../../../std/text.wr")),
-    ("textwrap", include_str!("../../../std/textwrap.wr")),
-    ("threading", include_str!("../../../std/threading.wr")),
-    ("time", include_str!("../../../std/time.wr")),
-    ("timeit", include_str!("../../../std/timeit.wr")),
-    ("tomllib", include_str!("../../../std/tomllib.wr")),
-    ("traceback", include_str!("../../../std/traceback.wr")),
-    ("types", include_str!("../../../std/types.wr")),
-    ("typing", include_str!("../../../std/typing.wr")),
-    ("unittest", include_str!("../../../std/unittest.wr")),
-    ("urllib", include_str!("../../../std/urllib.wr")),
-    ("urllib/parse", include_str!("../../../std/urllib/parse.wr")),
-    ("uuid", include_str!("../../../std/uuid.wr")),
-    ("warnings", include_str!("../../../std/warnings.wr")),
-    ("web", include_str!("../../../std/web.wr")),
-    ("zlib", include_str!("../../../std/zlib.wr")),
-];
+// The standard library, `prelude` first. The build script has parsed it.
+include!(concat!(env!("OUT_DIR"), "/std.rs"));
 
 /// Names of the importable standard modules. The ones with a `_` are only for other modules.
 pub fn std_module_names() -> impl Iterator<Item = &'static str> {
-    STD.iter().map(|m| m.0).filter(|m| *m != "prelude" && !m.starts_with('_'))
+    STD.iter().map(|m| m.name).filter(|m| *m != "prelude" && !m.starts_with('_'))
 }
 
 /// Source text of a standard module, `os/path` for `os.path`; also of the `prelude`.
 pub fn std_source(name: &str) -> Option<&'static str> {
-    STD.iter().find(|m| m.0 == name).map(|m| m.1)
+    packed(name).map(|m| m.text)
+}
+
+fn packed(name: &str) -> Option<&'static Packed> {
+    STD.iter().find(|m| m.name == name)
 }
 
 pub struct Parsed {
@@ -126,6 +42,8 @@ pub struct Parsed {
     /// Last component of the module path, used in generated names.
     pub name: String,
     pub is_std: bool,
+    /// What is known about the code of a module of the library. There is no need to look at all its functions, then.
+    pub facts: Option<Facts>,
     /// It may contain `A | B`.
     pub unions: bool,
     /// Literals, lists and the like may hold values of several types, as `Json`. Set when the first try shows
@@ -141,9 +59,6 @@ fn has_word(text: &str, word: &str) -> bool {
     let inside = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     text.match_indices(word).any(|(i, _)| !inside(text[..i].chars().next_back()) && !inside(text[i + word.len()..].chars().next()))
 }
-
-/// Errors that `except Exception` does not catch.
-pub const EXITS: [&str; 4] = ["SystemExit", "KeyboardInterrupt", "CancelledError", "GeneratorExit"];
 
 pub struct Loaded {
     /// Every module after the modules it imports; the prelude comes first.
@@ -187,6 +102,7 @@ pub struct Loaded {
 pub fn load(
     map: &mut SourceMap,
     main: FileId,
+    read: Option<Lexed>,
     loader: &dyn Loader,
     options: &Options,
     keep_names: bool,
@@ -195,11 +111,12 @@ pub fn load(
 ) -> Loaded {
     let mut l = ModuleLoader {
         map,
+        read,
         loader,
         options,
         keep_names,
         diags,
-        done: HashMap::new(),
+        done: HashMap::default(),
         stack: vec![],
         entry: None,
         root: String::new(),
@@ -209,7 +126,7 @@ pub fn load(
     l.std_module("prelude");
     let path = loader.tidy(normalize(&l.map.file(main).path));
     l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
-    let main = l.module(main, path, false);
+    let main = l.module(main, path);
     l.out.main = main;
     if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && ["cache_info", "cache_clear", "cache_parameters"].iter().any(|n| f.text.contains(n))) {
         l.out.mods.iter_mut().filter(|m| !m.is_std).for_each(|m| decorate::count_all(&mut m.ast.body));
@@ -235,8 +152,8 @@ impl Loaded {
     fn empty() -> Loaded {
         Loaded {
             mods: vec![],
-            imports: HashMap::new(),
-            parents: HashMap::new(),
+            imports: HashMap::default(),
+            parents: HashMap::default(),
             parts: vec![],
             drops_names: false,
             misses_names: false,
@@ -247,8 +164,8 @@ impl Loaded {
             redirects: false,
             reflects: false,
             unpacks: false,
-            classes: HashMap::new(),
-            class_sets: HashMap::new(),
+            classes: HashMap::default(),
+            class_sets: HashMap::default(),
             exits: vec![],
             implied: Default::default(),
             nothing: Default::default(),
@@ -277,11 +194,12 @@ pub fn mix(l: &mut Loaded, which: &[ModId], map: &mut SourceMap, loader: &dyn Lo
     }
     let mut own = ModuleLoader {
         map,
+        read: None,
         loader,
         options,
         keep_names: false,
         diags,
-        done: HashMap::new(),
+        done: HashMap::default(),
         stack: vec![],
         entry: None,
         root: String::new(),
@@ -303,6 +221,8 @@ pub fn mix(l: &mut Loaded, which: &[ModId], map: &mut SourceMap, loader: &dyn Lo
 struct ModuleLoader<'a> {
     hooks: Vec<crate::attr_hooks::Hook>,
     map: &'a mut SourceMap,
+    /// The words of the main file, if somebody has read them already.
+    read: Option<Lexed>,
     loader: &'a dyn Loader,
     options: &'a Options,
     keep_names: bool,
@@ -323,24 +243,66 @@ impl ModuleLoader<'_> {
         if let Some(&m) = self.done.get(&key) {
             return Some(m);
         }
-        let text = STD.iter().find(|m| m.0 == name)?.1;
-        let file = self.map.add(key.clone(), text);
-        let id = self.module(file, key, true);
+        let packed = packed(name)?;
+        let file = self.map.add_static(key.clone(), packed.text);
+        let (mut facts, mut body): (Facts, Block) = packed.read(file);
+        if name != "prelude" {
+            self.exits(facts.exits.iter().map(|i| EXITS[*i]));
+        }
+        self.stack.push(key.clone());
+        for s in &body {
+            if let StmtKind::Import(import) = &s.kind {
+                if let Some(m) = self.import(import, s.span, &key, true) {
+                    self.out.imports.insert(s.span, m);
+                }
+            }
+        }
+        self.stack.pop();
+        if crate::typing::is_imported(&body) {
+            crate::typing::run(&mut body, &self.out.mods, &self.out.imports, true, &mut self.out.classes);
+            facts = Facts::of(&body, packed.text);
+        }
+        let short = name.rsplit('/').next().unwrap_or(name).to_string();
+        let id = self.add(Parsed {
+            ast: Module { file, body },
+            name: short,
+            is_std: true,
+            facts: Some(facts),
+            unions: false,
+            mixes: false,
+            says_mixed: false,
+            inner_uses: vec![],
+        });
+        self.done.insert(key, id);
         if name != "prelude" {
             self.out.std_modules.push(name.to_string());
         }
         Some(id)
     }
 
-    fn module(&mut self, file: FileId, path: String, is_std: bool) -> ModId {
+    fn add(&mut self, m: Parsed) -> ModId {
+        self.out.mods.push(m);
+        ModId(self.out.mods.len() as u32 - 1)
+    }
+
+    /// A module names some of [`EXITS`].
+    fn exits(&mut self, names: impl Iterator<Item = &'static str>) {
+        for n in names {
+            if !self.out.exits.contains(&n) {
+                self.out.exits.push(n);
+            }
+        }
+    }
+
+    fn module(&mut self, file: FileId, path: String) -> ModId {
         self.stack.push(path.clone());
         // Options are for the files of the program: who wrote a package does not know them.
-        let is_package = !is_std && self.stack.len() > 1 && matches!(self.loader.home(&path), Home::Package(_));
+        let is_package = self.stack.len() > 1 && matches!(self.loader.home(&path), Home::Package(_));
         let options = ParseOptions {
-            keep_names: self.keep_names && !is_std,
-            dialect: if is_std || is_package { None } else { self.options.dialect.clone() },
+            keep_names: self.keep_names,
+            dialect: if is_package { None } else { self.options.dialect.clone() },
         };
-        let (mut ast, diags) = parse_module(self.map, file, &options);
+        let (mut ast, diags) = parse_read(self.map, file, &options, self.read.take());
         if is_package {
             // Only the program itself decides what the host sees of it.
             for s in &mut ast.body {
@@ -351,63 +313,59 @@ impl ModuleLoader<'_> {
                 }
             }
         }
-        let mut inner_uses = vec![];
-        if !is_std {
-            if ast.body.iter().any(|s| matches!(&s.kind, StmtKind::Class(c) if !c.decorators.is_empty())) {
-                crate::added_methods::module(&mut ast.body);
-            }
-            inner_uses = crate::inner_classes::module(&mut ast.body, self.diags);
-            if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
-                crate::sends::module(&mut ast.body, self.diags);
-            }
-            if ["= lambda", "=lambda"].iter().any(|w| self.map.file(file).text.contains(w)) {
-                crate::named_lambdas::module(&mut ast.body);
-            }
-            if self.map.file(file).text.contains('*') {
-                crate::star_lambdas::module(&mut ast.body);
-            }
-            if ["(dict", "(list", "(Dict", "(List", "(kamus", "(daftar"].iter().any(|w| self.map.file(file).text.contains(w)) {
-                crate::containers::module(&mut ast.body);
-            }
-            if ["except", "isinstance", "tangkap", "issubclass", "type("].iter().any(|w| self.map.file(file).text.contains(w)) {
-                crate::kinds::module(&mut ast.body);
-            }
-            if self.map.file(file).text.contains("map(") && !crate::kinds::defines(&ast.body, "map") {
-                crate::star_args::map_rows(&mut ast.body);
-            }
-            if [".format,", ".format)", ".format\n", ".format\r"].iter().any(|w| self.map.file(file).text.contains(w)) {
-                crate::star_args::formats(&mut ast.body);
-            }
-            if self.map.file(file).text.contains("next(") {
-                crate::kept_steps::module(&mut ast.body);
-            }
-            crate::lasting::module(&mut ast.body);
-            crate::typing::open_checks(&mut ast.body);
-            crate::annotations::aliases(&mut ast.body);
-            crate::branch_defs::variables_first(&mut ast.body);
-            crate::branch_defs::module(&mut ast.body);
-            crate::outlive::module(&mut ast.body);
-            crate::rebind::own_variables(&mut ast.body, self.diags);
-            crate::nested::module(&mut ast.body);
-            crate::class_bodies::lambda_methods(&mut ast.body);
-            crate::func_attrs::module(&mut ast.body);
-            crate::regex::module(&mut ast.body);
+        if ast.body.iter().any(|s| matches!(&s.kind, StmtKind::Class(c) if !c.decorators.is_empty())) {
+            crate::added_methods::module(&mut ast.body);
         }
+        let inner_uses = crate::inner_classes::module(&mut ast.body, self.diags);
+        if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
+            crate::sends::module(&mut ast.body, self.diags);
+        }
+        if ["= lambda", "=lambda"].iter().any(|w| self.map.file(file).text.contains(w)) {
+            crate::named_lambdas::module(&mut ast.body);
+        }
+        if self.map.file(file).text.contains('*') {
+            crate::star_lambdas::module(&mut ast.body);
+        }
+        if ["(dict", "(list", "(Dict", "(List", "(kamus", "(daftar"].iter().any(|w| self.map.file(file).text.contains(w)) {
+            crate::containers::module(&mut ast.body);
+        }
+        if ["except", "isinstance", "tangkap", "issubclass", "type("].iter().any(|w| self.map.file(file).text.contains(w)) {
+            crate::kinds::module(&mut ast.body);
+        }
+        if self.map.file(file).text.contains("map(") && !crate::kinds::defines(&ast.body, "map") {
+            crate::star_args::map_rows(&mut ast.body);
+        }
+        if [".format,", ".format)", ".format\n", ".format\r"].iter().any(|w| self.map.file(file).text.contains(w)) {
+            crate::star_args::formats(&mut ast.body);
+        }
+        if self.map.file(file).text.contains("next(") {
+            crate::kept_steps::module(&mut ast.body);
+        }
+        crate::lasting::module(&mut ast.body);
+        crate::typing::open_checks(&mut ast.body);
+        crate::annotations::aliases(&mut ast.body);
+        crate::branch_defs::variables_first(&mut ast.body);
+        crate::branch_defs::module(&mut ast.body);
+        crate::outlive::module(&mut ast.body);
+        crate::rebind::own_variables(&mut ast.body, self.diags);
+        crate::nested::module(&mut ast.body);
+        crate::class_bodies::lambda_methods(&mut ast.body);
+        crate::func_attrs::module(&mut ast.body);
+        crate::regex::module(&mut ast.body);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
         let text = &self.map.file(file).text;
-        self.out.says_exception |= !is_std && has_word(text, "Exception");
-        let here = EXITS.into_iter().filter(|e| path != "<std>/prelude.wr" && text.contains(e));
-        let more: Vec<_> = here.filter(|e| !self.out.exits.contains(e)).collect();
-        self.out.exits.extend(more);
+        self.out.says_exception |= has_word(text, "Exception");
+        let exits = EXITS.map(|e| text.contains(e));
+        self.exits(EXITS.into_iter().zip(exits).filter(|e| e.1).map(|e| e.0));
         self.diags.extend(diags);
         for s in &ast.body {
             if let StmtKind::Import(import) = &s.kind {
-                if self.stack.len() == 1 && !is_std {
+                if self.stack.len() == 1 {
                     self.entry = None;
                 }
-                if let Some(m) = self.import(import, s.span, &path, is_std) {
+                if let Some(m) = self.import(import, s.span, &path, false) {
                     self.out.imports.insert(s.span, m);
-                    if let (Import::Module { path, alias: None }, false) = (import, is_std) {
+                    if let Import::Module { path, alias: None } = import {
                         if let Some(p) = path.first().filter(|p| path.len() > 1 && std_source(&p.name).is_some()) {
                             self.std_module(&p.name).map(|p| self.out.parents.insert(s.span, p));
                         }
@@ -416,24 +374,22 @@ impl ModuleLoader<'_> {
             }
         }
         self.stack.pop();
-        self.out.drops_names |= !is_std && !self.keep_names && [", **", ",**"].iter().any(|s| self.map.file(file).text.contains(s));
-        let has = |words: &[&str]| !is_std && words.iter().any(|w| self.map.file(file).text.contains(w));
+        self.out.drops_names |= !self.keep_names && [", **", ",**"].iter().any(|s| self.map.file(file).text.contains(s));
+        let has = |words: &[&str]| words.iter().any(|w| self.map.file(file).text.contains(w));
         if has(&["__gt__", "__le__", "__ge__"]) {
             decorate::order(&mut ast.body);
         }
         if has(&["NotImplemented"]) {
             crate::refusal::run(&mut ast.body);
         }
-        if !is_std {
-            decorate::class_bodies(&mut ast.body);
-            crate::class_bodies::once(&mut ast.body);
-        }
+        decorate::class_bodies(&mut ast.body);
+        crate::class_bodies::once(&mut ast.body);
         if has(&["singledispatch", "update_wrapper"]) {
             crate::dispatch::run(&mut ast, &self.out.imports, self.diags);
         }
-        let says_mixed = crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, is_std, &mut self.out.classes);
+        let says_mixed = crate::typing::run(&mut ast.body, &self.out.mods, &self.out.imports, false, &mut self.out.classes);
         self.out.unpacks |= has(&["asdict", "fields", "is_dataclass"]);
-        let reflects = !is_std && has(&crate::open_attrs::WORDS);
+        let reflects = has(&crate::open_attrs::WORDS);
         if reflects {
             self.out.reflects |= crate::open_attrs::module(&mut ast.body, self.diags);
         }
@@ -470,25 +426,20 @@ impl ModuleLoader<'_> {
         if has(&["getattr", "setattr", "hasattr"]) {
             crate::reflect::module(&mut ast.body);
         }
-        if !is_std {
-            decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
-        }
-        let replaced = !is_std && crate::replaced::module(&mut ast.body);
+        decorate::second_names(&self.out.mods, &mut ast.body, &mut self.out.imports);
+        let replaced = crate::replaced::module(&mut ast.body);
         // The parser marks the empty methods of a `Protocol` with `@abstractmethod`.
         if argparse || replaced || has(&["@", "update_wrapper", "cache", "Protocol", "Enum", "Flag", "NamedTuple", "namedtuple", "__exit__", "__aexit__", "partial", "multiprocessing", "concurrent"]) {
             let (drops, misses) = decorate::run(&mut self.out.mods, &mut ast, &mut self.out.imports, self.keep_names, self.diags);
             self.out.drops_names |= drops;
             self.out.misses_names |= misses;
         }
-        if !is_std {
-            crate::star_args::block(&mut ast.body);
-        }
+        crate::star_args::block(&mut ast.body);
         let unions = has(&["Union", "|"]);
         self.out.redirects |= has(&["redirect_stdout"]) || has(&["sys.stdout"]) && decorate::replaced_stdout(&mut ast.body);
         let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
-        self.out.mods.push(Parsed { ast, name, is_std, unions, mixes: false, says_mixed, inner_uses });
-        let id = ModId(self.out.mods.len() as u32 - 1);
+        let id = self.add(Parsed { ast, name, is_std: false, facts: None, unions, mixes: false, says_mixed, inner_uses });
         self.hooks.extend(hooks.into_iter().map(|h| h.of(id)));
         self.done.insert(path, id);
         id
@@ -628,7 +579,7 @@ impl ModuleLoader<'_> {
             }
             if let Some(text) = self.loader.load(path) {
                 let file = self.map.add(path.clone(), text);
-                let m = self.module(file, path.clone(), false);
+                let m = self.module(file, path.clone());
                 if !matches!(import, Import::File { .. }) {
                     // As in Python: `colors.codes`, not `codes`. The folder of `mod.wr` may be called `wear-colors`.
                     self.out.mods[m.0 as usize].name = shown.to_string();
@@ -711,7 +662,20 @@ pub fn imports_std(l: &Loaded, b: &Block, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_inside, normalize};
+    use super::*;
+
+    #[test]
+    fn library_is_as_the_parser_reads_it() {
+        for m in &STD {
+            let mut map = SourceMap::new();
+            let file = map.add_static(m.name, m.text);
+            let (module, diags) = wear_syntax::parse_module(&map, file, &ParseOptions::default());
+            assert!(diags.is_empty(), "{} has mistakes", m.name);
+            let (facts, body): (Facts, Block) = m.read(file);
+            assert!(format!("{body:?}") == format!("{:?}", module.body), "{} is not the same", m.name);
+            assert_eq!(format!("{facts:?}"), format!("{:?}", Facts::of(&module.body, m.text)), "{}", m.name);
+        }
+    }
 
     #[test]
     fn inside_a_folder() {

@@ -374,8 +374,8 @@ impl Parser<'_> {
         } else if self.brace_end != self.pos {
             self.clause_on_same_line();
         }
-        self.layout.parent[self.pos] = self.opener;
-        self.layout.anchor[self.pos] = start as u32;
+        self.set_parent(self.pos);
+        self.set_anchor(self.pos, start);
         true
     }
 
@@ -743,7 +743,7 @@ impl Parser<'_> {
                 continue;
             }
             let span = value.span;
-            let name = |what: &str| Rc::<str>::from(format!("__{what}{number}_{n}"));
+            let name = |what: &str| Name::from(format!("__{what}{number}_{n}"));
             let var = |what: &str| Expr { kind: ExprKind::Name(name(what)), span };
             let st = |kind: StmtKind| Stmt { kind, span };
             let call = |obj: Expr, method: &str, args: Vec<Expr>| {
@@ -1303,9 +1303,9 @@ impl Parser<'_> {
         const GENERIC: [&str; 12] =
             ["list", "dict", "set", "tuple", "frozenset", "List", "Dict", "Set", "Tuple", "FrozenSet", "Optional", "Callable"];
         // `Baris = kamus[teks, bulat]`
-        let english = |n: &Rc<str>| {
+        let english = |n: &Name| {
             let id = || dialect::find("id").and_then(|d| d.library_canonical(n));
-            self.words.library(n).cloned().or_else(|| id().map(Rc::from)).unwrap_or_else(|| n.clone())
+            self.words.library(n).copied().or_else(|| id().map(Name::new)).unwrap_or(*n)
         };
         let Some(name) = self.tok().name() else { return false };
         if self.ctx.len() != 1 || self.in_func {
@@ -1318,7 +1318,7 @@ impl Parser<'_> {
             return false;
         }
         let ends = |i: usize| self.toks[i].is_eof() || self.toks[i].first || self.toks[i].is(Op::Semi);
-        let given = |n: &Rc<str>| self.toks.windows(2).filter(|w| w[0].first && w[1].is(Op::Eq) && w[0].name() == Some(n)).count();
+        let given = |n: &Name| self.toks.windows(2).filter(|w| w[0].first && w[1].is(Op::Eq) && w[0].name() == Some(n)).count();
         let at = self.pos + 2;
         let Some(head) = self.ahead(2).name().filter(|_| given(name) == 1) else { return false };
         let word = english(head);

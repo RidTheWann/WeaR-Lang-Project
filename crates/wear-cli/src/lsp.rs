@@ -289,7 +289,6 @@ impl Server {
         let overlay = self.overlay();
         for (uri, doc) in self.docs.iter_mut().filter(|(_, d)| d.dirty) {
             doc.dirty = false;
-            front::note_language(&doc.text);
             let target = self.target.unwrap_or_else(|| guess_target(&doc.text));
             let loader = DiskLoader { overlay: overlay.clone(), ..Default::default() };
             let dialect = self.dialect.as_deref();
@@ -593,7 +592,7 @@ fn description(world: &World, f: &Found) -> String {
         _ => &None,
     };
     if let Some(doc) = doc {
-        return doc.clone();
+        return doc.to_string();
     }
     let text = &world.file(f.file).text;
     let line = text[..f.decl.at.lo as usize].matches('\n').count();

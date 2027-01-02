@@ -1,6 +1,6 @@
 //! Interned types.
 
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 
 /// Index into [`TypeTable`]. Equal ids mean equal types.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -113,7 +113,7 @@ impl TypeTable {
     pub const STR: TypeId = TypeId(4);
 
     pub fn new() -> Self {
-        let mut t = TypeTable { types: vec![], ids: HashMap::new() };
+        let mut t = TypeTable { types: vec![], ids: HashMap::default() };
         assert_eq!(t.intern(Type::Unit), Self::UNIT);
         assert_eq!(t.intern(Type::Bool), Self::BOOL);
         assert_eq!(t.intern(Type::Int(IntKind::I64)), Self::INT);

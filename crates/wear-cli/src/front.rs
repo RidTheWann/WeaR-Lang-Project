@@ -11,6 +11,7 @@ use wear_ir::Program;
 use wear_sema::{Home, Loader, Options, Target};
 use wear_syntax::diag::{Diag, Severity};
 use wear_syntax::ast::Module;
+use wear_syntax::lexer::Lexed;
 use wear_syntax::source::{FileId, SourceMap, Span};
 use wear_syntax::ParseOptions;
 
@@ -147,13 +148,30 @@ pub fn is_strict() -> bool {
     STRICT.load(Ordering::Relaxed)
 }
 
-/// Compiles `text`, the contents of `path`, up to the typed IR.
-pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, mut loader: DiskLoader) -> Unit {
-    loader.main = path.to_path_buf();
+/// Compiles `text`, the contents of `path`, up to the typed IR. Messages are in the language of the text from now on, if
+/// the user has not chosen one.
+pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, loader: DiskLoader) -> Unit {
+    // The map drops a byte order mark. A `#lang` line behind one does not count for the language of messages.
+    let marked = text.starts_with('\u{feff}').then(|| wear_syntax::dialect::detect(&text));
     let mut map = SourceMap::new();
     let main = map.add(path.to_string_lossy(), text);
+    let (lang, read) = map.language(main);
+    ui::set_source_lang(marked.unwrap_or(lang));
+    compile((map, main, read), path, target, dialect, loader)
+}
+
+/// The same for a part of a session: the language of the messages stays as it is.
+pub fn analyse_entry(path: &Path, text: String, target: Target, dialect: Option<&str>, loader: DiskLoader) -> Unit {
+    let mut map = SourceMap::new();
+    let main = map.add(path.to_string_lossy(), text);
+    compile((map, main, None), path, target, dialect, loader)
+}
+
+fn compile(source: (SourceMap, FileId, Option<Lexed>), path: &Path, target: Target, dialect: Option<&str>, mut loader: DiskLoader) -> Unit {
+    let (mut map, main, read) = source;
+    loader.main = path.to_path_buf();
     let options = Options { target, dialect: dialect.map(String::from), strict: STRICT.load(Ordering::Relaxed) };
-    let mut result = wear_sema::compile(&mut map, main, &loader, &options);
+    let mut result = wear_sema::compile_read(&mut map, main, read, &loader, &options);
     // Nobody can repair the code of an installed package here.
     let (Ok(wear_sema::Output { warnings: diags, .. }) | Err(diags)) = &mut result;
     diags.retain(|d| d.is_error() || !loader.is_foreign(&map, d.span.file, main));
@@ -210,7 +228,6 @@ pub fn compile_file(path: &Path, target: Target, dialect: Option<&str>) -> Resul
         ui::error(&message);
         EXIT_COMPILE_ERROR
     })?;
-    note_language(&text);
     let unit = analyse(path, text, target, dialect, DiskLoader::default());
     ui::err(&render_all(&unit.map, &unit.diags, ui::stderr_color()));
     Ok(unit)

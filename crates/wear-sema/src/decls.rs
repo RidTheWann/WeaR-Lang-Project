@@ -9,7 +9,7 @@ use crate::linear::Link;
 use crate::modules::{imports_std, Loaded, ModId, Parsed, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_ir::IntKind;
 use wear_syntax::ast::*;
@@ -268,7 +268,7 @@ pub fn has_mark(def: &FuncDef, mark: &str) -> bool {
 pub fn called_mark(def: &FuncDef) -> Option<Name> {
     def.decorators.iter().find_map(|d| match &d.expr.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(n) if &**n == "called") => match args.first().map(|a| &a.value.kind) {
-            Some(ExprKind::Str(s)) => Some(s.clone()),
+            Some(ExprKind::Str(s)) => Some(Name::new(s)),
             _ => None,
         },
         _ => None,
@@ -454,12 +454,12 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
             aliases: vec![],
             externs: vec![],
             extends: vec![],
-            extend_methods: HashMap::new(),
+            extend_methods: HashMap::default(),
             globals: vec![],
             scopes: vec![],
             error_class: None,
             json: vec![],
-            cls_names: HashSet::new(),
+            cls_names: HashSet::default(),
             iter_class: None,
             coro_class: None,
             async_iter_class: None,
@@ -515,21 +515,26 @@ impl<'a> Collector<'a, '_> {
         let is_std = parsed.is_std;
         let body = &parsed.ast.body;
         // Imports first: the module's own definitions win over imported names.
-        let mut scope: HashMap<Name, Entry> = HashMap::new();
+        let mut scope: HashMap<Name, Entry> = HashMap::default();
         for s in body {
             if let StmtKind::Import(i) = &s.kind {
                 self.import(i, s.span, &mut scope);
             }
         }
-        let mut own: HashMap<Name, Entry> = HashMap::new();
-        let mut spans: HashMap<Name, Span> = HashMap::new();
+        let mut own: HashMap<Name, Entry> = HashMap::default();
+        let mut spans: HashMap<Name, Span> = HashMap::default();
         for s in body {
             self.item(m, is_std, s, &mut own, &mut spans);
         }
         let assigned = scan::plain_locals(body, &[], true);
         let mut names: Vec<(Name, Span)> = assigned.into_iter().collect();
-        let mut in_funcs = vec![];
-        scan::declared_globals(body, &mut in_funcs);
+        let (mut in_funcs, in_lambdas) = match &parsed.facts {
+            Some(f) => (f.globals.clone(), f.lambda_writes.clone()),
+            None => (vec![], scan::lambda_writes(body).into_iter().collect()),
+        };
+        if parsed.facts.is_none() {
+            scan::declared_globals(body, &mut in_funcs);
+        }
         for i in &in_funcs {
             // `global x` may refer to a variable imported from a v1 style file import.
             let imported = scope.get(&i.name).is_some_and(|e| e.var.is_some());
@@ -579,7 +584,7 @@ impl<'a> Collector<'a, '_> {
                 self.d.globals[g.ix()].assigned_in_funcs = true;
             }
         }
-        for n in scan::lambda_writes(body) {
+        for n in in_lambdas {
             if let Some(g) = own.get(&n).and_then(|e| e.var) {
                 self.d.globals[g.ix()].assigned_in_funcs = true;
             }
@@ -759,7 +764,7 @@ impl<'a> Collector<'a, '_> {
             StmtKind::Extend(e) => {
                 let id = ExtendId(self.d.extends.len() as u32);
                 self.d.extends.push(ExtendDecl { module: m, ty: &e.ty });
-                let mut seen: HashMap<Name, Span> = HashMap::new();
+                let mut seen: HashMap<Name, Span> = HashMap::default();
                 for f in &e.methods {
                     if !is_std {
                         if let Some(first) = seen.insert(f.name.name.clone(), f.name.span) {
@@ -805,7 +810,7 @@ impl<'a> Collector<'a, '_> {
             );
             is_static = true;
         }
-        let mut seen: HashMap<Name, Span> = HashMap::new();
+        let mut seen: HashMap<Name, Span> = HashMap::default();
         for p in &def.params {
             if let Some(first) = seen.insert(p.name.name.clone(), p.name.span) {
                 self.diags.push(dup(&p.name.name, ("parameter", "parameter"), p.name.span, first));
@@ -911,8 +916,8 @@ impl<'a> Collector<'a, '_> {
             fields,
             defaults: vec![],
             consts,
-            methods: HashMap::new(),
-            implied: HashMap::new(),
+            methods: HashMap::default(),
+            implied: HashMap::default(),
             method_list: vec![],
             variants: &[],
             children: vec![],
@@ -937,7 +942,7 @@ impl<'a> Collector<'a, '_> {
 
     fn enumeration(&mut self, m: ModId, is_std: bool, e: &'a EnumDef) -> DeclId {
         let id = DeclId(self.d.types.len() as u32);
-        let mut seen: HashMap<Name, Span> = HashMap::new();
+        let mut seen: HashMap<Name, Span> = HashMap::default();
         for v in &e.variants {
             if let Some(first) = seen.insert(v.name.name.clone(), v.name.span) {
                 self.diags.push(dup(&v.name.name, ("variant", "varian"), v.name.span, first));
@@ -959,8 +964,8 @@ impl<'a> Collector<'a, '_> {
             fields: vec![],
             defaults: vec![],
             consts: vec![],
-            methods: HashMap::new(),
-            implied: HashMap::new(),
+            methods: HashMap::default(),
+            implied: HashMap::default(),
             method_list: vec![],
             variants: &e.variants,
             children: vec![],
@@ -1040,7 +1045,7 @@ impl<'a> Collector<'a, '_> {
         let mut ids: Vec<usize> = (0..self.d.types.len()).filter(|&i| self.d.types[i].module == m).collect();
         // Direct bases of this module by position, to name the first class of a cycle.
         let written = |t: &TypeDecl<'a>| -> Vec<&'a TypeExpr> { t.base.into_iter().chain(t.more).collect() };
-        let mut direct: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut direct: HashMap<usize, Vec<usize>> = HashMap::default();
         for &i in &ids {
             for b in written(&self.d.types[i]) {
                 if let TypeExprKind::Name { path, .. } = &b.kind {
@@ -1055,7 +1060,7 @@ impl<'a> Collector<'a, '_> {
             self.d.types[i].direct = found;
         }
         // A class comes after those it inherits from.
-        let mut done: HashSet<usize> = HashSet::new();
+        let mut done: HashSet<usize> = HashSet::default();
         let mut todo: Vec<(usize, bool)> = ids.iter().rev().map(|i| (*i, false)).collect();
         while let Some((i, ready)) = todo.pop() {
             if done.contains(&i) {

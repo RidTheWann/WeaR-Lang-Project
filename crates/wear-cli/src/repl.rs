@@ -259,7 +259,7 @@ impl Session {
         let (mut before, mut entry) = (before.to_string(), entry.to_string());
         loop {
             let text = format!("{before}{}{entry}", marker_code());
-            let unit = front::analyse(Path::new("<repl>"), text, target, self.opts.dialect.as_deref(), DiskLoader::default());
+            let unit = front::analyse_entry(Path::new("<repl>"), text, target, self.opts.dialect.as_deref(), DiskLoader::default());
             match with_types(&before, &entry, &unit.diags) {
                 // There is no place for a type in `a, b = none, none` or behind another one.
                 Some(typed) if self.parses(&typed.0) && self.parses(&typed.1) => (before, entry) = typed,

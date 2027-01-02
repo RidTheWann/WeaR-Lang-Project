@@ -6,7 +6,7 @@ use crate::decls::*;
 use crate::modules::Loaded;
 use crate::scan::{self, Name};
 use crate::ty::DeclId;
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
@@ -103,7 +103,7 @@ fn assigned<'a>(b: &'a Block, out: &mut Vec<(Name, Span, Option<&'a TypeExpr>)>)
         for s in b {
             match &s.kind {
                 StmtKind::Func(f) if f.params.iter().all(|p| &*p.name.name != "self") => assigned(&f.body, out),
-                _ => scan::child_blocks(s).into_iter().for_each(|b| inner(b, out)),
+                _ => scan::child_blocks(s).for_each(|b| inner(b, out)),
             }
         }
     }
@@ -141,12 +141,12 @@ fn all_read(l: &Loaded) -> HashSet<Name> {
                 }
                 StmtKind::Func(f) => block(&f.body, out),
                 StmtKind::Class(c) => c.methods.iter().for_each(|m| block(&m.body, out)),
-                _ => scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, out)),
+                _ => scan::stmt_exprs(s).for_each(|e| expr(e, out)),
             }
-            scan::child_blocks(s).into_iter().for_each(|b| block(b, out));
+            scan::child_blocks(s).for_each(|b| block(b, out));
         }
     }
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     l.mods.iter().filter(|m| !m.is_std).for_each(|m| block(&m.ast.body, &mut out));
     out
 }

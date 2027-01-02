@@ -746,7 +746,7 @@ impl<'a> Checker<'a> {
                 ast::StmtKind::Decl { target, value: None, .. } => target.span == at,
                 ast::StmtKind::Func(f) => search(&f.body, at),
                 ast::StmtKind::Class(c) => c.methods.iter().any(|m| search(&m.body, at)),
-                _ => scan::child_blocks(s).into_iter().any(|b| search(b, at)),
+                _ => scan::child_blocks(s).any(|b| search(b, at)),
             })
         }
         search(&self.loaded.mods[self.cxr().env.module.0 as usize].ast.body, at)

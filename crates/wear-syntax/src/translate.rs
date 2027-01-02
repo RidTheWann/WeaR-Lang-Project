@@ -8,7 +8,7 @@ use crate::ast::Module;
 use crate::diag::Diag;
 use crate::dialect::{self, Dialect};
 use crate::lexer;
-use crate::parser::{parse_source, ParseOptions, Parsed, Use, UseKind};
+use crate::parser::{parse_source, ParseOptions, Parsed, Use, UseKind, Wanted};
 use crate::source::{FileId, Span};
 use crate::token::{FTok, Kw, Spec, Tok, Token};
 
@@ -28,7 +28,7 @@ pub fn translate(text: &str, from: Option<&str>, to: &str) -> Result<String, Vec
     // The names of the default dialects need no option.
     let from = from.filter(|f| !dialect::find(f).is_some_and(|d| matches!(d.code.as_str(), "en" | "id")));
     let opts = ParseOptions { dialect: from.map(str::to_string), ..Default::default() };
-    let source = parse_source(text, FileId(0), &opts, true);
+    let source = parse_source(text, FileId(0), &opts, Wanted::Names);
     if source.has_errors() {
         return Err(source.diags);
     }
@@ -236,7 +236,7 @@ fn apply(text: &str, edits: &[Edit], lang: Option<&Dialect>) -> String {
 }
 
 fn verify(text: &str, source: &Parsed, from: Option<&'static Dialect>, result: &str) -> Result<(), Diag> {
-    let again = parse_source(result, FileId(0), &ParseOptions::default(), true);
+    let again = parse_source(result, FileId(0), &ParseOptions::default(), Wanted::Names);
     let failed = |span: Span| {
         Diag::error(
             span,
