@@ -5,17 +5,18 @@ use crate::token::{FTok, Spec};
 
 /// Binding strength of the binary operators.
 mod level {
-    pub const COALESCE: u8 = 1;
-    pub const OR: u8 = 2;
-    pub const AND: u8 = 3;
-    pub const NOT: u8 = 4;
-    pub const COMPARE: u8 = 5;
-    pub const BIT_OR: u8 = 6;
-    pub const BIT_XOR: u8 = 7;
-    pub const BIT_AND: u8 = 8;
-    pub const SHIFT: u8 = 9;
-    pub const ADD: u8 = 10;
-    pub const MUL: u8 = 11;
+    pub const PIPE: u8 = 1;
+    pub const COALESCE: u8 = 2;
+    pub const OR: u8 = 3;
+    pub const AND: u8 = 4;
+    pub const NOT: u8 = 5;
+    pub const COMPARE: u8 = 6;
+    pub const BIT_OR: u8 = 7;
+    pub const BIT_XOR: u8 = 8;
+    pub const BIT_AND: u8 = 9;
+    pub const SHIFT: u8 = 10;
+    pub const ADD: u8 = 11;
+    pub const MUL: u8 = 12;
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +28,37 @@ enum Infix {
     Bin(BinOp),
     /// `a @ b` is `a.__matmul__(b)`.
     MatMul,
+    /// `a |> f(b)` is `f(a, b)`.
+    Pipe,
+}
+
+/// Functions that take a function first and then the values, which is where a pipe puts its left side.
+const FUNCTION_FIRST: [&str; 7] = ["map", "filter", "reduce", "takewhile", "dropwhile", "filterfalse", "starmap"];
+
+/// `_`, which stands for the left side of a pipe.
+fn is_place(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Name(n) if &**n == "_")
+}
+
+/// `f(x)` of `await f(x)`
+fn without_await(e: &mut Expr) -> &mut Expr {
+    if !matches!(e.kind, ExprKind::Await(_)) {
+        return e;
+    }
+    let ExprKind::Await(inner) = &mut e.kind else { unreachable!() };
+    without_await(inner)
+}
+
+/// The `_` at the start of `_.strip()[0]`
+fn place_in_front(e: &mut Expr) -> Option<&mut Expr> {
+    if is_place(e) {
+        return Some(e);
+    }
+    match &mut e.kind {
+        ExprKind::Attr { obj, .. } | ExprKind::Index { obj, .. } | ExprKind::Slice { obj, .. } => place_in_front(obj),
+        ExprKind::Call { callee: e, .. } | ExprKind::Unwrap(e) | ExprKind::Await(e) => place_in_front(e),
+        _ => None,
+    }
 }
 
 /// `class.literal(value)`: `b"..."` and `2j` are written with a type of the library.
@@ -191,12 +223,12 @@ impl Parser<'_> {
     }
 
     fn conditional(&mut self, start: usize) -> P<Expr> {
-        let then = self.binary(level::COALESCE)?;
+        let then = self.binary(level::PIPE)?;
         if !self.here_kw(Kw::If) {
             return Ok(then);
         }
         let at = self.bump_kw();
-        let cond = self.binary(level::COALESCE)?;
+        let cond = self.binary(level::PIPE)?;
         if !self.here_kw(Kw::Else) {
             if self.tok().kind == Tok::Bad {
                 return Err(Reported);
@@ -223,7 +255,8 @@ impl Parser<'_> {
 
     /// The infix operator at the current position and how many tokens it has.
     fn infix(&self) -> Option<(u8, Infix, usize)> {
-        if self.broke() {
+        // A line can start with `|>`: no statement does.
+        if self.broke() && !self.at(Op::PipeTo) {
             return None;
         }
         let bin = |l, op| Some((l, Infix::Bin(op), 1));
@@ -231,6 +264,7 @@ impl Parser<'_> {
         let t = self.tok();
         match &t.kind {
             Tok::Op(op) => match op {
+                Op::PipeTo => Some((level::PIPE, Infix::Pipe, 1)),
                 Op::Coalesce => Some((level::COALESCE, Infix::Coalesce, 1)),
                 Op::OrOr => Some((level::OR, Infix::Or, 1)),
                 Op::AndAnd => Some((level::AND, Infix::And, 1)),
@@ -365,6 +399,10 @@ impl Parser<'_> {
                 lhs = Expr { kind: ExprKind::Compare(Box::new(lhs), rest), span: self.span_from(start) };
                 continue;
             }
+            if let Infix::Pipe = op {
+                lhs = self.piped(lhs, start, at)?;
+                continue;
+            }
             // `??` groups to the right, everything else to the left.
             let mut rhs = match op {
                 Infix::Coalesce => {
@@ -390,11 +428,75 @@ impl Parser<'_> {
                     let callee = Expr { span: l.span, kind: ExprKind::Attr { obj: l, name, optional: false } };
                     ExprKind::Call { callee: Box::new(callee), args: vec![Arg { name: None, value: *r }] }
                 }
-                Infix::Cmp(_) => return Err(Reported), // handled above
+                Infix::Cmp(_) | Infix::Pipe => return Err(Reported), // handled above
             };
             lhs = Expr { kind, span: self.span_from(start) };
         }
         Ok(lhs)
+    }
+
+    /// The call that `value |> ...` stands for; the operator is the token `at`.
+    fn piped(&mut self, value: Expr, start: usize, at: usize) -> P<Expr> {
+        let first = self.pos;
+        let mut to = if self.at_lambda() { self.lambda()? } else { self.operand(level::PIPE + 1, at)? };
+        let whole = self.span_from(start);
+        // `(f(x))` is a value, and so a function that is to be called.
+        let closed = self.toks[first].is(Op::LParen) && self.pair(first) == Some(self.pos - 1);
+        if !closed {
+            let function = to.span;
+            if let ExprKind::Call { callee, args } = &mut without_await(&mut to).kind {
+                let mut places = args.iter_mut().filter_map(|a| {
+                    let e = match &mut a.value {
+                        Expr { kind: ExprKind::Star(e), .. } => &mut **e,
+                        e => e,
+                    };
+                    is_place(e).then_some(e)
+                });
+                if let Some(place) = places.next() {
+                    if let Some(again) = places.next() {
+                        let span = again.span;
+                        self.error(span, "the value of `|>` can have only one place", "nilai dari `|>` hanya punya satu tempat");
+                        self.help("use a function: `x |> (v => f(v, v))`", "pakai fungsi: `x |> (v => f(v, v))`");
+                        return Err(Reported);
+                    }
+                    *place = value;
+                    to.span = whole;
+                    return Ok(to);
+                }
+                if place_in_front(callee).is_none() {
+                    let name = match &callee.kind {
+                        ExprKind::Name(n) if !self.defs.contains(n) => Some(n),
+                        ExprKind::Attr { obj, name, .. } => {
+                            matches!(&obj.kind, ExprKind::Name(m) if matches!(&**m, "functools" | "itertools")).then_some(&name.name)
+                        }
+                        _ => None,
+                    };
+                    let second = args.first().is_some_and(|a| a.name.is_none()) && name.is_some_and(|n| FUNCTION_FIRST.contains(&&**n));
+                    args.insert(second as usize, Arg { name: None, value });
+                    to.span = whole;
+                    return Ok(to);
+                }
+            }
+            if let Some(place) = place_in_front(&mut to) {
+                *place = value;
+                to.span = whole;
+                return Ok(to);
+            }
+            let callable = matches!(without_await(&mut to).kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Unwrap(_) | ExprKind::Lambda { .. });
+            if !callable {
+                self.error(function, "`|>` needs a function on its right side", "`|>` memerlukan fungsi di sisi kanannya");
+                self.help(
+                    "for example `xs |> sorted`, `xs |> round(2)`, `xs |> f(1, _)` or `x |> (v => v + 1)`",
+                    "misalnya `xs |> urutkan`, `x |> round(2)`, `xs |> f(1, _)` atau `x |> (v => v + 1)`",
+                );
+                return Err(Reported);
+            }
+        }
+        let function = if closed { &mut to } else { without_await(&mut to) };
+        let callee = Box::new(std::mem::replace(function, Expr { kind: ExprKind::None, span: whole }));
+        function.kind = ExprKind::Call { callee, args: vec![Arg { name: None, value }] };
+        to.span = whole;
+        Ok(to)
     }
 
     /// Right side of the infix operator at token `at`; may start on the next line.
@@ -779,7 +881,7 @@ impl Parser<'_> {
                 self.bump_kw();
                 let target = self.loop_target()?;
                 self.expect_in()?;
-                let mut iter = self.binary(level::COALESCE)?;
+                let mut iter = self.binary(level::PIPE)?;
                 if is_async {
                     iter = Expr { span: iter.span, kind: ExprKind::AsyncIter(Box::new(iter)) };
                 }
@@ -787,7 +889,7 @@ impl Parser<'_> {
             } else if self.at_kw(Kw::If) && !out.is_empty() {
                 self.bump_kw();
                 let start = self.pos;
-                let mut cond = self.binary(level::COALESCE)?;
+                let mut cond = self.binary(level::PIPE)?;
                 if self.at(Op::ColonEq) {
                     self.pos = start;
                     cond = self.named_expr()?;

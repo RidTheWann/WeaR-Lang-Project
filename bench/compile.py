@@ -176,7 +176,7 @@ def main():
     ap.add_argument("--runs", type=int, default=9)
     ap.add_argument("--sizes", default="0,20,200,1000")
     ap.add_argument("--langs", default="wear,go")
-    ap.add_argument("--first", type=int, default=1, help="how often to measure with empty caches")
+    ap.add_argument("--first", type=int, default=1, help="how often to measure with empty caches (0: not at all)")
     a = ap.parse_args()
     langs = a.langs.split(",")
     steps = ["edit build", "edit run", "run again", "first build"]
@@ -202,7 +202,7 @@ def main():
                 if len(shown) != 1: raise SystemExit(f"the programs differ: {shown}")
             for side in sides:
                 lines = side.src.read_text().count("\n")
-                row = [f"{statistics.median(side.times[s]):.1f} ms" for s in steps]
+                row = [f"{statistics.median(side.times[s]):.1f} ms" if s in side.times else "–" for s in steps]
                 name = f"{size} groups" if size else "hello world"
                 kb = side.out.stat().st_size / 1000
                 print(f"| {name} | {lines} | {'WeaR' if side.lang == 'wear' else 'Go'} | " + " | ".join(row) + f" | {kb:.0f} kB |", flush=True)

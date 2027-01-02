@@ -140,6 +140,7 @@ ops! {
     CaretEq "^=",
     AndAnd "&&",
     OrOr "||",
+    PipeTo "|>",
     Coalesce "??",
     QDot "?.",
     Arrow "->",

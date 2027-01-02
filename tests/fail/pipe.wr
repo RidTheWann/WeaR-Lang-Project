@@ -1,0 +1,6 @@
+def add(a: int, b: int) -> int: return a + b
+xs = [3, 1, 2]
+print(xs |> 5)  # error: `|>` needs a function on its right side
+print(xs |> len + 1)  # error: `|>` needs a function on its right side
+print(1 |> add(_, _))  # error: the value of `|>` can have only one place
+print(xs |>)  # error: `|>` needs a value on its right side

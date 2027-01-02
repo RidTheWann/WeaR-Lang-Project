@@ -237,7 +237,7 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
 
 ## 4. Expressions
 
-Precedence, lowest first: `=>`/`lambda`; `a if c else b`; `??`; `or`; `and`; `not`; comparisons (`== != < <= > >= in, not in, is,
+Precedence, lowest first: `=>`/`lambda`; `a if c else b`; `|>`; `??`; `or`; `and`; `not`; comparisons (`== != < <= > >= in, not in, is,
 is not`, chainable); `|`; `^`; `&`; `<< >>`; `+ -`; `* / // div %`; unary `- + ~`; `**` (right associative, binds tighter than unary
 minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 
@@ -276,6 +276,9 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A tuple `(A, B)` has a fixed length, so an index and the bounds of a slice must be literal numbers: `p[0]`, `p[1:]`. When all elements have one type, `t[i]`, `t[a:b]`, `t + (x,)`,
   `t * n`, `()` and `for x in t` also work with a length that is known only when the program runs (`tuple[T, ...]`).
 * `a @ b` is `a.__matmul__(b)`.
+* `x |> f` is `f(x)`, and `x |> f(a, k=b)` is `f(x, a, k=b)`. `_` puts the value in another place: `x |> f(a, _)` is `f(a, x)`, `t |> f(*_)` is `f(*t)`, `s |> _.strip()[0]` is `s.strip()[0]`.
+  `map`, `filter`, `reduce`, `takewhile`, `dropwhile`, `filterfalse` and `starmap`, which take a function first, get the value behind it: `xs |> map(f) |> sum` is `sum(map(f, xs))`.
+  Something in parentheses is a function to be called: `x |> (v => v + 1)`, `x |> (adder(3))`. `x |> await f` is `await f(x)`. A line may begin with `|>`; it continues the one before.
 * Literals `[1, 2]`, `{"a": 1}`, `{1, 2}`, `(1, "a")`, `(1,)`; comprehensions with several `for`/`if` clauses. `[*xs, 4]` and `{*xs, 1}` insert the elements of anything
   that `for` accepts, `{**d, "y": 2}` the entries of a dict (later ones win), `(1, *t)` those of a tuple.
 * `(x * x for x in xs)` is a generator (5.1): it computes an element when it is asked for one. As the only argument of a call it
