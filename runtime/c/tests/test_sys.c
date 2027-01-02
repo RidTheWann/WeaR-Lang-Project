@@ -1,20 +1,25 @@
 /* Calls the functions of kilat_sys.h in all kinds of ways and prints what they return. run.py builds this twice, with
  * libc and with kilat_sys.h in its place (-include), runs both in a new folder, and compares what they print.
  *
+ * With kilat_win.h it makes a program for Windows, which prints the same up to the line "system", and then tests what
+ * only that layer has.
+ *
  * Lines are only written by `say`, so they come in the right order from all processes.
  */
 #define _GNU_SOURCE 1
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#if !defined(WRK_WINDOWS)
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -23,12 +28,19 @@
 #include <sys/syscall.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
+#endif
 
-#if defined(WEAR_KILAT_SYS_H)
+#if defined(WRK_WINDOWS)
+static int write(int to, const char *p, size_t n) {
+    DWORD done = 0;
+    (void)to;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), p, (DWORD)n, &done, NULL);
+    return (int)done;
+}
+#elif defined(WEAR_KILAT_SYS_H)
 #define clock_by_call(id, t) WRK_SYS(SYS_clock_gettime, id, t)
 /* The runtime does without these two. */
 int strncmp(const char *a, const char *b, size_t n) {
@@ -38,6 +50,9 @@ int strncmp(const char *a, const char *b, size_t n) {
 char *strcpy(char *restrict to, const char *restrict from) { return (char *)memcpy(to, from, strlen(from) + 1); }
 #else
 #define clock_by_call(id, t) syscall(SYS_clock_gettime, id, t)
+#endif
+#if !defined(WRK_LONG)
+#define WRK_LONG long
 #endif
 
 static void say(const char *what, const char *text, long long x) {
@@ -119,8 +134,12 @@ static void test_bytes(void) {
     check("memcmp", ok);
     ok = true;
     /* At the end of readable memory */
+#if defined(WRK_WINDOWS)
+    unsigned char *page = (unsigned char *)VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
     unsigned char *page = (unsigned char *)mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    result("munmap", munmap(page + 4096, 4096));
+    munmap(page + 4096, 4096);
+#endif
     for (size_t n = 0; n < 300; n++)
         for (int k = 0; k < 20; k++) {
             unsigned char *s = k & 1 ? page + 4096 - n : page + below(100);
@@ -222,8 +241,23 @@ static void test_texts(void) {
     char out[64];
     static const long long numbers[] = {0, 7, -7, 123456789, -123456789, INT64_MAX, INT64_MIN};
     for (int i = 0; i < 7; i++) {
-        say("lld", out, snprintf(out, sizeof out, "%lld|%012lld|%ld", numbers[i], numbers[i], (long)numbers[i]));
-        say("d", out, snprintf(out, sizeof out, "%d|%05d|%s|", (int)numbers[i], (int)numbers[i], "x"));
+        say("lld", out, snprintf(out, sizeof out, "%lld|%012lld|%llu", numbers[i], numbers[i], numbers[i]));
+        int x = (int)numbers[i];
+        say("d", out, snprintf(out, sizeof out, "%d|%05d|%s|%u", x, x, "x", x));
+        WRK_LONG small = x, big = x & INT32_MAX;
+        say("ld", out, snprintf(out, sizeof out, "%ld|%lu|%ld", small, big, small));
+    }
+    /* Rounding: in the middle of two (0.5 / 2^7 and the like), up to the next whole number, and the times of files */
+    static const double decimals[] = {
+        0, -0.0, 0.5, 0.00390625, 0.01171875, -0.01171875, 0.99609375, 0.99999994, 0.99999995, 0.99999996, 1e-300,
+        4.9e-8, 5.1e-8, 1798889039.9404645, -11644473600.0, -1.5, 123456789.1234567, 9007199254740991.0,
+        4503599627370495.5,
+    };
+    for (size_t i = 0; i < sizeof decimals / sizeof *decimals; i++)
+        say("f", out, snprintf(out, sizeof out, "%.7f", decimals[i]));
+    for (int i = 0; i < 300; i++) {
+        double x = (double)(int64_t)rnd() / (double)(1ull << below(64));
+        if (x < 1e18 && x > -1e18) say("f", out, snprintf(out, sizeof out, "%.7f", x));
     }
     say("cut", out, snprintf(out, 5, "%s/%s", "abc", "defg"));
     for (size_t n = 0; n < 70; n += 1 + n / 4) {
@@ -239,6 +273,144 @@ static void test_texts(void) {
     }
 }
 
+#if defined(WRK_WINDOWS)
+/* ---- what only kilat_win.h has */
+
+static bool wide_same(const wchar_t *x, const wchar_t *y) {
+    return wcslen(x) == wcslen(y) && !memcmp(x, y, wcslen(x) * sizeof(wchar_t));
+}
+/* The real function, which the runtime does not load. */
+static void test_arguments(void) {
+    typedef LPWSTR *(WINAPI *split_fn)(LPCWSTR, int *);
+    split_fn split = (split_fn)(void *)wrk_find("shell32.dll", "CommandLineToArgvW");
+    static const wchar_t *const fronts[] = {L"p ", L"\"a b\" ", L"\"a\"", L"a\"b", L""};
+    static const char letters[] = "a \"\\\t";
+    if (!split) {
+        check("shell32.dll", false);
+        return;
+    }
+    int lines = 0;
+    for (int f = 0; f < 5; f++)
+        for (int n = 0, count = 1; n < 8; n++, count *= 5)
+            for (int i = 0; i < count; i++) {
+                wchar_t line[32];
+                size_t at = wcslen(fronts[f]);
+                memcpy(line, fronts[f], at * sizeof(wchar_t));
+                for (int k = 0, x = i; k < n; k++, x /= 5) line[at++] = (wchar_t)letters[x % 5];
+                line[at] = 0;
+                if (!at) continue; /* means the program itself, and never happens */
+                int a = 0, b = 0;
+                LPWSTR *x = CommandLineToArgvW(line, &a), *y = split(line, &b);
+                bool ok = a == b && !x[a];
+                for (int k = 0; ok && k < a; k++) ok = wide_same(x[k], y[k]);
+                if (!ok && lines >= 0) {
+                    char text[64];
+                    for (size_t k = 0; k <= at; k++) text[k] = (char)line[k];
+                    say("WRONG, command line", text, a * 100 + b);
+                    lines = -1;
+                }
+                if (lines >= 0) lines++;
+                free(x);
+            }
+    say("command lines", "", lines);
+}
+
+static bool heap_ok[5];
+static DWORD WINAPI use_heap(LPVOID arg) {
+    uint64_t r = (uintptr_t)arg * 1000003 + 7;
+    unsigned char *live[40] = {0}, tag = (unsigned char)(uintptr_t)arg;
+    size_t sizes[40] = {0};
+    bool ok = true;
+    for (int step = 0; step < 30000; step++) {
+        r ^= r << 13, r ^= r >> 7, r ^= r << 17;
+        size_t i = r % 40, n = (r >> 8) % (step % 50 ? 5000 : 900000) + 1, old = sizes[i];
+        if (old && (live[i][0] != tag || live[i][old - 1] != tag || live[i][old / 2] != tag)) ok = false;
+        if (r >> 60 < 5) {
+            free(live[i]);
+            live[i] = NULL;
+            sizes[i] = 0;
+            continue;
+        }
+        live[i] = (unsigned char *)realloc(live[i], n);
+        if (old && live[i][0] != tag) ok = false;
+        live[i][0] = live[i][n - 1] = live[i][n / 2] = tag;
+        sizes[i] = n;
+    }
+    for (int i = 0; i < 40; i++) free(live[i]);
+    heap_ok[tag] = ok;
+    return 0;
+}
+static void test_threads(void) {
+    HANDLE threads[4];
+    for (int i = 0; i < 4; i++) threads[i] = CreateThread(NULL, 0, use_heap, (LPVOID)(uintptr_t)(i + 1), 0, NULL);
+    for (int i = 0; i < 4; i++) {
+        WaitForSingleObject(threads[i], INFINITE);
+        CloseHandle(threads[i]);
+    }
+    check("heap of several threads", heap_ok[1] && heap_ok[2] && heap_ok[3] && heap_ok[4]);
+}
+
+static void test_system(void) {
+    /* Regions that lie next to each other must not grow into each other. */
+    enum { N = 30 };
+    unsigned char *p[N];
+    size_t size = 300000;
+    bool ok = true;
+    for (int i = 0; i < N; i++) memset(p[i] = (unsigned char *)malloc(size), i + 1, size);
+    for (int turn = 0; turn < 5; turn++, size *= 2)
+        for (int i = 0; i < N; i++) {
+            p[i] = (unsigned char *)realloc(p[i], 2 * size);
+            ok = ok && p[i][0] == i + 1 && p[i][size - 1] == i + 1 && !memchr(p[i] + size, 1, 1);
+            memset(p[i] + size, i + 1, size);
+        }
+    for (int i = 0; i < N; i++) {
+        for (size_t k = 0; k < size; k += 4093) ok = ok && p[i][k] == i + 1;
+        free(p[i]);
+    }
+    check("regions", ok);
+    size = WRK_IDLE_MOST + 1; /* gets a new region */
+    unsigned char *big = (unsigned char *)malloc(size), *bigger = (unsigned char *)realloc(big, 8 * size);
+    bigger[8 * size - 1] = 1;
+    check("growing at the same place", bigger == big);
+    big = (unsigned char *)realloc(bigger, 20 * size);
+    check("growing elsewhere", big != bigger && big[8 * size - 1] == 1);
+    free(big);
+
+    check("wcsncmp", !wcsncmp(L"abc", L"abd", 2) && wcsncmp(L"abc", L"abd", 3) < 0 && wcsncmp(L"b", L"a", 9) > 0 &&
+                         !wcsncmp(L"a", L"a", 9) && wcsncmp(L"", L"a", 1) < 0);
+    check("wcslen", wcslen(L"") == 0 && wcslen(L"abc") == 3);
+    uint64_t x[4] = {0};
+    bool done = SystemFunction036(&x[1], 8) && SystemFunction036(&x[2], 8);
+    check("random numbers", done && x[1] != x[2] && !x[0] && !x[3]);
+    clock_t t0 = clock(), t = t0;
+    for (volatile int i = 0; i < 2000000000 && t - t0 < CLOCKS_PER_SEC / 20; i = i + 1)
+        if (i % 1000000 == 0) t = clock();
+    check("clock", t - t0 >= CLOCKS_PER_SEC / 20);
+}
+static void at_end(void) { say("atexit", "first", 0); }
+static void at_end_too(void) { say("atexit", "second", 0); }
+
+int main(int argc, char **argv) {
+    (void)argv; /* nothing: programs ask Windows */
+    LPWSTR *args = CommandLineToArgvW(GetCommandLineW(), &argc);
+    char second[100] = "(none)";
+    if (argc > 2) WideCharToMultiByte(CP_UTF8, 0, args[2], -1, second, sizeof second, NULL, NULL);
+    say("arguments", second, argc);
+    say("end", "", args[argc] == NULL);
+    LocalFree(args);
+    test_bytes();
+    test_memory();
+    test_texts();
+    say("system", "", 0);
+    test_arguments();
+    test_system();
+    test_threads();
+    atexit(at_end);
+    atexit(at_end_too);
+    return 5;
+}
+
+#else
 /* ---- files */
 
 static void put_file(const char *path, const char *data, int mode) {
@@ -537,9 +709,11 @@ int main(int argc, char **argv) {
     test_bytes();
     test_memory();
     test_texts();
+    say("system", "", 0);
     test_files();
     test_environment();
     test_processes();
     test_system();
     return 5;
 }
+#endif

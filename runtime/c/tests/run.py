@@ -6,6 +6,7 @@ usage: run.py [--quick] [--zig "zig" ] [--keep DIR]
 program with wine when that is installed.
 """
 import argparse, itertools, os, platform, pty, re, shutil, subprocess, sys, tempfile, time
+import elf2pe
 
 here = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
@@ -40,16 +41,23 @@ def run(cmd, stdin=b"", env=None, timeout=300, **kw):
         e.update(WINEDEBUG="-all", LANG="C.UTF-8")
         e.pop("TMPDIR", None)  # makes wine 9 crash before it starts the program
     e.update(env or {})
-    r = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=e, timeout=timeout, **kw)
-    if "wine" in cmd[0]:
+    kw.update(input=stdin, env=e, timeout=timeout)
+    if "wine" not in cmd[0]:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    # Files, because the services that wine starts with the first program get its outputs, too, and keep a pipe open.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        r = subprocess.run(cmd, stdout=out, stderr=err, **kw)
+        out.seek(0)
+        err.seek(0)
+        r.stdout = out.read()
         # Rarely one of wine's own service processes crashes and says so here. A fault in the program under
         # test would end it, which the exit status shows.
-        r.stderr = re.sub(rb"(?m)^wine: Unhandled page fault .*\n", b"", r.stderr)
+        r.stderr = re.sub(rb"(?m)^wine: Unhandled page fault .*\n", b"", err.read())
     return r
 
 
-def check_program(name, cmd, kind, debug=False, asan=False):
-    """kind: posix, wasm or windows."""
+def check_program(name, cmd, kind, debug=False, asan=False, layer=False):
+    """kind: posix, wasm or windows. layer: on kilat_win.h"""
     t0 = time.time()
     before = failures
     d = os.path.join(tmp, "files")
@@ -96,8 +104,10 @@ def check_program(name, cmd, kind, debug=False, asan=False):
         expect(["deep", "600000"], 0, "depth 600000\n", "")
     if debug:
         expect(["leak"], 0 if not asan else 1, "", "leak: 2 objects still alive (reference cycle? use `weak`)\n", contains=True)
-    if kind != "windows":  # wine 9 cannot deliver this exception, not even to a minimal program
+    if kind != "windows" or layer:  # wine 9 leaves no room for what the C library does first
         expect(["deep", "2000000000"], 101, "depth ", OVERFLOW, contains=asan)
+    if kind == "windows":
+        expect(["deep", "2000000000", "as Windows"], 101, "depth ", OVERFLOW)
     if kind == "posix":
         with open("/dev/full", "w") as full:
             r = subprocess.run(cmd + ["many"], stdout=full, stderr=subprocess.PIPE)
@@ -140,10 +150,46 @@ for cc in compilers:
         if compile(f"{cc} {label}", [cc, *WARN, *flags, src, "-o", exe, "-lm"]):
             check_program(f"{cc} {label}", [exe], "posix", debug, asan)
 
+# The first start of wine creates files and prints about it.
+if shutil.which("wine"):
+    subprocess.run(["wine", "cmd", "/c", "exit"], env={k: v for k, v in os.environ.items() if k != "TMPDIR"},
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 # Programs made without a C compiler run on kilat_sys.h instead of libc.
 LAYER = ["-O2", "-fwrapv", "-msse4.1", "-fno-pie", "-fno-stack-protector", "-fcf-protection=none", "-U_FORTIFY_SOURCE",
          "-static", "-nostdlib", "-include", os.path.join(here, "..", "kilat_sys.h")]
 has_layer = sys.platform == "linux" and platform.machine() == "x86_64"
+
+# Those for Windows run on kilat_win.h. The same C compiler makes them, and elf2pe.py puts a program for Windows around
+# what comes out.
+has_windows = has_layer and shutil.which("wine")
+WINDOWS = ["-std=gnu11", "-O2", "-fwrapv", "-msse4.1", "-fno-pie", "-fno-stack-protector", "-fcf-protection=none",
+           "-U_FORTIFY_SOURCE", "-fstack-clash-protection", "-mno-red-zone", "-fshort-wchar", "-Wno-format", "-static",
+           "-nostdlib", "-nostdinc", "-DWRK_WINDOWS", "-D_WIN32", "-U__linux__", "-U__linux", "-Ulinux",
+           "-U__gnu_linux__", "-U__unix__", "-U__unix", "-Uunix", "-I", os.path.join(here, "..", "windows"),
+           "-ffunction-sections", "-Wl,--gc-sections", "-Wl,-u,wrk_import_names,-u,wrk_import_table",
+           "-Wl,-z,noseparate-code", "-Wl,-z,norelro"]
+WIN_LAYER = ["-include", os.path.join(here, "..", "kilat_win.h")]
+
+
+def compile_windows(name, cc, flags, source, exe):
+    r = subprocess.run([cc, "-print-resource-dir"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    if r.returncode == 0:  # clang
+        headers = os.path.join(r.stdout.strip(), "include")
+    else:
+        headers = subprocess.run([cc, "-print-file-name=include"], stdout=subprocess.PIPE, text=True).stdout.strip()
+    base = ["-no-pie", "-Wl,-Ttext-segment=0x401000"]
+    if r.returncode == 0 and shutil.which("ld.lld"):
+        base = ["-fuse-ld=lld", "-Wl,--image-base=0x401000"]
+    if not compile(name, [cc, *flags, *WINDOWS, *base, "-isystem", headers, source, "-o", exe + ".elf"]):
+        return False
+    with open(exe + ".elf", "rb") as f:
+        image = elf2pe.convert(f.read())
+    with open(exe, "wb") as f:
+        f.write(image)
+    return True
+
+
 for cc in compilers if has_layer else []:
     name = f"{cc} without libc"
     exe = os.path.join(tmp, f"test_{cc}_layer")
@@ -167,6 +213,23 @@ for cc in compilers if has_layer else []:
             bad(name, f"exit {code}, {own_code}\n" + "\n".join(differ[:20]))
         else:
             print(f"ok     {name}: {len(own)} results")
+    if not has_windows:
+        continue
+    name = f"{cc} for Windows (wine)"
+    exe = os.path.join(tmp, f"test_{cc}_layer.exe")
+    if compile_windows(name, cc, WARN + WIN_LAYER, src, exe):
+        check_program(name, ["wine", exe], "windows", layer=True)
+    name = f"{cc} functions of libc for Windows (wine)"
+    exe = os.path.join(tmp, f"sys_{cc}.exe")
+    if compile_windows(name, cc, ["-std=gnu11", "-w"] + WIN_LAYER, os.path.join(here, "test_sys.c"), exe):
+        r = run(["wine", exe, "one", "two words"])
+        lines = (r.stdout + r.stderr).decode(errors="replace").splitlines()
+        same = outputs[0][1][:outputs[0][1].index("system:  0")] if outputs else []
+        differ = [f"{x!r}, but {y!r}" for x, y in zip(same, lines) if x != y]
+        if r.returncode != 5 or len(lines) <= len(same) or differ or any("WRONG" in line for line in lines):
+            bad(name, f"exit {r.returncode}\n" + "\n".join(differ[:20] or lines[-20:]))
+        else:
+            print(f"ok     {name}: {len(lines)} results")
 
 # The containers of programs made without a C compiler against those of generated C code. (wear_obj.h compares
 # unsigned numbers with 0 for some types, which -Wextra does not like.)
@@ -177,12 +240,19 @@ for cc in compilers:
                 ("ubsan debug", UB + ["-O1", "-DWR_DEBUG"])]
     if has_layer:
         variants += [("checked", CHECKS), ("without libc", LAYER)]
+    if has_windows:
+        variants += [("for Windows (wine)", None)]
     for label, flags in variants:
         t0 = time.time()
         name = f"{cc} kilat {label}"
         exe = os.path.join(tmp, f"kilat_{cc}_{label.replace(' ', '_')}")
-        if compile(name, [cc, *WARN, "-Wno-type-limits", *flags, os.path.join(here, "test_kilat.c"), "-o", exe, "-lm"]):
-            r = run([exe], env={"WR_TEST_TMP": tmp})
+        source, warn = os.path.join(here, "test_kilat.c"), WARN + ["-Wno-type-limits"]
+        if flags:
+            done = compile(name, [cc, *warn, *flags, source, "-o", exe, "-lm"])
+        else:
+            done = compile_windows(name, cc, warn, source, exe)
+        if done:
+            r = run([exe] if flags else ["wine", exe], env={"WR_TEST_TMP": tmp if flags else "Z:" + tmp})
             if r.returncode or not r.stdout.endswith(b" 0 failed\n") or r.stderr:
                 e = r.stderr.decode(errors="replace")[:3000]
                 bad(name, f"exit {r.returncode}\n{r.stdout.decode(errors='replace')}\n{e}")
@@ -211,9 +281,6 @@ if not opt.quick and shutil.which("clang") and shutil.which("node"):
             print("ok     wasm loader with imports, exports, callbacks")
 
 mingw = shutil.which("x86_64-w64-mingw32-gcc")
-if shutil.which("wine") and (mingw or opt.zig):  # the first start creates files and prints about it
-    subprocess.run(["wine", "cmd", "/c", "exit"], env={k: v for k, v in os.environ.items() if k != "TMPDIR"},
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 if mingw and shutil.which("wine"):
     for label, flags, debug in [("O2", ["-O2"], False), ("debug", ["-O1", "-DWR_DEBUG", "-DWR_LIBC_MALLOC"], True)]:
         exe = os.path.join(tmp, f"test_{label}.exe")

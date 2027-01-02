@@ -81,9 +81,10 @@ fn stubs(out: &Path) -> Result<String, String> {
         println!("cargo:warning=winget install LLVM.LLVM installs both");
     }
     let (linux, windows) = std::thread::scope(|threads| {
-        let windows = windows.as_ref();
-        let windows = windows.map(|cc| threads.spawn(|| runtime.stub(cc, "Windows", Variant::Windows, None)));
-        let linux = linux.as_ref().map(|cc| runtime.stub(cc, "Linux", Variant::Full, Some(Variant::Core)));
+        let windows = windows.as_ref().map(|cc| {
+            threads.spawn(|| runtime.stub(cc, "Windows", Variant::WindowsFull, Variant::Windows))
+        });
+        let linux = linux.as_ref().map(|cc| runtime.stub(cc, "Linux", Variant::Full, Variant::Core));
         (linux, windows.map(joined))
     });
 
@@ -135,13 +136,12 @@ fn commands(target: &str) -> Vec<Vec<String>> {
 
 impl Runtime {
     /// Compiles two variants at the same time and returns the Rust code for the `Stub`.
-    fn stub(&self, cc: &Cc, system: &str, full: Variant, core: Option<Variant>) -> Result<String, String> {
+    fn stub(&self, cc: &Cc, system: &str, full: Variant, core: Variant) -> Result<String, String> {
         let (full, core) = std::thread::scope(|threads| {
-            let core = core.map(|core| threads.spawn(move || self.image(cc, core)));
-            (self.image(cc, full), core.map(joined).transpose())
+            let core = threads.spawn(|| self.image(cc, core));
+            (self.image(cc, full), joined(core))
         });
-        let core = core?.map_or("None".into(), |core| format!("Some({core})"));
-        let images = format!("full: {}, core: {core}", full?);
+        let images = format!("full: {}, core: Some({})", full?, core?);
         Ok(format!("Some(Stub {{ system: System::{system}, externals: EXTERNALS, {images} }})"))
     }
 

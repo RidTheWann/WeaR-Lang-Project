@@ -115,14 +115,15 @@ HLOCAL WINAPI LocalFree(HLOCAL p);
 HMODULE WINAPI LoadLibraryExA(LPCSTR name, HANDLE none, DWORD flags);
 HMODULE WINAPI GetModuleHandleW(LPCWSTR name);
 FARPROC WINAPI GetProcAddress(HMODULE library, LPCSTR name);
-/* Only libraries of Windows are loaded. Without the folder in which the program is, nobody can put another one there. */
+/* Only libraries of Windows are loaded. Nobody can put others into the folder of the program for that. */
 #define LoadLibraryA(name) LoadLibraryExA(name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32)
 
 /* ----------------------------------------------------------- texts, times */
 
 #define CP_UTF8 65001
 int WINAPI MultiByteToWideChar(UINT page, DWORD flags, LPCSTR from, int n, LPWSTR to, int room);
-int WINAPI WideCharToMultiByte(UINT page, DWORD flags, LPCWSTR from, int n, LPSTR to, int room, LPCSTR other, LPBOOL used);
+int WINAPI WideCharToMultiByte(UINT page, DWORD flags, LPCWSTR from, int n, LPSTR to, int room, LPCSTR other,
+                               LPBOOL used);
 
 typedef struct { DWORD dwLowDateTime, dwHighDateTime; } FILETIME;
 typedef union { struct { DWORD LowPart; LONG HighPart; } u; LONGLONG QuadPart; } LARGE_INTEGER;
@@ -174,7 +175,8 @@ WRK_SIZE(BY_HANDLE_FILE_INFORMATION, 52);
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
 #define MOVEFILE_REPLACE_EXISTING 1
 HANDLE WINAPI GetStdHandle(DWORD which);
-HANDLE WINAPI CreateFileW(LPCWSTR path, DWORD access, DWORD share, SECURITY_ATTRIBUTES *s, DWORD how, DWORD flags, HANDLE like);
+HANDLE WINAPI CreateFileW(LPCWSTR path, DWORD access, DWORD share, SECURITY_ATTRIBUTES *s, DWORD how, DWORD flags,
+                          HANDLE like);
 BOOL WINAPI CloseHandle(HANDLE h);
 BOOL WINAPI ReadFile(HANDLE h, LPVOID data, DWORD n, LPDWORD done, LPVOID later);
 BOOL WINAPI WriteFile(HANDLE h, LPCVOID data, DWORD n, LPDWORD done, LPVOID later);
@@ -182,7 +184,8 @@ BOOL WINAPI GetFileSizeEx(HANDLE h, LARGE_INTEGER *size);
 BOOL WINAPI GetFileInformationByHandle(HANDLE h, BY_HANDLE_FILE_INFORMATION *info);
 BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *made, const FILETIME *access, const FILETIME *change);
 DWORD WINAPI GetFinalPathNameByHandleW(HANDLE h, LPWSTR path, DWORD room, DWORD flags);
-BOOL WINAPI DeviceIoControl(HANDLE h, DWORD what, LPVOID in, DWORD n, LPVOID out, DWORD room, LPDWORD done, LPVOID later);
+BOOL WINAPI DeviceIoControl(HANDLE h, DWORD what, LPVOID in, DWORD n, LPVOID out, DWORD room, LPDWORD done,
+                            LPVOID later);
 DWORD WINAPI GetFileAttributesW(LPCWSTR path);
 BOOL WINAPI SetFileAttributesW(LPCWSTR path, DWORD attributes);
 BOOL WINAPI DeleteFileW(LPCWSTR path);
@@ -263,13 +266,15 @@ WRK_SIZE(PROCESS_INFORMATION, 24);
 #define WAIT_TIMEOUT 258
 typedef DWORD (WINAPI *LPTHREAD_START_ROUTINE)(LPVOID);
 BOOL WINAPI CreateProcessW(LPCWSTR program, LPWSTR line, SECURITY_ATTRIBUTES *p, SECURITY_ATTRIBUTES *t, BOOL inherit,
-                           DWORD flags, LPVOID variables, LPCWSTR folder, STARTUPINFOW *start, PROCESS_INFORMATION *child);
+                           DWORD flags, LPVOID variables, LPCWSTR folder, STARTUPINFOW *start,
+                           PROCESS_INFORMATION *child);
 BOOL WINAPI GetExitCodeProcess(HANDLE process, LPDWORD code);
 BOOL WINAPI TerminateProcess(HANDLE process, UINT code);
 BOOL WINAPI CreatePipe(HANDLE *read, HANDLE *write, SECURITY_ATTRIBUTES *s, DWORD size);
 BOOL WINAPI SetHandleInformation(HANDLE h, DWORD which, DWORD flags);
 BOOL WINAPI DuplicateHandle(HANDLE from, HANDLE h, HANDLE to, HANDLE *copy, DWORD access, BOOL inherit, DWORD options);
-HANDLE WINAPI CreateThread(SECURITY_ATTRIBUTES *s, SIZE_T stack, LPTHREAD_START_ROUTINE run, LPVOID arg, DWORD flags, LPDWORD id);
+HANDLE WINAPI CreateThread(SECURITY_ATTRIBUTES *s, SIZE_T stack, LPTHREAD_START_ROUTINE run, LPVOID arg, DWORD flags,
+                           LPDWORD id);
 DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms);
 BOOL WINAPI CancelSynchronousIo(HANDLE thread);
 
@@ -317,8 +322,8 @@ enum {
     VK_BACK = 0x08, VK_TAB = 0x09, VK_RETURN = 0x0D, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12,
     VK_ESCAPE = 0x1B, VK_SPACE = 0x20, VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28,
     VK_NUMPAD0 = 0x60, VK_NUMPAD9 = 0x69, VK_ADD = 0x6B, VK_SUBTRACT = 0x6D, VK_DECIMAL = 0x6E, VK_DIVIDE = 0x6F,
-    VK_OEM_1 = 0xBA, VK_OEM_PLUS = 0xBB, VK_OEM_COMMA = 0xBC, VK_OEM_MINUS = 0xBD, VK_OEM_PERIOD = 0xBE, VK_OEM_2 = 0xBF,
-    VK_OEM_3 = 0xC0, VK_OEM_4 = 0xDB, VK_OEM_5 = 0xDC, VK_OEM_6 = 0xDD, VK_OEM_7 = 0xDE,
+    VK_OEM_1 = 0xBA, VK_OEM_PLUS = 0xBB, VK_OEM_COMMA = 0xBC, VK_OEM_MINUS = 0xBD, VK_OEM_PERIOD = 0xBE,
+    VK_OEM_2 = 0xBF, VK_OEM_3 = 0xC0, VK_OEM_4 = 0xDB, VK_OEM_5 = 0xDC, VK_OEM_6 = 0xDD, VK_OEM_7 = 0xDE,
 };
 
 #endif

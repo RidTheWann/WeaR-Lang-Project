@@ -6,7 +6,9 @@
  * this way one C compiler makes the runtimes for both systems, without MinGW and without the SDK of Microsoft, and the
  * code generator makes the same code for both. The headers of Windows are in the folder `windows`.
  *
- * kernel32.dll is in every process anyway. So a program starts as quickly as Windows can start one.
+ * kernel32.dll is in every process anyway. So a program starts as quickly as Windows can start one. Only programs with
+ * mathematical functions, the local time, `http` or `game` get the full variant, WRK_WINDOWS_FULL. It loads the library
+ * for C that is a part of Windows 10, ucrtbase.dll, and those for sockets and windows when they are used.
  *
  * What the linker (crates/wear-backend-native/src/stub/pe.rs) finds here by name:
  *
@@ -36,6 +38,12 @@
 #include <string.h>
 #include <time.h>
 #include <windows.h>
+#if defined(WRK_WINDOWS_FULL)
+#include <mmsystem.h>
+#include <process.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 
 /* wear_rt.c has an fmod of its own. */
 #define WR_TEST_FMOD 1
@@ -58,22 +66,41 @@
     X(SetThreadStackGuarantee) X(Sleep) X(TerminateProcess) X(VirtualAlloc) X(VirtualFree) X(VirtualQuery) \
     X(WaitForSingleObject) X(WideCharToMultiByte) X(WriteConsoleW) X(WriteFile)
 
-/* The 0 at the end of the text is the empty text after the last function. */
-#define WRK_NAME(name) #name "\0"
-const char wrk_import_names[] __attribute__((used)) = "kernel32.dll\0" WRK_KERNEL32(WRK_NAME);
+/* Numbers are passed in the same registers by both rules, so the code between the two can be the same for all. */
+#define WRK_UCRT_MATH(X) \
+    X(acos) X(asin) X(atan) X(atan2) X(cos) X(cosh) X(exp) X(log) X(log10) X(log2) X(pow) X(sin) X(sinh) X(tan) X(tanh)
+#define WRK_UCRT(X) \
+    X(__stdio_common_vsscanf) X(_fseeki64) X(_ftelli64) X(_getpid) X(_localtime64_s) X(_mkgmtime64) X(_wfopen) X(atol) \
+    X(fclose) X(fopen) X(fputc) X(fread) X(fseek) X(fwrite) X(getenv) X(strftime)
 
+/* The 0 at the end of each text is the empty text after the last function. */
+#define WRK_NAME(name) #name "\0"
 /* The table is not all zero, or it would have no place in the file, and the loader wants to read one. */
 #define WRK_PLACE(name) "__imp_" #name ":\n\t.quad 1\n"
+/* A function under its name that goes on to the real one */
+#define WRK_CODE(name, code) \
+    ".section .text." #name ", \"ax\", @progbits\n.type " #name ", @function\n" #name ":\n" code \
+    ".size " #name ", . - " #name "\n"
+#define WRK_JUMP(name) WRK_CODE(name, "\tjmp *__imp_" #name "(%rip)\n")
+#define WRK_UCRT_JUMP(name) WRK_CODE(ucrt_##name, "\tjmp *__imp_" #name "(%rip)\n")
+#define WRK_CALL(name) WRK_CODE(name, "\tsub $40, %rsp\n\tcall *__imp_" #name "(%rip)\n\tadd $40, %rsp\n\tret\n")
+
+#if defined(WRK_WINDOWS_FULL)
+#define WRK_MORE_NAMES "\0ucrtbase.dll\0" WRK_UCRT(WRK_NAME) WRK_UCRT_MATH(WRK_NAME)
+#define WRK_MORE_PLACES WRK_UCRT(WRK_PLACE) WRK_UCRT_MATH(WRK_PLACE) "\t.quad 0\n"
+#define WRK_MORE_CODE WRK_UCRT(WRK_UCRT_JUMP) WRK_UCRT_MATH(WRK_CALL)
+#else
+#define WRK_MORE_NAMES
+#define WRK_MORE_PLACES
+#define WRK_MORE_CODE
+#endif
+
+const char wrk_import_names[] __attribute__((used)) = "kernel32.dll\0" WRK_KERNEL32(WRK_NAME) WRK_MORE_NAMES;
 __asm__(".section .data.wrk_import_table, \"aw\", @progbits\n.balign 8\n"
         ".globl wrk_import_table\n.type wrk_import_table, @object\nwrk_import_table:\n"
-        WRK_KERNEL32(WRK_PLACE) "\t.quad 0\n"
-        ".size wrk_import_table, . - wrk_import_table\n.text\n");
-
-/* A function under its name that jumps to the real one. */
-#define WRK_JUMP(name) \
-    ".section .text." #name ", \"ax\", @progbits\n.type " #name ", @function\n" \
-    #name ":\n\tjmp *__imp_" #name "(%rip)\n.size " #name ", . - " #name "\n"
-__asm__(WRK_KERNEL32(WRK_JUMP) ".text\n");
+        WRK_KERNEL32(WRK_PLACE) "\t.quad 0\n" WRK_MORE_PLACES
+        ".size wrk_import_table, . - wrk_import_table\n");
+__asm__(WRK_KERNEL32(WRK_JUMP) WRK_MORE_CODE ".text\n");
 
 /* A function of a library that few programs need, NULL: there is none. */
 static FARPROC wrk_find(const char *library, const char *name) {
@@ -115,8 +142,9 @@ static void *wrk_grow(void *p, size_t size, size_t to) {
  * lock; before that, nobody pays for it. */
 static bool wrk_threads;
 static int wrk_lock;
-static __attribute__((unused)) HANDLE wrk_create_thread(SECURITY_ATTRIBUTES *s, SIZE_T stack, LPTHREAD_START_ROUTINE run,
-                                                        LPVOID arg, DWORD flags, LPDWORD id) {
+static __attribute__((unused)) HANDLE wrk_create_thread(SECURITY_ATTRIBUTES *s, SIZE_T stack,
+                                                        LPTHREAD_START_ROUTINE run, LPVOID arg, DWORD flags,
+                                                        LPDWORD id) {
     wrk_threads = true;
     return CreateThread(s, stack, run, arg, flags, id);
 }
@@ -208,6 +236,38 @@ BOOLEAN NTAPI SystemFunction036(PVOID data, ULONG n) {
     return f && f(data, n);
 }
 
+/* wr_rt_init asks Windows to keep 128 KiB for the report about an overflow of the stack. wine 9 has less than two pages
+ * left at that moment, and a program can use up what Windows keeps. Then the report gets another stack. Libraries of
+ * Windows look for the limits of the stack in the block of the thread, at 8 and 16; where its memory ends is at 0x1478.
+ */
+#define WRK_SPARE 65536
+static __attribute__((used)) PVECTORED_EXCEPTION_HANDLER wrk_handler;
+static __attribute__((used, aligned(16))) char wrk_spare[WRK_SPARE];
+LONG WINAPI wrk_on_exception(EXCEPTION_POINTERS *info) __attribute__((visibility("hidden")));
+#define WRK_TEXT2(x) #x
+#define WRK_TEXT(x) WRK_TEXT2(x)
+__asm__(WRK_CODE(wrk_on_exception,
+    "\tmov (%rcx), %rax\n"
+    "\tcmpl $0xC00000FD, (%rax)\n" /* EXCEPTION_STACK_OVERFLOW */
+    "\tje 1f\n"
+    "\txor %eax, %eax\n" /* EXCEPTION_CONTINUE_SEARCH */
+    "\tret\n"
+    "1:\tmov %gs:0x1478, %rax\n"
+    "\tadd $" WRK_TEXT(WRK_SPARE) ", %rax\n"
+    "\tcmp %rax, %rsp\n"
+    "\tja 2f\n"
+    "\tlea wrk_spare(%rip), %rax\n"
+    "\tmov %rax, %gs:16\n"
+    "\tadd $" WRK_TEXT(WRK_SPARE) ", %rax\n"
+    "\tmov %rax, %gs:8\n"
+    "\tlea -40(%rax), %rsp\n" /* as after a call; the handler ends the program */
+    "2:\tjmp *wrk_handler(%rip)\n") ".text\n");
+static __attribute__((unused)) PVOID wrk_add_handler(ULONG first, PVECTORED_EXCEPTION_HANDLER handler) {
+    wrk_handler = handler;
+    return AddVectoredExceptionHandler(first, wrk_on_exception);
+}
+#define AddVectoredExceptionHandler wrk_add_handler
+
 clock_t clock(void) {
     FILETIME start, end, kernel, user;
     if (!GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user)) return -1;
@@ -216,6 +276,39 @@ clock_t clock(void) {
 }
 
 void _exit(int code) { ExitProcess((UINT)code); }
+
+#if defined(WRK_WINDOWS_FULL)
+/* ------------------------------------------------- only in the full variant */
+
+int fprintf(FILE *f, const char *form, ...) {
+    char text[500];
+    va_list args;
+    va_start(args, form);
+    int n = vsnprintf(text, sizeof text, form, args);
+    va_end(args);
+    return (int)fwrite(text, 1, n < (int)sizeof text ? (size_t)n : sizeof text - 1, f);
+}
+/* In the headers of Microsoft, sscanf is made of this function. Its list of arguments is one of Windows, which only a
+ * function with the rules of Windows has. */
+int WINAPI ucrt___stdio_common_vsscanf(uint64_t options, const char *text, size_t n, const char *form, void *locale,
+                                       __builtin_ms_va_list args);
+int WINAPI sscanf(const char *text, const char *form, ...) {
+    __builtin_ms_va_list args;
+    __builtin_ms_va_start(args, form);
+    int n = ucrt___stdio_common_vsscanf(0, text, (size_t)-1, form, NULL, args);
+    __builtin_ms_va_end(args);
+    return n;
+}
+
+static int wrk_start_sockets(WORD version, WSADATA *data) {
+#define X(result, name, parameters) \
+    wrk_##name = (result (WINAPI *) parameters)(void *)wrk_find("ws2_32.dll", #name); \
+    if (!wrk_##name) return ERROR_FILE_NOT_FOUND;
+    WRK_SOCKETS(X)
+#undef X
+    return wrk_WSAStartup(version, data);
+}
+#endif
 
 /* ----------------------------------------------------------------- start */
 

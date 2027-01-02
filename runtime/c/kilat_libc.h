@@ -298,7 +298,8 @@ int vsnprintf(char *out, size_t size, const char *form, va_list args) {
             for (; k < 7; part /= 10) digits[k++] = (char)('0' + part % 10);
             digits[k++] = '.';
         } else if (*form == 'u') {
-            u = longs > 1 ? va_arg(args, unsigned long long) : longs ? va_arg(args, unsigned WRK_LONG) : va_arg(args, unsigned);
+            u = longs > 1 ? va_arg(args, unsigned long long)
+                : longs ? va_arg(args, unsigned WRK_LONG) : va_arg(args, unsigned);
         } else {
             long long x = longs > 1 ? va_arg(args, long long) : longs ? va_arg(args, WRK_LONG) : va_arg(args, int);
             minus = x < 0;
@@ -351,6 +352,22 @@ void qsort(void *data, size_t n, size_t size, int (*compare)(const void *, const
         to = from;
     }
     free(to);
+}
+
+/* --------------------------------------------------------------- numbers */
+
+/* Compilers use the instruction themselves, but call a function in code that they want to be small. */
+double floor(double x) {
+    __asm__("roundsd $9, %0, %0" : "+x"(x));
+    return x;
+}
+double ceil(double x) {
+    __asm__("roundsd $10, %0, %0" : "+x"(x));
+    return x;
+}
+double trunc(double x) {
+    __asm__("roundsd $11, %0, %0" : "+x"(x));
+    return x;
 }
 
 /* ---------------------------------------------------------------- memory */

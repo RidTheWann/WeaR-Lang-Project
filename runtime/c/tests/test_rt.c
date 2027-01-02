@@ -881,6 +881,22 @@ static int64_t recurse(int64_t n) {
     return n == 0 ? 0 : recurse(n - 1) + pad[n & 63];
 }
 
+#if defined(_WIN32)
+/* The stack of a thread ends with a page that reports an overflow. Windows moves it down as the stack grows, so there
+ * is room for the report. wine 9 has it at the very end from the start, and little is left then: this puts it where
+ * Windows would have it. (In Windows it does nothing, because the memory there is not in use yet.) */
+static void move_guard_page(void) {
+    typedef BOOL(WINAPI * protect_fn)(LPVOID, SIZE_T, DWORD, LPDWORD);
+    protect_fn protect = (protect_fn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "VirtualProtect");
+    MEMORY_BASIC_INFORMATION stack;
+    DWORD old;
+    if (VirtualQuery(&stack, &stack, sizeof stack))
+        protect((char *)stack.AllocationBase + 256 * 1024, 4096, 4 /* PAGE_READWRITE */ | 0x100 /* PAGE_GUARD */, &old);
+}
+#else
+static void move_guard_page(void) {}
+#endif
+
 static int mode(wr_str *m) {
 #define MODE(name) (!strcmp(m->data, name))
     wr_str *a1 = wr_arg_count() > 1 ? wr_arg_at(1) : wr_empty;
@@ -950,6 +966,7 @@ static int mode(wr_str *m) {
         int64_t n = 0;
         wr_parse_int(a1, &n);
         put("depth ");
+        if (wr_arg_count() > 2) move_guard_page();
         put_i(recurse(n));
         put("\n");
     } else if (MODE("leak")) {

@@ -50,7 +50,8 @@ def convert(elf):
         for vaddr, _, part, _ in sorted(chosen):
             data += bytes(vaddr - start - len(data)) + part
         end = max(p[0] + p[1] for p in chosen)
-        images.append([b".text" if code else b".data", start - BASE, end - start, data, 0x60000020 if code else 0xC0000040])
+        name, flags = (b".text", 0x60000020) if code else (b".data", 0xC0000040)
+        images.append([name, start - BASE, end - start, data, flags])
     images[0][2] = images[1][1] - images[0][1]
 
     # The names of what the loader has to find. The addresses go into wrk_import_table.
