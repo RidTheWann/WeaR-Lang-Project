@@ -409,7 +409,7 @@ impl<'a> Checker<'a> {
                     if self.find_method(t, "__next__", Some(0)).is_some() {
                         return self.next_walk(it, span);
                     }
-                    if !matches!(self.t.get(t), TyK::Nom(..)) {
+                    if !matches!(self.t.kind_ref(t), TyK::Nom(..)) {
                         return self.iter_value(it);
                     }
                     let shown = self.show(t);
@@ -1046,17 +1046,20 @@ impl<'a> Checker<'a> {
     /// Remembers `n = 100`.
     pub fn note_fixed(&mut self, target: &Expr, value: &Expr) {
         let ExprKind::Name(n) = &target.kind else { return };
+        let Some(v) = self.fixed_int(value) else { return };
+        let global = match self.at_module_top().then(|| self.resolve(n)) {
+            None => None,
+            Some(Res::Entry(Entry { var: Some(g), .. })) if !self.d.globals[g.ix()].assigned_in_funcs => Some(g),
+            Some(_) => return,
+        };
+        // Only now: to know what the code of a module writes, all its functions have to be read.
         if self.cxr().writes().names.get(n) != Some(&1) {
             return;
         }
-        let Some(v) = self.fixed_int(value) else { return };
-        if !self.at_module_top() {
-            self.cx().fixed.insert(n.clone(), v);
-        } else if let Res::Entry(Entry { var: Some(g), .. }) = self.resolve(n) {
-            if !self.d.globals[g.ix()].assigned_in_funcs {
-                self.fixed_globals.insert(g, v);
-            }
-        }
+        match global {
+            Some(g) => self.fixed_globals.insert(g, v),
+            None => self.cx().fixed.insert(*n, v),
+        };
     }
 
     // ------------------------------------------------------- comprehensions
@@ -1128,7 +1131,7 @@ impl<'a> Checker<'a> {
 
     /// `map(print, xs)`: for the library a call without a result gives none.
     pub(super) fn or_none(&mut self, x: TExpr) -> TExpr {
-        if !self.cxr().env.is_std || self.t.get(x.ty) != TyK::Unit {
+        if !self.cxr().env.is_std || *self.t.kind_ref(x.ty) != TyK::Unit {
             return self.require_value(x);
         }
         let (span, ty) = (x.span, self.t.optional(BOOL));

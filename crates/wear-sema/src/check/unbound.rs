@@ -17,13 +17,13 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Option<TExpr> {
         let ty = self.basic_type(obj)?;
-        if matches!(self.t.get(ty), TyK::Dict(..)) && &*name.name == "fromkeys" {
+        if matches!(self.t.kind_ref(ty), TyK::Dict(..)) && &*name.name == "fromkeys" {
             let args = std::mem::take(args);
             let fs = self.d.scopes[0].get("__dict_fromkeys").map(|e| e.funcs.clone()).unwrap_or_default();
             return Some(self.call_fns(&fs, None, &[], args, want, span));
         }
         // `set.union(*groups)`
-        if matches!(self.t.get(ty), TyK::Set(_)) && matches!(args.first(), Some(CallArg { value: Av::Rest(..), .. })) {
+        if matches!(self.t.kind_ref(ty), TyK::Set(_)) && matches!(args.first(), Some(CallArg { value: Av::Rest(..), .. })) {
             let all = match &*name.name {
                 "union" => "__union_of",
                 "intersection" => "__intersection_of",
@@ -52,9 +52,9 @@ impl<'a> Checker<'a> {
             return Err(args);
         }
         let ty = self.concrete(o.ty);
-        let frozen = matches!(self.t.get(ty), TyK::Nom(d, _) if self.d.scopes[0].get("frozenset").and_then(|e| e.ty) == Some(d));
+        let frozen = matches!(self.t.kind_ref(ty), &TyK::Nom(d, _) if self.d.scopes[0].get("frozenset").and_then(|e| e.ty) == Some(d));
         let has_rest = args.iter().any(|a| matches!(a.value, Av::Rest(..)));
-        if !(frozen || matches!(self.t.get(ty), TyK::Set(_))) || args.len() < 2 && !has_rest {
+        if !(frozen || matches!(self.t.kind_ref(ty), TyK::Set(_))) || args.len() < 2 && !has_rest {
             return Err(args);
         }
         if has_rest {

@@ -165,7 +165,7 @@ impl<'a> Checker<'a> {
             let args = args.iter().map(|a| CallArg { name: a.name.as_ref(), value: Av::E(&a.value) }).collect();
             self.call_args(e.span, callee, args, want)
         };
-        if self.t.get(r.ty) == TyK::Never {
+        if *self.t.kind_ref(r.ty) == TyK::Never {
             self.flow().dead = true;
         }
         r
@@ -210,7 +210,7 @@ impl<'a> Checker<'a> {
     /// `sorted(xs, key=key)` where `key` is a value of any kind: the library looks for the none of an optional type.
     fn key_or_none(&mut self, x: TExpr) -> TExpr {
         let span = x.span;
-        let inner = if let TyK::Optional(t) = self.t.get(x.ty) { Some(t) } else { None };
+        let inner = if let &TyK::Optional(t) = self.t.kind_ref(x.ty) { Some(t) } else { None };
         if !self.is_json(inner.unwrap_or(x.ty)) {
             return x;
         }
@@ -385,7 +385,7 @@ impl<'a> Checker<'a> {
                         if let Some(a) = en.alias {
                             let (te, module) = (self.d.aliases[a.ix()].ty, self.d.aliases[a.ix()].module);
                             let t = self.lower_type_in(te, module, &[]);
-                            if let TyK::Nom(d, _) = self.t.get(t) {
+                            if let &TyK::Nom(d, _) = self.t.kind_ref(t) {
                                 return self.type_call(callee, d, name, args, want, span);
                             }
                         }
@@ -623,7 +623,7 @@ impl<'a> Checker<'a> {
     pub fn is_callable(&mut self, ty: Ty) -> bool {
         match self.t.get(ty) {
             TyK::Func(..) => true,
-            TyK::Optional(t) => matches!(self.t.get(t), TyK::Func(..)),
+            TyK::Optional(t) => matches!(self.t.kind_ref(t), TyK::Func(..)),
             TyK::Nom(..) => self.find_method(ty, "__call__", None).is_some() || self.each_below_has(ty, "__call__"),
             TyK::Var(_) => self.t.open_var(ty).is_some(),
             _ => false,
@@ -954,7 +954,7 @@ impl<'a> Checker<'a> {
     fn pack_named(&mut self, params: &'a [ast::Param], m: ModId, env: &[(Name, Ty)], args: &mut Vec<CallArg<'a>>, span: Span) {
         let Some(last) = params.last().filter(|p| &*p.name.name == "__named") else { return };
         let Some(ty) = last.ty.as_ref().map(|t| self.lower_type_in(t, m, env)) else { return };
-        let TyK::Dict(_, item) = self.t.get(ty) else { return };
+        let &TyK::Dict(_, item) = self.t.kind_ref(ty) else { return };
         let fixed = |a: &CallArg| a.name.is_none_or(|n| params.iter().any(|p| p.name.name == n.name));
         let (known, extra): (Vec<_>, Vec<_>) = std::mem::take(args).into_iter().partition(fixed);
         *args = known;
@@ -1153,7 +1153,7 @@ impl<'a> Checker<'a> {
     /// Uses the expected result type to fix type parameters.
     pub fn hint(&mut self, r: Ty, want: Ty) {
         let mut w = want;
-        if let (TyK::Optional(inner), false) = (self.t.get(want), matches!(self.t.get(r), TyK::Optional(_))) {
+        if let (TyK::Optional(inner), false) = (self.t.get(want), matches!(self.t.kind_ref(r), TyK::Optional(_))) {
             w = inner;
         }
         if let (Some(r), Some(w)) = (self.coro_result(r), self.coro_result(w)) {
@@ -1381,7 +1381,7 @@ impl<'a> Checker<'a> {
                     let x = self.require_value(x);
                     let x = if is_std && NEED_VALUE.contains(&&*name) && !may_be_none(&name, p, &params[p].name.name) { self.needed(x, Use::of_function(&name)) } else { x };
                     let x = if is_std && self.only_walks(module, &name) { self.steps_of(x) } else { x };
-                    if self.t.get(x.ty) == TyK::Never {
+                    if *self.t.kind_ref(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
                     } else {
@@ -1539,7 +1539,7 @@ impl<'a> Checker<'a> {
         }
         let inst = &self.insts[i.ix()];
         // A declared result counts, even if the body can only raise so far.
-        let no_result = matches!(self.t.get(inst.ret), TyK::Unit | TyK::Var(_));
+        let no_result = matches!(self.t.kind_ref(inst.ret), TyK::Unit | TyK::Var(_));
         let ret = if inst.never_returns && !open && no_result { NEVER } else { linked.unwrap_or(inst.ret) };
         if !is_std || b.args.iter().any(|a| self.may_run_code(a.ty, 0)) {
             self.after_call();
@@ -1647,7 +1647,7 @@ impl<'a> Checker<'a> {
             TyK::Nom(..) if self.find_method(ty, "__call__", None).is_some() || self.each_below_has(ty, "__call__") => {
                 return self.method_call(f, "__call__", span, args, None, span);
             }
-            TyK::Optional(t) if matches!(self.t.get(t), TyK::Func(..)) => {
+            TyK::Optional(t) if matches!(self.t.kind_ref(t), TyK::Func(..)) => {
                 self.check_only(&args);
                 self.diag(
                     Diag::error(f.span, format!("`{name}` may be none"), format!("`{name}` mungkin kosong"))
@@ -1785,7 +1785,7 @@ impl<'a> Checker<'a> {
         let shape = Shape::of(&def.params);
         let TyK::Func(ps, _) = self.t.get(f.ty) else { return TExpr::error(span) };
         let typed = |s: &Self, v: Ty| s.t.open_var(v).is_none() && (s.is_json(v) || !def.params.last().is_some_and(any_values));
-        let known = ps.last().copied().filter(|t| matches!(self.t.get(*t), TyK::Dict(_, v) if typed(self, v)));
+        let known = ps.last().copied().filter(|t| matches!(self.t.kind_ref(*t), &TyK::Dict(_, v) if typed(self, v)));
         self.pack_options(&def.params, known, &mut args, &mut first, span);
         let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, sig, Some(def.name.span)) else {
             return TExpr::error(span);
@@ -1805,7 +1805,7 @@ impl<'a> Checker<'a> {
     pub fn method_call(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         let o = self.needed_object(o, Use::Attr(name.into()));
         let ty = self.concrete(o.ty);
-        if self.t.get(ty) == TyK::Error || self.is_mistake(&o) {
+        if *self.t.kind_ref(ty) == TyK::Error || self.is_mistake(&o) {
             self.check_only(&args);
             return if self.is_mistake(&o) { o } else { TExpr::error(span) };
         }
@@ -1878,7 +1878,7 @@ impl<'a> Checker<'a> {
             if self.d.func(f).marks.getter {
                 let read = self.call_fn(f, Some(owner), Some(o), &[], vec![], None, at);
                 let ty = self.concrete(read.ty);
-                if matches!(self.t.get(ty), TyK::Error) || matches!(self.t.get(ty), TyK::Func(..)) || self.is_callable(ty) {
+                if matches!(self.t.kind_ref(ty), TyK::Error) || matches!(self.t.kind_ref(ty), TyK::Func(..)) || self.is_callable(ty) {
                     return self.call_value(read, name, args, span);
                 }
                 self.check_only(&args);
@@ -1912,7 +1912,7 @@ impl<'a> Checker<'a> {
             }
         }
         if self.each_below_has(ty, name) {
-            let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+            let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return TExpr::error(span) };
             let below = self.d.real_children(d);
             return self.call_by_class(o, below, name, at, args, want, span);
         }
@@ -1931,7 +1931,7 @@ impl<'a> Checker<'a> {
     /// `ty` is the common base class that the compiler has made for some classes, see `unite.rs`, and all of them have
     /// the method, but not in the same form: with other default values.
     pub(super) fn each_below_has(&mut self, ty: Ty, name: &str) -> bool {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
         let below = self.d.real_children(d);
         let made = self.d.ty(d).name.contains(" | ") && !below.is_empty();
         made && below.iter().all(|c| {
@@ -2026,7 +2026,7 @@ impl<'a> Checker<'a> {
         let (true, Some(te)) = (is_std, def.params.last().and_then(|p| p.ty.as_ref())) else { return (name, args) };
         let env = self.owner_generics(f, owner);
         let want = self.lower_type_in(te, module, &env);
-        if matches!(self.t.get(want), TyK::Optional(_)) || self.from_hook(want).is_some() {
+        if matches!(self.t.kind_ref(want), TyK::Optional(_)) || self.from_hook(want).is_some() {
             return (name, args);
         }
         args.pop();
@@ -2038,7 +2038,7 @@ impl<'a> Checker<'a> {
     /// `dist.get(node, float("inf"))`, `ages.get(name, "unknown")`: the default has another type than the values of
     /// the dict, which keep theirs.
     fn other_default(&mut self, o: &TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Result<TExpr, Vec<CallArg<'a>>> {
-        let TyK::Dict(_, v) = self.t.get(ty) else { return Err(args) };
+        let &TyK::Dict(_, v) = self.t.kind_ref(ty) else { return Err(args) };
         let [CallArg { name: None, value: key @ (Av::E(_) | Av::T(_)) }, CallArg { name: None, value: Av::E(e) }] = &args[..] else { return Err(args) };
         let (key, e) = (key.clone(), *e);
         // Only `float("inf")`: another text may be a mistake, which is one with every key.
@@ -2047,17 +2047,17 @@ impl<'a> Checker<'a> {
                 && matches!(&args[..], [ast::Arg { name: None, value: Expr { kind: ExprKind::Str(s), .. } }] if matches!(s.trim_start_matches('-'), "inf" | "nan")))
         };
         let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. });
-        let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
+        let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.kind_ref(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
         // `row.get(key, default)` with `default: str | None`
-        let plain = !self.t.has_vars(v) && !matches!(self.t.get(v), TyK::Optional(_)) && !self.is_json(v);
+        let plain = !self.t.has_vars(v) && !matches!(self.t.kind_ref(v), TyK::Optional(_)) && !self.is_json(v);
         if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) && !plain {
             return Err(args);
         }
         let as_text = self.cxr().as_text == Some(span);
         let before = self.moment();
         let x = self.value(e, None);
-        let is_number = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_));
-        let is_real = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Float(_));
+        let is_number = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.kind_ref(t), TyK::Int(_));
+        let is_real = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::Float(_));
         let fits = match (is_number(self, v), is_number(self, x.ty)) {
             (true, true) => true,
             (true, false) => false,
@@ -2257,7 +2257,7 @@ impl<'a> Checker<'a> {
         let (st, r) = self.temp("self", o);
         let mut ss = vec![st];
         let x = self.method_call(r.clone(), &name.name, name.span, args, want, span);
-        let result = if matches!(self.t.get(x.ty), TyK::Unit | TyK::Never) {
+        let result = if matches!(self.t.kind_ref(x.ty), TyK::Unit | TyK::Never) {
             ss.push(TStmt { kind: TS::Expr(x), span });
             nothing(span)
         } else {
@@ -2415,7 +2415,7 @@ impl<'a> Checker<'a> {
         }
         let mut at = Some(base);
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { break };
             if let Some(g) = self.d.ty(d).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
                 return Some(self.read_global(g, span, false));
             }
@@ -2593,7 +2593,7 @@ impl<'a> Checker<'a> {
     /// `name@own` of a class whose property `name` does not read it, see `attr_props.rs`.
     fn is_behind_property(&self, ty: Ty, field: &str) -> bool {
         let shown = crate::attr_props::shown(field);
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
         let reads = |f: &FnId| self.d.func(*f).def.body.iter().any(|s| scan::stmt_exprs(s).any(|e| matches!(&e.kind, ExprKind::Attr { name, .. } if *name.name == *field)));
         shown != field && self.d.find_method(d, shown).is_some_and(|(_, fs)| fs.iter().all(|f| self.d.func(*f).marks.getter && !reads(f)))
     }
@@ -2683,7 +2683,7 @@ impl<'a> Checker<'a> {
     }
 
     fn construct(&mut self, ty: Ty, args: Vec<CallArg<'a>>, _want: Option<Ty>, span: Span, at: Span) -> TExpr {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return TExpr::error(span) };
         let kind = self.d.ty(d).kind;
         if kind == TypeKind::Enum {
             let args = match self.enum_lookup(ty, "__of__", args, span) {
@@ -2804,7 +2804,7 @@ impl<'a> Checker<'a> {
     }
 
     fn construct_variant(&mut self, ty: Ty, v: usize, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return TExpr::error(span) };
         let decl = &self.d.ty(d).variants[v];
         let name = decl.name.name.to_string();
         let shape: Vec<Shape> = decl
@@ -3275,7 +3275,7 @@ impl<'a> Checker<'a> {
         if (0..last).any(|i| values[i].as_ref().is_some_and(|x| !self.is_fixed_text(x.ty))) {
             for v in &mut values[..=last] {
                 let Some(x) = v.take() else { continue };
-                *v = Some(if x.is_literal() || matches!(self.t.get(x.ty), TyK::Error | TyK::Never) {
+                *v = Some(if x.is_literal() || matches!(self.t.kind_ref(x.ty), TyK::Error | TyK::Never) {
                     x
                 } else {
                     let (st, r) = self.temp("p", x);
@@ -3322,7 +3322,7 @@ impl<'a> Checker<'a> {
                 }
                 Some(n) if !stderr && &*n.name == "file" => {
                     let x = self.av(&a.value, None);
-                    if self.t.get(x.ty) != TyK::NoneT {
+                    if *self.t.kind_ref(x.ty) != TyK::NoneT {
                         let (ss, x) = self.hoist(x, "file");
                         setup.extend(ss);
                         file = Some(x);
@@ -3398,14 +3398,14 @@ impl<'a> Checker<'a> {
         let p = match file.clone() {
             // `contextlib.redirect_stdout`
             None if !stderr && self.loaded.redirects && !self.writes_out() => {
-                let parts = out.into_iter().map(|x| if self.t.get(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
+                let parts = out.into_iter().map(|x| if *self.t.kind_ref(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
                 let text = TExpr::new(TK::Concat(parts), STR, span);
                 self.prelude_call("__put", vec![text], span)
             }
             None => TExpr::new(TK::Print(out, stderr), UNIT, span),
             // Everything that has a method `write` can be the file.
             Some(file) => {
-                let parts = out.into_iter().map(|x| if self.t.get(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
+                let parts = out.into_iter().map(|x| if *self.t.kind_ref(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
                 let text = TExpr::new(TK::Concat(parts), STR, span);
                 let x = self.method_call_typed(file, "write", vec![text], span);
                 setup.push(TStmt { kind: TS::Expr(x), span });
@@ -3468,10 +3468,10 @@ impl<'a> Checker<'a> {
             let ty = self.concrete(x.ty);
             let good = |ok: bool| ok.then_some(());
             let checked = match c {
-                'n' => good(matches!(self.t.get(ty), TyK::Int(_) | TyK::Bool)),
-                'x' => good(matches!(self.t.get(ty), TyK::Float(_))),
+                'n' => good(matches!(self.t.kind_ref(ty), TyK::Int(_) | TyK::Bool)),
+                'x' => good(matches!(self.t.kind_ref(ty), TyK::Float(_))),
                 'R' => good(true),
-                'F' => good(matches!(self.t.get(ty), TyK::Func(..))),
+                'F' => good(matches!(self.t.kind_ref(ty), TyK::Func(..))),
                 'C' => good(self.is_class(ty)),
                 'W' => good(true),
                 _ => None,

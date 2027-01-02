@@ -79,10 +79,10 @@ impl<'a> Checker<'a> {
         let x = self.value(subject, None);
         let path = self.path_of(&x);
         let ty = self.concrete(x.ty);
-        if matches!(self.t.get(ty), TyK::Var(_)) {
+        if matches!(self.t.kind_ref(ty), TyK::Var(_)) {
             self.unknown_type(&x);
         }
-        let failed = matches!(self.t.get(ty), TyK::Var(_) | TyK::Error | TyK::Never);
+        let failed = matches!(self.t.kind_ref(ty), TyK::Var(_) | TyK::Error | TyK::Never);
         let ty = if failed { ERROR } else { ty };
         let mut out = vec![];
         let v = if x.is_literal() {
@@ -571,7 +571,7 @@ impl<'a> Checker<'a> {
                 return self.bad_pattern(p, binds);
             }
             let x = self.value(e, None);
-            if self.t.unify(ty, x.ty) && !matches!(self.t.get(ty), TyK::Var(_)) {
+            if self.t.unify(ty, x.ty) && !matches!(self.t.kind_ref(ty), TyK::Var(_)) {
                 return self.pattern(p, v, top, binds);
             }
         }
@@ -683,7 +683,7 @@ impl<'a> Checker<'a> {
                 TyK::List(t) => self.list_pattern(p, ps, v, t, binds),
                 TyK::Nom(..) if self.long_tuple(ty).is_some() => {
                     let (_, items) = self.fields(ty)[0];
-                    let TyK::List(t) = self.t.get(items) else { return self.bad_pattern(p, binds) };
+                    let &TyK::List(t) = self.t.kind_ref(items) else { return self.bad_pattern(p, binds) };
                     let items = TExpr::new(TK::Field(v.boxed(), 0), items, span);
                     let (test, _) = self.list_pattern(p, ps, items, t, binds);
                     (test, Pat::Con(Con::Literal(format!("{span:?}")), vec![]))
@@ -922,7 +922,7 @@ impl<'a> Checker<'a> {
 
     /// `__match_args__ = ("x", "y")` of a class or one above it: what `case Point(0, y)` asks for.
     fn positions(&self, ty: Ty) -> Option<Vec<Ident>> {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return None };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return None };
         let asked = |n: &Name| &**n == "__match_args__";
         for t in std::iter::successors(Some(d), |d| self.d.ty(*d).base_decl).map(|d| self.d.ty(d)) {
             let field = t.fields.iter().chain(&t.defaults).find(|f| asked(&f.name)).and_then(|f| f.default);
@@ -940,7 +940,7 @@ impl<'a> Checker<'a> {
 
     /// The name is a variant of the enum `ty`, or a class when `ty` is one.
     fn names_case(&self, n: &Ident, ty: Ty) -> bool {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
         match self.d.ty(d).kind {
             TypeKind::Enum => self.d.ty(d).variants.iter().any(|v| v.is_named(&n.name)),
             TypeKind::Class => self.d.lookup(self.cxr().env.module, &n.name).is_some_and(|e| e.ty.is_some()),
@@ -1149,7 +1149,7 @@ impl<'a> Checker<'a> {
         };
         let plain = self.t.mk(TyK::Nom(d, Rc::from([])));
         let known = self.d.ty(d).variants.iter().any(|v| v.is_named(&name.name));
-        known && self.d.ty(d).generics.is_empty() && (matches!(self.t.get(ty), TyK::Int(_) | TyK::Float(_) | TyK::Str) || self.has_kinds(ty)) && self.is_plain_enum(plain)
+        known && self.d.ty(d).generics.is_empty() && (matches!(self.t.kind_ref(ty), TyK::Int(_) | TyK::Float(_) | TyK::Str) || self.has_kinds(ty)) && self.is_plain_enum(plain)
     }
 
     fn value_pattern(&mut self, path: &[Ident], e: &'a Expr, v: TExpr, span: Span) -> (TExpr, Pat) {
@@ -1162,7 +1162,7 @@ impl<'a> Checker<'a> {
         };
         let pat = Pat::Con(Con::Literal(pat), vec![]);
         let inner = |t: TyK| if let TyK::Optional(t) = t { Some(t) } else { None };
-        if let (Some(t), false) = (inner(self.t.get(v.ty)), matches!(self.t.get(x.ty), TyK::Optional(_) | TyK::NoneT)) {
+        if let (Some(t), false) = (inner(self.t.get(v.ty)), matches!(self.t.kind_ref(x.ty), TyK::Optional(_) | TyK::NoneT)) {
             let (test, _) = self.equals(unwrap(v.clone(), t, false), x, pat.clone(), span);
             return (and(TExpr { span, ..not(is_none(v)) }, test), Pat::Con(Con::Index(1), vec![pat]));
         }
@@ -1189,7 +1189,7 @@ impl<'a> Checker<'a> {
 
     fn can_equal(&mut self, a: Ty, b: Ty) -> bool {
         let number = |k: TyK| matches!(k, TyK::Int(_) | TyK::Float(_) | TyK::Bool);
-        if number(self.t.get(a)) && number(self.t.get(b)) || [a, b].iter().any(|t| matches!(self.t.get(*t), TyK::Nom(..) | TyK::Error)) {
+        if number(self.t.get(a)) && number(self.t.get(b)) || [a, b].iter().any(|t| matches!(self.t.kind_ref(*t), TyK::Nom(..) | TyK::Error)) {
             return true;
         }
         let mark = self.t.mark();
@@ -1398,7 +1398,7 @@ impl<'a> Checker<'a> {
             let inner = [&fields[..], &tys[1..]].concat();
             for mut w in self.missing(&rows, &inner, fuel) {
                 let rest = w.split_off(fields.len());
-                if i == longest && matches!(self.t.get(tys[0]), TyK::List(_)) {
+                if i == longest && matches!(self.t.kind_ref(tys[0]), TyK::List(_)) {
                     w.push("*_".into());
                 }
                 let mut all = vec![self.show_case(tys[0], i, &w)];

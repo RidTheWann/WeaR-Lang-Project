@@ -51,7 +51,7 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             }
         }
-        let any = want.is_some_and(|w| self.is_json(w) || matches!(self.t.get(w), TyK::Optional(t) if self.is_json(t)));
+        let any = want.is_some_and(|w| self.is_json(w) || matches!(self.t.kind_ref(w), &TyK::Optional(t) if self.is_json(t)));
         if any && !self.strict && !matches!(src, LamSrc::Gen { .. }) {
             if let Some(x) = self.any_function(src.clone(), span) {
                 return x;
@@ -211,7 +211,7 @@ impl<'a> Checker<'a> {
     /// The variable with the function whose name the closure has: `f` of `@wraps(f)`, and that of a closure that only calls `f`.
     fn named_after(&self, src: &LamSrc<'a>) -> Option<VarId> {
         match src {
-            LamSrc::Method(v, _) => Some(*v).filter(|v| matches!(self.t.get(self.var_ty(*v)), TyK::Func(..))),
+            LamSrc::Method(v, _) => Some(*v).filter(|v| matches!(self.t.kind_ref(self.var_ty(*v)), TyK::Func(..))),
             LamSrc::Def(d) => {
                 let n = crate::decls::wrapped_name(d)?;
                 [super::calls::wrapped_text(d), n.clone()].iter().find_map(|n| match self.resolve(n) {
@@ -367,7 +367,7 @@ impl<'a> Checker<'a> {
         let ty = self.t.func(params.clone(), ret);
         let origin = match &src {
             // A closure that converts what the function gives
-            LamSrc::Method(v, _) if matches!(self.t.get(self.var_ty(*v)), TyK::Func(..)) => Some(wear_ir::WRAPPER.into()),
+            LamSrc::Method(v, _) if matches!(self.t.kind_ref(self.var_ty(*v)), TyK::Func(..)) => Some(wear_ir::WRAPPER.into()),
             LamSrc::Method(_, n) | LamSrc::Any(AnyFn::Method(_, n)) => Some(format!(".{n}")),
             LamSrc::Name(e) | LamSrc::Any(AnyFn::Expr(e)) => self.named_origin(e),
             LamSrc::Any(AnyFn::Local(v)) => self.local_origin(*v),
@@ -422,7 +422,7 @@ impl<'a> Checker<'a> {
         for p in &def.params[skip..] {
             let ty = p.ty.as_ref().map(|t| self.lower_type_in(t, module, &env));
             // `"".join` also takes a tuple or a text: the first call decides.
-            let any = is_std && ty.is_some_and(|t| matches!(self.t.get(t), TyK::List(_) | TyK::Set(_)));
+            let any = is_std && ty.is_some_and(|t| matches!(self.t.kind_ref(t), TyK::List(_) | TyK::Set(_)));
             out.push(ty.filter(|_| !any));
         }
         out
@@ -713,7 +713,7 @@ impl<'a> Checker<'a> {
             }
             // `lambda: start() if on else None`
             LamSrc::Lambda { body: LambdaBody::Expr(e), .. }
-                if self.t.get(ret) == TyK::Unit && matches!(e.kind, ast::ExprKind::Cond { .. } | ast::ExprKind::Tuple(_) | ast::ExprKind::List(_)) =>
+                if *self.t.kind_ref(ret) == TyK::Unit && matches!(e.kind, ast::ExprKind::Cond { .. } | ast::ExprKind::Tuple(_) | ast::ExprKind::List(_)) =>
             {
                 self.expr_stmt(e, e.span)
             }
@@ -818,7 +818,7 @@ impl<'a> Checker<'a> {
             }
             return vec![TStmt { kind: TS::Expr(x), span }];
         }
-        if self.t.get(ret) == TyK::Unit {
+        if *self.t.kind_ref(ret) == TyK::Unit {
             let written = self.frame().lambda.is_some_and(|l| matches!(self.lambdas[l.ix()].src, LamSrc::Lambda { .. }));
             if written && self.coro_result(x.ty).is_some() && !self.cxr().env.is_std {
                 self.never_awaited(x.ty, span);
@@ -832,7 +832,7 @@ impl<'a> Checker<'a> {
             let none = TExpr::new(TK::None, ret, span);
             return vec![TStmt { kind: TS::Expr(x), span }, TStmt { kind: TS::Return(Some(none)), span }];
         }
-        if self.t.get(x.ty) == TyK::Unit && self.value_or_none(ret, open, span) {
+        if *self.t.kind_ref(x.ty) == TyK::Unit && self.value_or_none(ret, open, span) {
             return vec![];
         }
         // `{"add": lambda a, b: a + b, "div": divide}` where `divide` gives a number or a text

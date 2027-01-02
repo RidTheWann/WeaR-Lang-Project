@@ -72,7 +72,7 @@ impl<'a> Checker<'a> {
             return true;
         }
         let alone = !matches!(method, "__eq__" | "__contains__" | "__getitem__" | "__slice__" | "__divmod__" | "__rdivmod__");
-        alone && matches!(self.t.get(ty), TyK::Nom(..)) && !self.is_json(ty)
+        alone && matches!(self.t.kind_ref(ty), TyK::Nom(..)) && !self.is_json(ty)
     }
 
     /// `0 + x` is another object than `x`: its class has an `__radd__` that knows ints. One with `return self`, as in

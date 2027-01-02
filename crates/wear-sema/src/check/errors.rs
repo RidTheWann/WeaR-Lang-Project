@@ -270,7 +270,7 @@ impl<'a> Checker<'a> {
 
     /// `d[k]`, `del d[k]`, `s.remove(k)`: the KeyError has the text of a key that is no text itself.
     pub(super) fn note_key(&mut self, key: Ty) {
-        self.errors.keys |= !matches!(self.t.get(key), TyK::Str);
+        self.errors.keys |= !matches!(self.t.kind_ref(key), TyK::Str);
     }
 
     /// `SystemExit(code)`: a number, a text, none or a value of any kind.

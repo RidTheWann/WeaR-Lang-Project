@@ -194,7 +194,7 @@ impl<'a> Checker<'a> {
     /// Sends a value out. The first one fixes the element type.
     fn yield_value(&mut self, x: TExpr, elem: Ty, name: String, span: Span) -> TBlock {
         let at = x.span;
-        if self.t.get(x.ty) == TyK::Never {
+        if *self.t.kind_ref(x.ty) == TyK::Never {
             return vec![st(TS::Expr(x), span)];
         }
         let ret = self.frame().ret.clone();
@@ -206,9 +206,9 @@ impl<'a> Checker<'a> {
             self.coerce(x, elem, &Why::Return(name))
         } else {
             let from = if self.t.open_lit(x.ty) { x.ty } else { self.concrete(x.ty) };
-            let optional = matches!(self.t.get(from), TyK::NoneT | TyK::Optional(_));
+            let optional = matches!(self.t.kind_ref(from), TyK::NoneT | TyK::Optional(_));
             let own = self.cxr().env.frames.len() == 1;
-            if ret.inferred && own && optional && !matches!(self.t.get(elem), TyK::Optional(_) | TyK::Error) {
+            if ret.inferred && own && optional && !matches!(self.t.kind_ref(elem), TyK::Optional(_) | TyK::Error) {
                 // The function is checked again with optional elements.
                 self.cx().want_ret_opt = true;
                 self.after_call();
@@ -317,7 +317,7 @@ impl<'a> Checker<'a> {
     pub fn steps_of(&mut self, x: TExpr) -> TExpr {
         let ty = self.concrete(x.ty);
         let sending = self.d.stop_classes.map(|c| c[2]);
-        if !matches!(self.t.get(ty), TyK::Nom(d, _) if Some(d) == sending) {
+        if !matches!(self.t.kind_ref(ty), &TyK::Nom(d, _) if Some(d) == sending) {
             return x;
         }
         let span = x.span;
@@ -370,11 +370,11 @@ impl<'a> Checker<'a> {
         let (mut found, mut results): (Vec<Ty>, Vec<Ty>) = (vec![], vec![]);
         for t in all {
             let all = self.concrete(t);
-            let t = if let TyK::Optional(x) = self.t.get(all) { x } else { all };
+            let t = if let &TyK::Optional(x) = self.t.kind_ref(all) { x } else { all };
             let t = if self.t.open_lit(t) { INT } else { t };
-            let nothing = matches!(self.t.get(t), TyK::Nom(d, _) if Some(d) == self.d.nothing_class);
+            let nothing = matches!(self.t.kind_ref(t), &TyK::Nom(d, _) if Some(d) == self.d.nothing_class);
             if !nothing && !self.t.has_vars(t) {
-                let all = if matches!(self.t.get(all), TyK::Optional(_)) { self.t.optional(t) } else { t };
+                let all = if matches!(self.t.kind_ref(all), TyK::Optional(_)) { self.t.optional(t) } else { t };
                 for (list, t) in [(&mut found, t), (&mut results, all)] {
                     if !list.contains(&t) {
                         list.push(t);
@@ -466,7 +466,7 @@ impl<'a> Checker<'a> {
                 return self.prelude_call("__as_items_of", vec![x, empty], span);
             }
             // `", ".join(Method)` where `class Method(StrEnum)`
-            let plain = matches!(self.t.get(elem), TyK::Int(_) | TyK::Float(_) | TyK::Str) && self.is_plain_enum(e);
+            let plain = matches!(self.t.kind_ref(elem), TyK::Int(_) | TyK::Float(_) | TyK::Str) && self.is_plain_enum(e);
             return if plain { self.prelude_call("__plain_items", vec![x], span) } else { x };
         }
         if self.collects(t, set) { self.prelude_call(make, vec![x], span) } else { x }
@@ -488,7 +488,7 @@ impl<'a> Checker<'a> {
     /// with the type `to`.
     pub fn wider_values(&mut self, x: TExpr, to: Ty) -> TExpr {
         let (TyK::Dict(k, from), TyK::Dict(key_to, v)) = (self.t.get(x.ty), self.t.get(to)) else { return x };
-        let into_json = self.is_json(v) && !self.is_json(from) && self.t.get(from) != TyK::Error;
+        let into_json = self.is_json(v) && !self.is_json(from) && *self.t.kind_ref(from) != TyK::Error;
         let grows = matches!((self.t.get(from), self.t.get(v)), (TyK::Int(_), TyK::Float(_))) && !self.t.open_lit(from);
         let any_keys = self.is_json(key_to) && !self.is_json(k) && self.can_be_any(k);
         if !into_json && !grows && !any_keys || !any_keys && !self.t.unify(k, key_to) {

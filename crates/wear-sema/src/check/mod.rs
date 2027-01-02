@@ -1478,14 +1478,14 @@ impl<'a> Checker<'a> {
         }
         self.insts[id.ix()].only_raises = !falls && ret.first.is_none();
         if falls {
-            if classes::is_empty(def) && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+            if classes::is_empty(def) && self.is_abstract(f) && *self.t.kind_ref(ret.ty) != TyK::Unit {
                 // `def area(self): pass` in a base class without objects: only the methods that override it have a result.
                 let at = def.name.span;
                 let text = format!("{} returns a value only in the subclasses", self.d.func(f).name());
                 let error = self.construct_std("NotImplementedError", vec![TExpr::new(TK::Str(text.into()), STR, at)], at);
                 body.push(TStmt { kind: TS::Raise(error), span: at });
                 self.insts[id.ix()].never_returns = true;
-            } else if self.strict && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+            } else if self.strict && self.is_abstract(f) && *self.t.kind_ref(ret.ty) != TyK::Unit {
                 self.diag(
                     Diag::error(
                         def.name.span,
@@ -1528,7 +1528,7 @@ impl<'a> Checker<'a> {
             if !self.cxr().writes().names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
                 continue;
             }
-            if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Error) {
+            if !matches!(self.t.kind_ref(ty), TyK::Optional(_) | TyK::NoneT | TyK::Error) {
                 let own = self.open(at, 0);
                 let x = self.coerce(TExpr::new(TK::Var(v), ty, at), own, &Why::Value);
                 let v = self.declare(name, own, at, VarKind::Block);

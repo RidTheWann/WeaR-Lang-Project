@@ -42,9 +42,9 @@ impl<'a> Checker<'a> {
             TyK::Dict(k, t) => (Some(k), t),
             _ => return x,
         };
-        let simple = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Str | TyK::Int(_));
+        let simple = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::Str | TyK::Int(_));
         // `m.groupdict()` has `str?`
-        let inner = if let TyK::Optional(t) = self.t.get(item) { t } else { item };
+        let inner = if let &TyK::Optional(t) = self.t.kind_ref(item) { t } else { item };
         if !simple(self, inner) || self.t.root(item).is_some() || self.t.root(inner).is_some() {
             return x;
         }
@@ -72,7 +72,7 @@ impl<'a> Checker<'a> {
             let made = self.json_call("__mixed_copy", vec![x], span);
             return if matches!(made.kind, TK::Error) { made } else { TExpr { ty, ..made } };
         }
-        if self.t.shallow(own) == FLOAT && matches!(self.t.get(item), TyK::Int(_)) {
+        if self.t.shallow(own) == FLOAT && matches!(self.t.kind_ref(item), TyK::Int(_)) {
             let made = self.prelude_call(crate::rebind::FLOATS, vec![x], span);
             return TExpr { ty, ..made };
         }
@@ -205,7 +205,7 @@ impl<'a> Checker<'a> {
         }
         let mut done = false;
         for (from, to) in qs.iter().copied().zip(ps.iter().copied()).chain([(r, s)]) {
-            let of_class = |s: &Self, t: Ty| s.is_class(if let TyK::Func(_, r) = s.t.get(t) { r } else { t });
+            let of_class = |s: &Self, t: Ty| s.is_class(if let &TyK::Func(_, r) = s.t.kind_ref(t) { r } else { t });
             if self.t.zonk(from) != self.t.zonk(to) && of_class(self, from) && of_class(self, to) {
                 done |= self.widen(from, to, &Why::Element, span);
             }
@@ -218,7 +218,7 @@ impl<'a> Checker<'a> {
         if self.cxr().env.is_std {
             return;
         }
-        let (a, b) = if matches!(self.t.get(from), TyK::Float(_)) { ("float", "int") } else { ("int", "float") };
+        let (a, b) = if matches!(self.t.kind_ref(from), TyK::Float(_)) { ("float", "int") } else { ("int", "float") };
         self.floats.entry(name.into()).or_insert_with(|| {
             let d = Diag::warning(
                 span,
@@ -242,7 +242,7 @@ impl<'a> Checker<'a> {
         if self.same_record(from, to) {
             return true;
         }
-        let plain = matches!(self.t.get(to), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
+        let plain = matches!(self.t.kind_ref(to), TyK::Str | TyK::Int(_) | TyK::Float(_) | TyK::Bool);
         let any = match why {
             Why::Return(_) | Why::Element | Why::Field(_) | Why::Part => self.is_any_text(from, to) || plain && !self.strict && self.is_json(from),
             Why::Arg { .. } => self.is_any_text(from, to),
@@ -412,7 +412,7 @@ impl<'a> Checker<'a> {
         if self.t.mentions(value, root) {
             return false;
         }
-        let new = if matches!(self.t.get(value), TyK::NoneT) { return false } else { self.t.optional(value) };
+        let new = if matches!(self.t.kind_ref(value), TyK::NoneT) { return false } else { self.t.optional(value) };
         self.new_type(root, site, new, span);
         true
     }
@@ -424,7 +424,7 @@ impl<'a> Checker<'a> {
             return false;
         }
         let kinds = [from, to].map(|t| self.t.shallow(t) == FLOAT);
-        let numbers = [from, to].iter().all(|t| self.t.open_lit(*t) || matches!(self.t.get(*t), TyK::Int(_) | TyK::Float(_)));
+        let numbers = [from, to].iter().all(|t| self.t.open_lit(*t) || matches!(self.t.kind_ref(*t), TyK::Int(_) | TyK::Float(_)));
         if !numbers || kinds[0] == kinds[1] || !self.t.root(to).is_some_and(|r| self.is_shared_root(r)) {
             return false;
         }

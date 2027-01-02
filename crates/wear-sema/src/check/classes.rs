@@ -120,13 +120,13 @@ impl<'a> Checker<'a> {
             self.in_module(module, env, |s| {
                 for (name, v, e) in defaults {
                     let x = s.default_value(&name, e, |s| s.expr(e, None));
-                    let t = if s.t.get(x.ty) == TyK::NoneT {
+                    let t = if *s.t.kind_ref(x.ty) == TyK::NoneT {
                         let v = s.open(e.span, 0);
                         s.t.optional(v)
                     } else {
                         x.ty
                     };
-                    if s.endless_defaults.contains(&e.span) || !s.t.has_error(t) && s.t.get(t) != TyK::Unit {
+                    if s.endless_defaults.contains(&e.span) || !s.t.has_error(t) && *s.t.kind_ref(t) != TyK::Unit {
                         s.share_literals(t);
                         s.t.unify(v, t);
                     }
@@ -240,7 +240,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn base_type(&mut self, ty: Ty) -> Option<Ty> {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return None };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return None };
         self.d.ty(d).base_decl?;
         let (d, i) = self.nom(ty)?;
         self.noms[d.0 as usize][i].base
@@ -248,7 +248,7 @@ impl<'a> Checker<'a> {
 
     /// Types of all payload fields of an enum.
     pub fn payload_types(&mut self, ty: Ty) -> Vec<Ty> {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return vec![] };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return vec![] };
         let n = self.d.ty(d).variants.len();
         (0..n).flat_map(|i| self.variant_fields(ty, i)).collect()
     }
@@ -285,7 +285,7 @@ impl<'a> Checker<'a> {
     pub fn find_method(&mut self, ty: Ty, name: &str, args: Option<usize>) -> Option<(FnId, Ty)> {
         let mut at = Some(ty);
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { break };
             if let Some(fs) = self.d.ty(d).methods.get(name) {
                 return Some((self.pick(fs, args), self.visible(t)));
             }
@@ -317,7 +317,7 @@ impl<'a> Checker<'a> {
                 });
                 return Some((f.unwrap_or(top[0]), t));
             }
-            at = if matches!(self.t.get(t), TyK::Nom(..)) { self.base_type(link) } else { None };
+            at = if matches!(self.t.kind_ref(t), TyK::Nom(..)) { self.base_type(link) } else { None };
         }
         None
     }
@@ -326,7 +326,7 @@ impl<'a> Checker<'a> {
     pub fn implied_method(&mut self, ty: Ty, name: &str) -> Option<(FnId, Ty)> {
         let mut at = Some(ty);
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { break };
             if let Some(f) = self.d.ty(d).implied.get(name) {
                 return Some((*f, self.visible(t)));
             }
@@ -396,7 +396,7 @@ impl<'a> Checker<'a> {
                             _ => self.lower_type_in(te, m, &[]),
                         };
                         let have = if self.t.open_lit(ty) {
-                            if !matches!(self.t.get(want), TyK::Int(_) | TyK::Float(_)) {
+                            if !matches!(self.t.kind_ref(want), TyK::Int(_) | TyK::Float(_)) {
                                 return None;
                             }
                             self.concrete(ty)
@@ -422,7 +422,7 @@ impl<'a> Checker<'a> {
                     let rank = all(self, params, &ps, env)?;
                     match ret {
                         Some(te) => Some(rank + self.match_pattern(te, m, r, env)?),
-                        None => (self.t.get(r) == TyK::Unit).then_some(rank),
+                        None => (*self.t.kind_ref(r) == TyK::Unit).then_some(rank),
                     }
                 }
                 _ => None,
@@ -699,7 +699,7 @@ impl<'a> Checker<'a> {
         if !decl.is_std || decl.owner != FnOwner::None || !super::infer::NEW_LISTS.contains(&&**decl.name()) {
             return false;
         }
-        params.iter().any(|p| matches!(self.t.get(*p), TyK::List(t) if self.is_class(t)))
+        params.iter().any(|p| matches!(self.t.kind_ref(*p), &TyK::List(t) if self.is_class(t)))
     }
 
     /// What is not known yet about a recursive call, such as the type of `[]`, of the parameters of a lambda or
@@ -806,7 +806,7 @@ impl<'a> Checker<'a> {
 
     /// Declares that `method` is called on objects whose static class is `class`.
     pub fn virtual_call(&mut self, class: Ty, method: &str, inst: InstId) {
-        let TyK::Nom(d, _) = self.t.get(class) else { return };
+        let &TyK::Nom(d, _) = self.t.kind_ref(class) else { return };
         if self.d.ty(d).children.is_empty() {
             if let InstKind::Fn(f) = self.insts[inst.ix()].kind {
                 self.runs_empty(f);
@@ -899,7 +899,7 @@ impl<'a> Checker<'a> {
         for (r, other, g) in [(r1, r0, f), (r0, r1, base_fn)] {
             let g = self.d.func(g);
             let silent = !self.strict && !g.is_std && g.def.ret.is_none() && self.pass <= super::widen::MAX_PASSES;
-            if silent && self.t.get(r) == TyK::Unit && self.t.get(other) != TyK::Unit && self.gives_none.insert(g.def.name.span) {
+            if silent && *self.t.kind_ref(r) == TyK::Unit && *self.t.kind_ref(other) != TyK::Unit && self.gives_none.insert(g.def.name.span) {
                 self.start_again = true;
                 return;
             }
@@ -1059,7 +1059,7 @@ impl<'a> Checker<'a> {
         let FnOwner::Type(own) = self.d.func(f).owner else { return None };
         let mut at = self.in_line(owner, own).and_then(|t| self.base_type(t));
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { return None };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { return None };
             if let Some(fs) = self.d.ty(d).methods.get(&name).cloned() {
                 for g in fs {
                     let decl = self.d.func(g);
@@ -1169,7 +1169,7 @@ impl<'a> Checker<'a> {
         let name = self.fields(class).get(index as usize)?.0.clone();
         let mut at = class;
         loop {
-            let TyK::Nom(d, _) = self.t.get(at) else { return None };
+            let &TyK::Nom(d, _) = self.t.kind_ref(at) else { return None };
             if let Some(e) = self.d.ty(d).defaults.iter().find(|f| f.name == name).and_then(|f| f.default) {
                 return Some((e, at));
             }
@@ -1371,7 +1371,7 @@ impl<'a> Checker<'a> {
 
     /// A method that was meant to be the `__init__` the class does not have: `_init_`, `__int__`.
     pub(super) fn misspelt_init(&self, class: Ty) -> Option<Diag> {
-        let TyK::Nom(id, _) = self.t.get(class) else { return None };
+        let &TyK::Nom(id, _) = self.t.kind_ref(class) else { return None };
         if self.d.find_method(id, "__init__").is_some() {
             return None;
         }
@@ -1428,7 +1428,7 @@ impl<'a> Checker<'a> {
 
     /// The field gets its value in the `__init__` of a base class, which the one of `class` forgets to call.
     fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
-        let TyK::Nom(id, _) = self.t.get(class) else { return None };
+        let &TyK::Nom(id, _) = self.t.kind_ref(class) else { return None };
         let init = |id: DeclId| self.d.find_method(id, "__init__").map(|(owner, fs)| (owner, self.d.func(fs[0]))).filter(|f| !f.1.is_std);
         fn calls_init(b: &ast::Block) -> bool {
             let direct = |s| scan::stmt_exprs(s).any(|e| scan::calls_name(e, "__init__"));
@@ -1531,7 +1531,7 @@ impl<'a> Checker<'a> {
     /// see `late_fields.rs`. False: that is not possible.
     fn comes_later(&mut self, class: Ty, index: u32, name: &Name) -> bool {
         let Some((owner, _)) = self.field_decl(class, index) else { return false };
-        let TyK::Nom(d, _) = self.t.get(owner) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(owner) else { return false };
         let t = self.d.ty(d);
         let open = !self.strict && t.kind == TypeKind::Class && !t.frozen && !self.is_std_mod(t.module);
         if !open || self.outside.iter().any(|o| o.0 == d && o.1 == *name) {

@@ -27,7 +27,7 @@ impl<'a> Checker<'a> {
     pub fn in_line(&mut self, class: Ty, d: DeclId) -> Option<Ty> {
         let mut at = class;
         loop {
-            let TyK::Nom(c, _) = self.t.get(at) else { return None };
+            let &TyK::Nom(c, _) = self.t.kind_ref(at) else { return None };
             if c == d || self.d.real(c) == d {
                 return Some(at);
             }

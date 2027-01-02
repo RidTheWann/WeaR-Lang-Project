@@ -32,7 +32,7 @@ impl<'a> Checker<'a> {
     /// `o.name` where the class of `o`, or one below it, has such a variable.
     pub(super) fn variable_of(&mut self, o: &TExpr, name: &Ident, span: Span) -> Option<TExpr> {
         let ty = self.t.zonk(o.ty);
-        let TyK::Nom(d, _) = self.t.get(ty) else { return None };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return None };
         let base = self.class_variable(d, &name.name).map(|v| v.1);
         if !self.is_class(ty) || self.d.ty(d).children.is_empty() || self.field(ty, &name.name).is_some() {
             return base.map(|g| self.variable_read(o, g, span));
@@ -64,7 +64,7 @@ impl<'a> Checker<'a> {
     fn other_sources(&mut self, ty: Ty, base: Option<Source>, find: impl Fn(&mut Self, DeclId) -> Option<Source>) -> Vec<(Ty, Option<Source>)> {
         let mut out: Vec<(Ty, Option<Source>)> = vec![];
         for class in self.classes_below(ty) {
-            let TyK::Nom(d, _) = self.t.get(class) else { continue };
+            let &TyK::Nom(d, _) = self.t.kind_ref(class) else { continue };
             let own = find(self, d);
             let mut above = base;
             for (t, s) in &out {
@@ -121,7 +121,7 @@ impl<'a> Checker<'a> {
     }
 
     fn attr_of_class(&mut self, o: TExpr, ty: Ty, name: &'a Ident, span: Span) -> Option<TExpr> {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return None };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return None };
         if self.d.ty(d).kind == TypeKind::Enum || self.is_json(ty) {
             return None;
         }
@@ -201,7 +201,7 @@ impl<'a> Checker<'a> {
         let before = self.moment();
         let o = self.value(x, None);
         let ty = self.concrete(o.ty);
-        let is_own = matches!(self.t.get(ty), TyK::Nom(d, _) if matches!(self.d.ty(d).kind, TypeKind::Class | TypeKind::Struct));
+        let is_own = matches!(self.t.kind_ref(ty), &TyK::Nom(d, _) if matches!(self.d.ty(d).kind, TypeKind::Class | TypeKind::Struct));
         if !is_own || self.is_json(ty) {
             self.go_back(&before);
             return Err(args);
@@ -219,7 +219,7 @@ impl<'a> Checker<'a> {
             let new = self.new_of_kind(t, args.clone(), span);
             news.push((t, self.upcast_to(new, ty)));
         }
-        let abstract_ = matches!(self.t.get(ty), TyK::Nom(d, _) if self.missing_method(d).is_some());
+        let abstract_ = matches!(self.t.kind_ref(ty), &TyK::Nom(d, _) if self.missing_method(d).is_some());
         if abstract_ || !news.is_empty() && self.unused_class(ty) {
             if let Some((_, last)) = news.pop() {
                 news.reverse();

@@ -386,7 +386,7 @@ impl<'a> Checker<'a> {
 
     pub(super) fn is_func(&mut self, t: Ty) -> bool {
         let t = self.concrete(t);
-        matches!(self.t.get(t), TyK::Func(..))
+        matches!(self.t.kind_ref(t), TyK::Func(..))
     }
 
     pub(super) fn known_arity(&self, span: Span) -> Option<usize> {

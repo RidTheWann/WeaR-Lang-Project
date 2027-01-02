@@ -289,7 +289,7 @@ impl<'a> Checker<'a> {
     /// The text of `x` in `f"{x}"`: `__format__("")` where a class has this method, `str(x)` everywhere else.
     pub(super) fn shown_text(&mut self, x: TExpr) -> TExpr {
         let ty = self.concrete(x.ty);
-        let inner = if let TyK::Optional(t) = self.t.get(ty) { t } else { ty };
+        let inner = if let &TyK::Optional(t) = self.t.kind_ref(ty) { t } else { ty };
         if !self.formats_itself(inner) {
             return self.to_str(x);
         }
@@ -300,7 +300,7 @@ impl<'a> Checker<'a> {
     /// A class of the program with `__format__`, or a value of any kind that can be an object of one. The library has
     /// this method only where an empty format gives `str(x)`.
     fn formats_itself(&mut self, ty: Ty) -> bool {
-        if !matches!(self.t.get(ty), TyK::Nom(..)) {
+        if !matches!(self.t.kind_ref(ty), TyK::Nom(..)) {
             return false;
         }
         if self.is_json(ty) {
