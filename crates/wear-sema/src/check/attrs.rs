@@ -102,7 +102,7 @@ impl<'a> Checker<'a> {
         let more = fields.iter().any(|f| &*f.0 == MORE);
         let fields = fields.into_iter().enumerate().filter(|(_, f)| real(&f.0)).map(|(i, (n, t))| (i as u32, n, t)).collect();
         let mut own = Own { fields, shared: vec![], properties: vec![], methods: vec![], more };
-        let TyK::Nom(d, _) = self.t.get(ty) else { return own };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return own };
         let mut seen: Vec<Name> = own.fields.iter().map(|f| f.1.clone()).collect();
         for c in self.d.ty(d).line.clone() {
             let c = self.d.ty(c);
@@ -263,7 +263,7 @@ impl<'a> Checker<'a> {
                     return x;
                 }
                 let mut out = vec![];
-                let frozen = !past && matches!(self.t.get(o.ty), TyK::Nom(d, _) if self.d.ty(d).frozen);
+                let frozen = !past && matches!(self.t.kind_ref(o.ty), &TyK::Nom(d, _) if self.d.ty(d).frozen);
                 let names: Vec<Name> = own.fields.iter().map(|f| f.1.clone()).chain(own.properties.iter().cloned()).collect();
                 for n in &names {
                     // The value must not be the one that tells the type of the field.

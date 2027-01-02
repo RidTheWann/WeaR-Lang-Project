@@ -11,7 +11,6 @@
 //! runtime calls. They and what they call stop the program.
 
 use crate::check::{Checker, InstKind, Op};
-use crate::scan;
 use crate::tir::*;
 use crate::ty::*;
 use crate::uses::LamBodies;
@@ -145,7 +144,7 @@ pub fn analyse(c: &mut Checker, lams: &LamBodies, canon: &[InstId]) -> Raising {
             TyK::Nom(d, _) => c.d.ty(*d).base_decl.is_some() || !c.d.ty(*d).children.is_empty(),
             _ => false,
         };
-        if f.def.is_async || scan::yields(&f.def.body) || (f.has_self() && inst.self_ty.is_some_and(in_family)) {
+        if f.def.is_async || f.def.body.yields() || (f.has_self() && inst.self_ty.is_some_and(in_family)) {
             values.push(i);
         }
     }

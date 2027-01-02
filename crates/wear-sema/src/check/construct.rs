@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
     /// `super().name()` with the class it is looked up in. The result: what has a value afterwards.
     pub(super) fn self_call(&mut self, from: Option<DeclId>, name: &str, span: Span) -> Vec<u32> {
         let Some(class) = self.cxr().init.as_ref().map(|i| i.class) else { return vec![] };
-        let TyK::Nom(d, _) = self.t.get(class) else { return vec![] };
+        let &TyK::Nom(d, _) = self.t.kind_ref(class) else { return vec![] };
         let n = self.d.needs(d, from, &name.into(), &mut vec![]);
         let fields = self.fields(class);
         let mut missing = self.unassigned_fields();

@@ -121,7 +121,7 @@ impl<'a> Checker<'a> {
                             TyK::Weak(_) => part(TK::Field(x.clone().boxed(), i as u32), t),
                             _ => self.field_of(x.clone(), &Ident { name, span }, span, None),
                         };
-                        parts.push(if matches!(self.t.get(t), TyK::Weak(_)) { p } else { self.copy_part(p, &v, span) });
+                        parts.push(if matches!(self.t.kind_ref(t), TyK::Weak(_)) { p } else { self.copy_part(p, &v, span) });
                     }
                     part(TK::StructLit(parts), ty)
                 }
@@ -171,7 +171,7 @@ impl<'a> Checker<'a> {
 
     fn copy_by_class(&mut self, x: TExpr, v: &TExpr, span: Span) -> TExpr {
         let ty = self.t.zonk(x.ty);
-        if self.json_entry("_Thing").and_then(|e| e.ty).is_some_and(|t| matches!(self.t.get(ty), TyK::Nom(d, _) if d == t)) {
+        if self.json_entry("_Thing").and_then(|e| e.ty).is_some_and(|t| matches!(self.t.kind_ref(ty), &TyK::Nom(d, _) if d == t)) {
             return self.copy_held(x, v, span);
         }
         // The classes nearest to `ty` come first in the list and are asked last.

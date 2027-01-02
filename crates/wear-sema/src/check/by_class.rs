@@ -72,7 +72,7 @@ impl<'a> Checker<'a> {
 
     /// The last of `calls` whose test holds, else `base`.
     pub(super) fn choose(&mut self, mut setup: TBlock, calls: Vec<(TExpr, TExpr)>, base: TExpr, span: Span) -> TExpr {
-        let no_value = |s: &Self, x: &TExpr| matches!(s.t.get(x.ty), TyK::Unit | TyK::Never);
+        let no_value = |s: &Self, x: &TExpr| matches!(s.t.kind_ref(x.ty), TyK::Unit | TyK::Never);
         let run = |x: TExpr| vec![TStmt { kind: TS::Expr(x), span }];
         if no_value(self, &base) && calls.iter().all(|c| no_value(self, &c.1)) {
             let all = calls.into_iter().fold(run(base), |rest, (t, x)| vec![TStmt { kind: TS::If(t, run(x), rest), span }]);
@@ -80,12 +80,12 @@ impl<'a> Checker<'a> {
             return block(setup, TExpr::new(TK::Zero, UNIT, span));
         }
         // A method without `return` gives none.
-        let value = |s: &Self, x: TExpr| if s.t.get(x.ty) == TyK::Unit { block(run(x), TExpr::new(TK::None, NONE_T, span)) } else { x };
+        let value = |s: &Self, x: TExpr| if *s.t.kind_ref(x.ty) == TyK::Unit { block(run(x), TExpr::new(TK::None, NONE_T, span)) } else { x };
         let base = value(self, base);
         let calls: Vec<(TExpr, TExpr)> = calls.into_iter().map(|(t, x)| (t, value(self, x))).collect();
         let mut ty = base.ty;
         for (_, x) in &calls {
-            if matches!(self.t.get(x.ty), TyK::Never) {
+            if matches!(self.t.kind_ref(x.ty), TyK::Never) {
                 continue;
             }
             ty = match self.t.get(ty) {
@@ -99,7 +99,7 @@ impl<'a> Checker<'a> {
                 },
             };
         }
-        let fit = |s: &mut Self, x: TExpr| if s.t.get(x.ty) == TyK::Never { s.never_as(x, ty) } else { s.coerce(x, ty, &Why::Value) };
+        let fit = |s: &mut Self, x: TExpr| if *s.t.kind_ref(x.ty) == TyK::Never { s.never_as(x, ty) } else { s.coerce(x, ty, &Why::Value) };
         let mut r = fit(self, base);
         for (t, x) in calls {
             let x = fit(self, x);
@@ -170,7 +170,7 @@ impl<'a> Checker<'a> {
 
     /// A class below `ty` has another form of `f`, for some arguments.
     fn has_forms(&mut self, ty: Ty, f: FnId) -> bool {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
         if self.d.ty(d).children.is_empty() {
             return false;
         }
@@ -220,7 +220,7 @@ impl<'a> Checker<'a> {
 
     /// The program makes objects of this class, as far as it is known. If one turns up later, everything starts again.
     pub(super) fn may_have_objects(&mut self, class: Ty) -> bool {
-        let TyK::Nom(d, _) = self.t.get(class) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(class) else { return false };
         if self.made_before.contains(&d) || !self.unused_class(class) {
             return true;
         }

@@ -24,32 +24,47 @@ pub fn is_class_var(t: &TypeExpr) -> bool {
     matches!(&t.kind, TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "ClassVar"))
 }
 
+/// The names of the base classes without the modules in front.
+pub fn base_names(c: &ClassDef) -> impl Iterator<Item = Name> + '_ {
+    let last = |b: &TypeExpr| if let TypeExprKind::Name { path, .. } = &b.kind { path.last().map(|p| p.name) } else { None };
+    c.bases().filter_map(last)
+}
+
+/// Classes and one of their attributes each.
+type Pairs = HashSet<(Name, Name)>;
+
 #[derive(Default)]
 pub struct ClassAttrs {
     /// Base classes of each class of the program.
     bases: HashMap<Name, Vec<Name>>,
+    /// The other direction: the classes directly below each one.
+    children: HashMap<Name, Vec<Name>>,
     /// (class, attribute) with a value in the class body
-    declared: HashSet<(Name, Name)>,
+    declared: Pairs,
     /// `name: ClassVar[str]`
-    class_vars: HashSet<(Name, Name)>,
+    class_vars: Pairs,
+    /// What these two sets have for each class.
+    declaring: HashMap<Name, Vec<Name>>,
+    /// Every attribute in one of them.
+    names: HashSet<Name>,
     /// `Dog.count`
-    used: HashSet<(Name, Name)>,
+    used: Pairs,
     /// `Dog.count = 1`
-    assigned: HashSet<(Name, Name)>,
+    assigned: Pairs,
     /// `cls.count = 1` in a method of this class: the variable of the class itself or of one below it
-    by_cls: HashSet<(Name, Name)>,
+    by_cls: Pairs,
     /// `type(x).count`
     of_types: HashSet<Name>,
     /// `dog.count = 1`
     by_object: HashSet<Name>,
     /// `self.count = 1` in a method of this class
-    by_self: HashSet<(Name, Name)>,
+    by_self: Pairs,
     /// `dog = Dog()`: the class, unless the program uses the name for something else too.
     vars: HashMap<Name, Option<Name>>,
     /// `dog.count = 1`: who has the attribute turns out when all variables are known.
     open: Vec<(Name, Name)>,
     /// `items = []`, `table = {}` without a type
-    places: HashSet<(Name, Name)>,
+    places: Pairs,
     /// `cls.title = name`, where `cls` is a class that is a value
     sets: crate::ClassSets,
     /// `hasattr(cls, "key")`: the name, the class if it is known, and the place
@@ -91,6 +106,22 @@ struct Around {
     vars: bool,
 }
 
+/// The class and all that `next` leads to from there.
+fn reach(class: Name, next: &HashMap<Name, Vec<Name>>) -> Vec<Name> {
+    let mut all = vec![class];
+    let mut seen: HashSet<Name> = HashSet::default();
+    let mut at = 0;
+    while let Some(c) = all.get(at) {
+        for b in next.get(c).into_iter().flatten() {
+            if *b != class && seen.insert(*b) {
+                all.push(*b);
+            }
+        }
+        at += 1;
+    }
+    all
+}
+
 fn user(l: &Loaded) -> impl Iterator<Item = &Stmt> {
     l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body)
 }
@@ -107,19 +138,28 @@ impl ClassAttrs {
         let mut c = ClassAttrs { sets: l.class_sets.clone(), ..ClassAttrs::default() };
         for s in user(l) {
             if let StmtKind::Class(d) = &s.kind {
-                let last = |b: &TypeExpr| match &b.kind {
-                    TypeExprKind::Name { path, .. } => path.last().map(|p| p.name.clone()),
-                    _ => None,
-                };
-                c.bases.insert(d.name.name.clone(), d.bases().filter_map(last).collect());
-                let fields = d.fields.iter().filter(|f| f.default.is_some());
-                c.declared.extend(fields.map(|f| (d.name.name.clone(), f.name.name.clone())));
-                let class_vars = d.fields.iter().filter(|f| f.ty.as_ref().is_some_and(is_class_var));
-                c.class_vars.extend(class_vars.map(|f| (d.name.name.clone(), f.name.name.clone())));
+                let class = d.name.name;
+                c.bases.insert(class, base_names(d).collect());
+                for f in &d.fields {
+                    let (name, is_var) = (f.name.name, f.ty.as_ref().is_some_and(is_class_var));
+                    if is_var {
+                        c.class_vars.insert((class, name));
+                    }
+                    if f.default.is_some() {
+                        c.declared.insert((class, name));
+                    }
+                    if is_var || f.default.is_some() {
+                        c.declaring.entry(class).or_default().push(name);
+                        c.names.insert(name);
+                    }
+                }
                 // What `@cached_property` keeps (`size@cache12`) belongs to each object.
-                let places = d.fields.iter().filter(|f| f.ty.is_none() && !d.is_struct && !f.name.name.contains('@') && f.default.as_ref().is_some_and(|e| is_place(e) && !mentions(e, &d.name.name)));
-                c.places.extend(places.map(|f| (d.name.name.clone(), f.name.name.clone())));
+                let places = d.fields.iter().filter(|f| f.ty.is_none() && !d.is_struct && !f.name.name.contains('@') && f.default.as_ref().is_some_and(|e| is_place(e) && !mentions(e, &class)));
+                c.places.extend(places.map(|f| (class, f.name.name)));
             }
+        }
+        for (class, bases) in &c.bases {
+            bases.iter().for_each(|b| c.children.entry(*b).or_default().push(*class));
         }
         c
     }
@@ -146,104 +186,117 @@ impl ClassAttrs {
 
     /// There is one variable for the class instead of a field in every object.
     pub fn is_shared(&self, class: &Name, attr: &Name) -> bool {
-        if attr.ends_with(SET) || self.class_vars.iter().any(|(c, a)| a == attr && self.inherits(class, c)) {
+        let (above, below) = (self.above(*class), self.below(*class));
+        let any = |set: &Pairs, classes: &[Name]| classes.iter().any(|c| set.contains(&(*c, *attr)));
+        if attr.ends_with(SET) || any(&self.class_vars, &above) {
             return true;
         }
-        let through = |set: &HashSet<(Name, Name)>| set.iter().any(|(c, a)| a == attr && self.inherits(c, class));
-        let related = |c: &Name| c != class && (self.inherits(c, class) || self.inherits(class, c));
-        let redefined = self.declared.iter().any(|(c, a)| a == attr && related(c));
-        let own = self.by_self.iter().any(|(c, a)| a == attr && (c == class || related(c) || self.same_family(c, class, attr)));
+        let redefined = above.iter().chain(&below).any(|c| c != class && self.declared.contains(&(*c, *attr)));
+        let own = any(&self.by_self, &above) || any(&self.by_self, &below) || self.in_family(&self.by_self, class, attr);
         if own || self.by_object.contains(attr) {
             return false;
         }
         if redefined {
             // With another value in a subclass it depends on the object, and an assignment means the variable of a class.
             // So does the use of a list or dict: `registry = {}` in both with `cls.registry[name] = cls`.
-            let in_family = |set: &HashSet<(Name, Name)>| set.iter().any(|(c, a)| a == attr && self.same_family(c, class, attr));
+            let in_family = |set: &Pairs| self.in_family(set, class, attr);
             return in_family(&self.assigned) || in_family(&self.places) && (self.of_types.contains(attr) || in_family(&self.used));
         }
-        through(&self.used) || self.of_types.contains(attr) || self.places.contains(&(class.clone(), attr.clone()))
+        any(&self.used, &below) || self.of_types.contains(attr) || self.places.contains(&(*class, *attr))
     }
 
     pub fn is_assigned(&self, class: &Name, attr: &Name) -> bool {
-        self.assigned.iter().any(|(c, a)| a == attr && (self.inherits(c, class) || self.same_family(c, class, attr)))
+        self.below(*class).iter().any(|c| self.assigned.contains(&(*c, *attr))) || self.in_family(&self.assigned, class, attr)
     }
 
-    /// Both classes have the attribute from the same class above, or one of them has it from the other.
-    fn same_family(&self, a: &Name, b: &Name, attr: &Name) -> bool {
-        let firsts = || self.declared.iter().chain(&self.class_vars).filter(|(c, n)| n == attr && self.is_first(c, attr));
-        firsts().any(|(c, _)| self.inherits(a, c) && self.inherits(b, c))
+    /// `set` has the attribute for a class that has it from the same class above as `class`.
+    fn in_family(&self, set: &Pairs, class: &Name, attr: &Name) -> bool {
+        let firsts = self.above(*class).into_iter().filter(|c| self.is_first(c, attr));
+        !set.is_empty() && firsts.into_iter().any(|c| self.below(c).iter().any(|c| set.contains(&(*c, *attr))))
+    }
+
+    fn declares(&self, class: &Name, attr: &Name) -> bool {
+        self.declared.contains(&(*class, *attr)) || self.class_vars.contains(&(*class, *attr))
     }
 
     /// `class` declares the attribute, and no class above it does.
     pub fn is_first(&self, class: &Name, attr: &Name) -> bool {
-        let declares = |c: &Name| self.declared.iter().chain(&self.class_vars).any(|(d, a)| d == c && a == attr);
-        declares(class) && !self.declared.iter().chain(&self.class_vars).any(|(c, a)| a == attr && c != class && self.inherits(class, c))
+        self.declares(class, attr) && !self.above(*class).iter().any(|c| c != class && self.declares(c, attr))
     }
 
     pub fn is_declared(&self, attr: &Name) -> bool {
-        self.declared.iter().chain(&self.class_vars).any(|(_, a)| a == attr)
+        self.names.contains(attr)
+    }
+
+    /// All attributes that the class itself declares.
+    pub fn declared_by(&self, class: &Name) -> &[Name] {
+        self.declaring.get(class).map_or(&[], |a| a)
     }
 
     /// `Dog.count = 1`
     pub fn is_set_through(&self, class: &Name, attr: &Name) -> bool {
-        self.assigned.contains(&(class.clone(), attr.clone()))
+        self.assigned.contains(&(*class, *attr))
     }
 
     /// `cls.key = cls.__name__` in a method or `Dog.key = 1` where no class above says anything about `key`: the class and the
     /// name, the class above first.
     pub fn undeclared(&self) -> Vec<(Name, Name)> {
-        let related = |a: &Name, b: &Name| self.inherits(a, b) || self.inherits(b, a);
-        let known = |c: &Name, a: &Name| self.declared.iter().chain(&self.class_vars).any(|(d, n)| n == a && related(c, d));
-        let of_objects = |c: &Name, a: &Name| self.by_object.contains(a) || self.by_self.iter().any(|(d, n)| n == a && related(c, d));
-        let new = |(c, a): &&(Name, Name)| !a.starts_with("__") && !known(c, a) && !of_objects(c, a);
-        let all: Vec<&(Name, Name)> = self.assigned.iter().filter(new).collect();
-        let is_first = |c: &Name, a: &Name| !all.iter().any(|(d, n)| n == a && d != c && self.inherits(c, d));
-        let mut out: Vec<(Name, Name)> = all.iter().filter(|(c, a)| is_first(c, a)).map(|x| (*x).clone()).collect();
+        let known = |c: &Name, a: &Name| self.related(*c).iter().any(|d| self.declares(d, a) || self.by_self.contains(&(*d, *a)));
+        let new = |(c, a): &&(Name, Name)| !a.starts_with("__") && !self.by_object.contains(a) && !known(c, a);
+        let all: Pairs = self.assigned.iter().filter(new).copied().collect();
+        let is_first = |(c, a): &&(Name, Name)| !self.above(*c).iter().any(|d| d != c && all.contains(&(*d, *a)));
+        let mut out: Vec<(Name, Name)> = all.iter().filter(is_first).copied().collect();
         out.sort();
         out
     }
 
     pub fn assigned_names(&self) -> HashSet<Name> {
-        self.assigned.iter().map(|a| a.1.clone()).filter(|a| self.is_declared(a)).collect()
+        self.assigned.iter().map(|a| a.1).filter(|a| self.is_declared(a)).collect()
     }
 
     pub fn declare(&mut self, class: &Name, attr: &Name) {
-        self.declared.insert((class.clone(), attr.clone()));
+        self.declared.insert((*class, *attr));
+        self.declaring.entry(*class).or_default().push(*attr);
+        self.names.insert(*attr);
     }
 
     /// `c` has the variable `attr` of a class above, and the program may assign it through `c`: the base class it comes from.
     pub fn follows(&self, c: &ClassDef, attr: &Name) -> Option<TypeExpr> {
         let class = &c.name.name;
-        let has = |c: &Name| self.declared.iter().any(|(d, a)| a == attr && self.inherits(c, d));
-        if self.declared.contains(&(class.clone(), attr.clone())) || c.is_struct {
+        let declared = |c: &&Name| self.declared.contains(&(**c, *attr));
+        if declared(&class) || c.is_struct {
             return None;
         }
-        let set = self.assigned.contains(&(class.clone(), attr.clone())) || self.by_cls.iter().any(|(c, a)| a == attr && self.inherits(class, c));
+        let has = |c: &Name| self.above(*c).iter().any(|c| declared(&c));
+        let set = self.assigned.contains(&(*class, *attr)) || self.above(*class).iter().any(|c| self.by_cls.contains(&(*c, *attr)));
         let base = c.bases().find(|b| matches!(&b.kind, TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| has(&n.name))))?;
         let of = match &base.kind {
             TypeExprKind::Name { path, .. } => &path.last()?.name,
             _ => return None,
         };
-        let shared = self.declared.iter().any(|(d, a)| a == attr && self.inherits(of, d) && self.is_shared(d, attr));
+        let shared = self.above(*of).iter().filter(declared).any(|d| self.is_shared(d, attr));
         (set && shared).then(|| base.clone())
     }
 
     pub fn inherits(&self, class: &Name, base: &Name) -> bool {
-        let mut line = vec![class];
-        let mut at = 0;
-        while let Some(c) = line.get(at) {
-            if *c == base {
-                return true;
-            }
-            for b in self.bases.get(*c).into_iter().flatten() {
-                if !line.contains(&b) {
-                    line.push(b);
-                }
-            }
-            at += 1;
-        }
-        false
+        self.above(*class).contains(base)
+    }
+
+    /// The class and everything above it.
+    pub fn above(&self, class: Name) -> Vec<Name> {
+        reach(class, &self.bases)
+    }
+
+    /// The class and everything below it.
+    pub fn below(&self, class: Name) -> Vec<Name> {
+        reach(class, &self.children)
+    }
+
+    /// The class and everything above and below it.
+    pub fn related(&self, class: Name) -> Vec<Name> {
+        let mut all = self.above(class);
+        all.extend(self.below(class).into_iter().skip(1));
+        all
     }
 
     /// The name stands for something else than an object that was made for it.

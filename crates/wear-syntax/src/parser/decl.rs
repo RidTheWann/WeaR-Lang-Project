@@ -107,7 +107,7 @@ impl Parser<'_> {
                 self.in_method = true;
                 let span = self.span();
                 self.bump_kw();
-                Ident { name: "self".into(), span }
+                Ident { name: self.own_name, span }
             } else {
                 self.decl_name("a parameter", "parameter")?
             };

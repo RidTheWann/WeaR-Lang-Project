@@ -7,6 +7,7 @@ mod argparse;
 mod asked_none;
 mod attr_hooks;
 mod attr_props;
+mod bits;
 mod branch_defs;
 mod callables;
 mod check;
@@ -26,6 +27,7 @@ mod gen_use;
 mod hoist;
 mod imported;
 mod dispatch;
+mod draft;
 mod enums;
 mod generators;
 mod implied;
@@ -77,6 +79,7 @@ pub use check::MAY_BE_NONE;
 pub use modules::{module_files, normalize, std_module_names, std_source};
 pub use test_blocks::{list as list_tests, list_unittest, Test};
 
+use draft::Draft;
 use wear_ir::Program;
 use wear_syntax::diag::Diag;
 use wear_syntax::lexer::Lexed;
@@ -245,7 +248,7 @@ fn compile_with(
     let mut any_parts = wear_syntax::map::HashSet::default();
     // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.
     let mut named_params = wear_syntax::map::HashSet::default();
-    let mut valid: Option<(Program, Vec<Diag>)> = None;
+    let mut valid: Option<(Draft, Vec<Diag>)> = None;
     let mut rounds = 0;
     let mut error_values = false;
     // Whether records make errors is tried out once in the beginning and once when nothing else helps.
@@ -406,7 +409,7 @@ fn compile_with(
     };
     let result = match result {
         // Not before: a program that is checked once more with what was learned may be half-done.
-        Ok((program, _)) if cfg!(debug_assertions) && wear_ir::verify::verify(&program).is_err() => Err(vec![inconsistent(&program)]),
+        Ok((draft, warnings)) if cfg!(debug_assertions) => consistent(draft).map(|d| (d, warnings)).map_err(|e| vec![e]),
         r => r,
     };
     let shown = |mut ds: Vec<Diag>| {
@@ -414,12 +417,12 @@ fn compile_with(
         ds
     };
     Some(match result {
-        Ok((mut program, warnings)) => {
-            inline::inline(&mut program, &|f| sites::is_std(map, f));
-            finish::prune(&mut program);
-            sites::sites(&mut program, map);
+        Ok((mut draft, warnings)) => {
+            inline::inline(&mut draft, &|f| sites::is_std(map, f));
+            draft.trim();
+            sites::sites(&mut draft, map);
             diags.extend(shown(warnings));
-            Ok(Output { program, warnings: diags })
+            Ok(Output { program: draft.done(), warnings: diags })
         }
         Err(more) => {
             diags.extend(shown(more));
@@ -429,14 +432,20 @@ fn compile_with(
 }
 
 /// What an earlier round gave, if the later ones found nothing better. It was given up because something was missing.
-fn earlier(valid: Option<(Program, Vec<Diag>)>, worst: Option<Vec<Diag>>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+fn earlier(valid: Option<(Draft, Vec<Diag>)>, worst: Option<Vec<Diag>>) -> Result<(Draft, Vec<Diag>), Vec<Diag>> {
     match valid {
-        Some((program, _)) if wear_ir::verify::verify(&program).is_err() => {
-            Err(worst.filter(|w| w.iter().any(Diag::is_error)).unwrap_or_else(|| vec![inconsistent(&program)]))
-        }
-        Some(r) => Ok(r),
+        Some((draft, warnings)) => match consistent(draft) {
+            Ok(draft) => Ok((draft, warnings)),
+            Err(e) => Err(worst.filter(|w| w.iter().any(Diag::is_error)).unwrap_or_else(|| vec![e])),
+        },
         None => Err(worst.unwrap_or_default()),
     }
+}
+
+/// The same program if it is consistent, and otherwise a message about a mistake in the compiler.
+fn consistent(draft: Draft) -> Result<Draft, Diag> {
+    let program = draft.done();
+    if wear_ir::verify::verify(&program).is_err() { Err(inconsistent(&program)) } else { Ok(Draft::new(program)) }
 }
 
 fn inconsistent(program: &Program) -> Diag {
@@ -568,7 +577,7 @@ struct Wishes {
     class_sets: ClassSets,
 }
 
-fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Draft, Vec<Diag>), Vec<Diag>> {
     let mut floats = wear_syntax::map::HashSet::default();
     let mut dynamic = wear_syntax::map::HashSet::default();
     let mut last: Option<check::Checker> = None;
@@ -639,8 +648,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             wishes.placed.extend(unshared);
             return Err(diags);
         }
-        let program = match finish::finish(&mut c, loaded.std_modules.clone()) {
-            Ok(p) => p,
+        let draft = match finish::finish(&mut c, loaded.std_modules.clone()) {
+            Ok(d) => d,
             Err(more) => {
                 diags.extend(more);
                 return Err(diags);
@@ -654,6 +663,6 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.judge_unsure_counts();
         wishes.loses_names.extend(&c.loses_names);
         wishes.wants_any_functions |= c.wants_any_functions;
-        return Ok((program, diags));
+        return Ok((draft, diags));
     }
 }

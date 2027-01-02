@@ -61,7 +61,7 @@ impl<'a> Checker<'a> {
             return Some(TExpr::error(span));
         }
         let (x, tx) = match first {
-            Part::Test(x) if self.t.get(ty) == TyK::Bool => return Some(or(x, y)),
+            Part::Test(x) if *self.t.kind_ref(ty) == TyK::Bool => return Some(or(x, y)),
             first => self.as_value(first, span),
         };
         let Some(common) = self.join_values(tx, ty, want, as_text, span) else {
@@ -79,7 +79,7 @@ impl<'a> Checker<'a> {
     /// The type of an expression that gives a value of type `a` or one of type `b`. A bool stays one.
     pub(super) fn join_values(&mut self, a: Ty, b: Ty, want: Option<Ty>, as_text: bool, span: Span) -> Option<Ty> {
         let (a, b) = (self.concrete(a), self.concrete(b));
-        let one = (self.t.get(a) == TyK::Bool) != (self.t.get(b) == TyK::Bool);
+        let one = (*self.t.kind_ref(a) == TyK::Bool) != (*self.t.kind_ref(b) == TyK::Bool);
         if !one || as_text || self.cxr().env.is_std {
             return self.join_operands(a, b, want, as_text, span);
         }

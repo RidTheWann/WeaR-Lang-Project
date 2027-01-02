@@ -602,7 +602,7 @@ fn base_name(t: &TypeExpr) -> Option<&Name> {
 /// The type of a call of the function, if it is annotated: a coroutine for `async def`.
 fn call_type(f: &FuncDef) -> Option<TypeExpr> {
     let t = f.ret.clone()?;
-    if !f.is_async || scan::yields(&f.body) {
+    if !f.is_async || f.body.yields() {
         return Some(t);
     }
     let span = t.span;
@@ -613,7 +613,7 @@ pub fn no_result(f: &FuncDef) -> bool {
     match &f.ret {
         _ if f.is_async => false,
         Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
-        None => !scan::returns_value(&f.body) && !scan::yields(&f.body),
+        None => !f.body.returns_value() && !f.body.yields(),
     }
 }
 
@@ -1575,7 +1575,7 @@ impl Pass<'_> {
                     );
                     return None;
                 }
-                if scan::yields(&f.body) {
+                if f.body.yields() {
                     return Some(if waits { "asynccontextmanager" } else { "contextmanager" });
                 }
                 self.error(

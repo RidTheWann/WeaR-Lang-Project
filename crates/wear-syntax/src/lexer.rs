@@ -21,8 +21,8 @@ pub struct Lexed {
 /// Lexes a whole file.
 pub fn lex(src: &str, file: FileId, words: &Words) -> Lexed {
     let mut lx = Lexer::new(src, file, words, 0, src.len());
-    // Programs have a token for every four to five bytes.
-    lx.tokens.reserve(src.len() / 4 + 1);
+    // Programs have a token for every four to five bytes, dense ones for less than four. What is not used costs nothing.
+    lx.tokens.reserve(src.len() / 3 + 1);
     lx.run();
     lx.lost_divisions();
     lx.lonely_names();
@@ -135,6 +135,8 @@ mod class {
     pub const STOP: u8 = 4;
     /// One column wide.
     pub const COLUMN: u8 = 8;
+    /// Starts a token wherever it stands: no white space, and no part of a comment.
+    pub const CODE: u8 = 16;
 }
 
 const CLASS: [u8; 256] = {
@@ -145,7 +147,8 @@ const CLASS: [u8; 256] = {
         t[b] = (c.is_ascii_alphanumeric() || c == b'_') as u8 * class::WORD
             | c.is_ascii_digit() as u8 * class::DIGIT
             | matches!(c, b'"' | b'\'' | b'\\' | b'{' | b'}' | b'\n' | b'\r') as u8 * class::STOP
-            | (c.is_ascii() && !matches!(c, b'\t' | b'\r')) as u8 * class::COLUMN;
+            | (c.is_ascii() && !matches!(c, b'\t' | b'\r')) as u8 * class::COLUMN
+            | (c.is_ascii() && !matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c | b'#' | b'/' | b'\\')) as u8 * class::CODE;
         b += 1;
     }
     t
@@ -215,6 +218,8 @@ struct Lexer<'a> {
     pos: usize,
     end: usize,
     line: u32,
+    /// All characters are one byte long and one column wide.
+    plain: bool,
     /// Byte offset and column up to which columns were computed on the current line.
     col_pos: usize,
     col: u32,
@@ -264,6 +269,8 @@ impl<'a> Lexer<'a> {
             pos: lo,
             end: hi,
             line,
+            // Without `all`, which stops early, so that many bytes are looked at together.
+            plain: !src.as_bytes()[line_start..hi].iter().fold(false, |odd, b| odd | (*b >= 0x80) | (*b == b'\t') | (*b == b'\r')),
             col_pos: line_start,
             col: 0,
             indent: 0,
@@ -394,8 +401,8 @@ impl<'a> Lexer<'a> {
     /// `x = 5 // apples` divides by `apples`. If that name stands nowhere else it was meant as a comment.
     fn lonely_names(&mut self) {
         for (at, name) in std::mem::take(&mut self.lonely) {
-            let uses = self.tokens.iter().filter(|t| matches!(&t.kind, Tok::Word { text, .. } if *text == name)).count();
-            if uses <= 1 {
+            let place = self.seen.place(&name, of_bytes(name.as_bytes()));
+            if self.seen.slots[place].is_none_or(|w| w.times <= 1) {
                 let d = Diag::warning(self.span(at, at + 2), "`//` divides here, as in Python", "`//` di sini berarti pembagian, seperti di Python")
                     .help("write comments with `#`", "tulis komentar dengan `#`");
                 self.diags.push(d);
@@ -418,7 +425,12 @@ impl<'a> Lexer<'a> {
     }
 
     /// Column of a position on the current line, at or after the last one asked for.
+    #[inline]
     fn column(&mut self, pos: usize) -> u32 {
+        if self.plain { self.col + (pos - self.col_pos) as u32 } else { self.wide_column(pos) }
+    }
+
+    fn wide_column(&mut self, pos: usize) -> u32 {
         let between = &self.bytes[self.col_pos..pos];
         if between.iter().all(|&b| is(b, class::COLUMN)) {
             self.col += between.len() as u32;
@@ -443,7 +455,19 @@ impl<'a> Lexer<'a> {
     }
 
     /// Skips white space and comments.
+    #[inline]
     fn trivia(&mut self) -> Trivia {
+        // Most tokens stand directly behind the last one, or a space away from it.
+        let next = self.pos + (self.bytes.get(self.pos) == Some(&b' ')) as usize;
+        if self.bytes.get(next).is_some_and(|b| is(*b, class::CODE)) {
+            let space = next > self.pos;
+            self.pos = next;
+            return Trivia { space, ..Trivia::default() };
+        }
+        self.more_trivia()
+    }
+
+    fn more_trivia(&mut self) -> Trivia {
         let mut t = Trivia::default();
         let begin = self.pos;
         // True when something other than white space stands before `pos` on its line.
@@ -455,6 +479,9 @@ impl<'a> Lexer<'a> {
                 b'\n' => {
                     self.pos += 1;
                     self.newline(self.pos);
+                    while self.bytes.get(self.pos) == Some(&b' ') {
+                        self.pos += 1;
+                    }
                     t.newline = true;
                     code_before = false;
                 }
@@ -610,6 +637,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads the next token. `start` is true at the beginning of the file.
+    #[inline]
     fn token(&mut self, start: bool) -> Token {
         let t = self.trivia();
         let lo = self.pos;

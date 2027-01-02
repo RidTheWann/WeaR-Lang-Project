@@ -40,6 +40,13 @@ impl Mark {
     pub const IMPORT: Mark = Mark(1 << 13);
     /// `f(x) if ok else None` and `[f(x) for x in xs]` as statements
     pub const EFFECT: Mark = Mark(1 << 14);
+    /// `name := value`
+    pub const WALRUS: Mark = Mark(1 << 15);
+    /// An attribute of any object gets a value, or somebody mentions `__init__`.
+    pub const ATTR: Mark = Mark(1 << 16);
+    /// Expressions that [`Writes`](crate::scan::Writes) has to know for more than calls in them: names as conditions
+    /// or compared with none, `:=`, lambdas and generator expressions.
+    pub const TESTS: Mark = Mark(1 << 17);
 
     pub fn has(self, any: Mark) -> bool {
         self.0 & any.0 != 0
@@ -241,10 +248,10 @@ impl Marks {
             ExprKind::Name(_) => {}
             ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| self.target(t)),
             ExprKind::Star(t) => self.target(t),
-            ExprKind::Attr { obj, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") => {}
+            ExprKind::Attr { obj, .. } if matches!(&obj.kind, ExprKind::Name(n) if &**n == "self") => self.own |= Mark::ATTR,
             _ => {
                 if matches!(t.kind, ExprKind::Attr { .. }) {
-                    self.own |= Mark::ATTR_SET;
+                    self.own |= Mark::ATTR | Mark::ATTR_SET;
                 }
                 self.expr(t);
             }
@@ -262,14 +269,22 @@ impl Marks {
                 ExprKind::Attr { name, .. } if args.iter().any(|a| a.name.is_some()) && &*name.name == "update" => self.own |= Mark::NAMED_ITEMS,
                 _ => {}
             },
+            ExprKind::Attr { name, .. } if &*name.name == "__init__" => self.own |= Mark::ATTR,
+            ExprKind::Walrus { .. } => self.own |= Mark::WALRUS | Mark::TESTS,
+            ExprKind::Compare(a, rest) if matches!((&a.kind, &rest[..]), (ExprKind::Name(_), [(_, Expr { kind: ExprKind::None, .. })])) => self.own |= Mark::TESTS,
+            ExprKind::Not(a) | ExprKind::Cond { cond: a, .. } if is_name(a) => self.own |= Mark::TESTS,
+            ExprKind::And(a, b) | ExprKind::Or(a, b) if is_name(a) || is_name(b) => self.own |= Mark::TESTS,
             ExprKind::Lambda { body, .. } => {
-                self.own |= Mark::LAMBDA;
+                self.own |= Mark::LAMBDA | Mark::TESTS;
                 if let LambdaBody::Block(b) = body {
                     let m = Marks::of(b);
                     self.inner |= m.own | m.inner;
                 }
             }
             ExprKind::ListComp { clauses, .. } | ExprKind::SetComp { clauses, .. } | ExprKind::DictComp { clauses, .. } | ExprKind::GenExp { clauses, .. } => {
+                if matches!(e.kind, ExprKind::GenExp { .. }) {
+                    self.own |= Mark::TESTS;
+                }
                 for c in clauses {
                     if let CompClause::For { target, .. } = c {
                         self.target(target);
@@ -280,6 +295,10 @@ impl Marks {
         }
         children(e, |c| self.expr(c));
     }
+}
+
+fn is_name(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Name(_))
 }
 
 /// A value that is the same wherever it is evaluated: `1`, `-1.5`, `("a", none)`
@@ -320,20 +339,29 @@ mod tests {
             ("for x in xs: pass", Mark::BINDS),
             ("match x:\n    case 1: pass", Mark::BINDS),
             ("try:\n    g()\nexcept:\n    pass", Mark::TRY),
-            ("f(lambda x: x)", Mark::LAMBDA),
+            ("f(lambda x: x)", Mark::LAMBDA | Mark::TESTS),
+            ("f(x for x in y)", Mark::TESTS),
             ("print(int(x) + 1)", Mark::TO_INT),
             ("d = dict(a=1)", Mark::NAMED_ITEMS),
             ("d.update(a=1)", Mark::NAMED_ITEMS),
-            ("a.b = 1", Mark::ATTR_SET),
-            ("a, b.c = 1, 2", Mark::ATTR_SET),
+            ("a.b = 1", Mark::ATTR | Mark::ATTR_SET),
+            ("a, b.c = 1, 2", Mark::ATTR | Mark::ATTR_SET),
+            ("self.b = 1", Mark::ATTR),
+            ("a.__init__(1)", Mark::ATTR),
+            ("print(a := f(1))", Mark::WALRUS | Mark::TESTS),
+            ("x = a == none", Mark::TESTS),
+            ("x = not a", Mark::TESTS),
+            ("x = b() or a", Mark::TESTS),
+            ("x = 1 if a else 2", Mark::TESTS),
+            ("f(a == 1 and not b(), 2 if a() else 3)", Mark::default()),
             ("import math", Mark::IMPORT),
-            ("f(x) if a else none", Mark::EFFECT),
+            ("f(x) if a() else none", Mark::EFFECT),
             ("[f(x) for x in xs]", Mark::EFFECT),
         ];
         for (text, mark) in all {
             assert_eq!(marks(text).own, mark, "{text}");
         }
-        for text in ["self.b = a.b", "x = 1", "print(x, end=\"\")", "int(x, 2)", "d[a.b] = f(1)", "if a: b"] {
+        for text in ["x = a.b", "x = 1", "print(x, end=\"\")", "int(x, 2)", "d[a.b] = f(1)", "if a: b"] {
             assert_eq!(marks(text), Marks::default(), "{text}");
         }
     }

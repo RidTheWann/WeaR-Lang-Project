@@ -27,7 +27,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn is_named_tuple(&mut self, ty: Ty) -> bool {
-        matches!(self.t.get(ty), TyK::Nom(..)) && self.find_method(ty, "__tuple__", Some(0)).is_some()
+        matches!(self.t.kind_ref(ty), TyK::Nom(..)) && self.find_method(ty, "__tuple__", Some(0)).is_some()
     }
 
     /// A `NamedTuple` as an ordinary tuple.

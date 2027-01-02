@@ -108,7 +108,7 @@ impl<'a> Checker<'a> {
 
     /// `x`, or what stands for it in a program that does not test whether this text is none
     pub(super) fn sure_text(&mut self, x: TExpr, how: Use) -> TExpr {
-        if matches!(self.kind(x.ty), TyK::Optional(t) if self.t.get(t) == TyK::Str) { self.needed(x, how) } else { x }
+        if matches!(self.kind(x.ty), TyK::Optional(t) if *self.t.kind_ref(t) == TyK::Str) { self.needed(x, how) } else { x }
     }
 
     /// `x` in `x.format(...)`, where `x` may be none or a value of any kind
@@ -220,7 +220,7 @@ impl<'a> Checker<'a> {
                 let values = self.list_of(vec![one], ONE, span);
                 let d = self.as_dict(x, false);
                 let names = matches!(self.kind(d.ty), TyK::Dict(..)).then(|| self.prelude_call("__named_percents", vec![d], span));
-                let loose = names.is_some() || matches!(self.t.get(ty), TyK::List(_));
+                let loose = names.is_some() || matches!(self.t.kind_ref(ty), TyK::List(_));
                 self.fill_percents(text, values, names, loose, span)
             }
         };

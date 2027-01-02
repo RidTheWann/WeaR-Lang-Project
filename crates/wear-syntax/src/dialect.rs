@@ -208,13 +208,15 @@ pub struct Words {
     /// Localized library names that the parser replaces by the canonical ones. Indonesian names are
     /// declared by the standard library itself, except for `cetak`, which has its own syntax.
     library: HashMap<&'static str, Name>,
+    /// Bit `n`: one of them is `n` bytes long. Without a dialect it is a single one, and every name asks.
+    lengths: u64,
 }
 
 impl Words {
     /// English and Indonesian, or English and the given dialect.
     pub fn new(extra: Option<&'static Dialect>) -> Words {
         let [english, indonesian] = usual();
-        let mut w = Words { usual: extra.is_none(), keywords: HashMap::default(), library: HashMap::default() };
+        let mut w = Words { usual: extra.is_none(), keywords: HashMap::default(), library: HashMap::default(), lengths: 0 };
         w.add(english);
         match extra {
             None => {
@@ -232,6 +234,7 @@ impl Words {
                 }
             }
         }
+        w.lengths = w.library.keys().fold(0, |all, k| all | 1 << k.len().min(63));
         w
     }
 
@@ -248,7 +251,7 @@ impl Words {
     }
 
     pub fn library(&self, word: &str) -> Option<&Name> {
-        self.library.get(word)
+        if self.lengths >> word.len().min(63) & 1 == 0 { None } else { self.library.get(word) }
     }
 
     pub fn is_print(&self, word: &str) -> bool {

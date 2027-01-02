@@ -188,27 +188,27 @@ pub fn mentions_name(s: &Stmt, name: &str) -> bool {
         || matches!(&s.kind, StmtKind::Func(f) if f.body.iter().any(|s| mentions_name(s, name)))
 }
 
-/// Some expression in the function is one of these names, also in functions and lambdas inside it. Much quicker than
+/// Some expression in the function is such a name, also in functions and lambdas inside it. Much quicker than
 /// [`free_names`] and [`unbound_names`], which find none of them otherwise.
-pub fn mentions_any(params: &[Param], body: &Block, names: &[Name]) -> bool {
-    fn block(b: &Block, names: &[Name]) -> bool {
+pub fn mentions_any(params: &[Param], body: &Block, is: &dyn Fn(Name) -> bool) -> bool {
+    fn block(b: &Block, is: &dyn Fn(Name) -> bool) -> bool {
         b.iter().any(|s| match &s.kind {
-            StmtKind::Func(f) => mentions_any(&f.params, &f.body, names),
-            _ => stmt_exprs(s).any(|e| expr(e, names)) || child_blocks(s).any(|b| block(b, names)),
+            StmtKind::Func(f) => mentions_any(&f.params, &f.body, is),
+            _ => stmt_exprs(s).any(|e| expr(e, is)) || child_blocks(s).any(|b| block(b, is)),
         })
     }
-    fn expr(e: &Expr, names: &[Name]) -> bool {
+    fn expr(e: &Expr, is: &dyn Fn(Name) -> bool) -> bool {
         match &e.kind {
-            ExprKind::Name(n) => names.contains(n),
-            ExprKind::Lambda { body: LambdaBody::Block(b), .. } if block(b, names) => true,
+            ExprKind::Name(n) => is(*n),
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } if block(b, is) => true,
             _ => {
                 let mut found = false;
-                each_child(e, &mut |c| found = found || expr(c, names));
+                each_child(e, &mut |c| found = found || expr(c, is));
                 found
             }
         }
     }
-    params.iter().filter_map(|p| p.default.as_ref()).any(|d| expr(d, names)) || block(body, names)
+    params.iter().filter_map(|p| p.default.as_ref()).any(|d| expr(d, is)) || block(body, is)
 }
 
 /// Direct child blocks of a statement (not those of nested functions).
@@ -251,6 +251,39 @@ impl<'a> Iterator for Blocks<'a> {
                 _ => orelse.iter().chain(finally).nth(at - 1 - handlers.len()),
             },
             _ => None,
+        }
+    }
+
+    /// For `for_each`: all at once, with a single look at the statement.
+    #[inline]
+    fn fold<B, F: FnMut(B, &'a Block) -> B>(mut self, init: B, mut f: F) -> B {
+        let mut sum = init;
+        if self.at > 0 {
+            while let Some(b) = self.next() {
+                sum = f(sum, b);
+            }
+            return sum;
+        }
+        match self.of {
+            StmtKind::If { branches, orelse } => {
+                for b in branches {
+                    sum = f(sum, &b.1);
+                }
+                orelse.iter().fold(sum, f)
+            }
+            StmtKind::While { body, orelse, .. } | StmtKind::For { body, orelse, .. } => {
+                sum = f(sum, body);
+                orelse.iter().fold(sum, f)
+            }
+            StmtKind::Match { arms, .. } => arms.iter().fold(sum, |sum, a| f(sum, &a.body)),
+            StmtKind::Try { body, handlers, orelse, finally } => {
+                sum = f(sum, body);
+                for h in handlers {
+                    sum = f(sum, &h.body);
+                }
+                orelse.iter().chain(finally).fold(sum, f)
+            }
+            _ => sum,
         }
     }
 }
@@ -307,6 +340,43 @@ impl<'a> Iterator for Exprs<'a> {
             StmtKind::Raise(e, cause) => of_two(e.as_ref()?, cause.as_ref()),
             StmtKind::Assert { cond, msg } => of_two(cond, msg.as_ref()),
             _ => None,
+        }
+    }
+
+    /// For `for_each`: all at once, with a single look at the statement.
+    #[inline]
+    fn fold<B, F: FnMut(B, &'a Expr) -> B>(mut self, init: B, mut f: F) -> B {
+        let mut sum = init;
+        if self.at > 0 {
+            while let Some(e) = self.next() {
+                sum = f(sum, e);
+            }
+            return sum;
+        }
+        let (first, second) = match self.of {
+            StmtKind::Expr(e) | StmtKind::Del(e) | StmtKind::YieldFrom(e) | StmtKind::While { cond: e, .. } | StmtKind::For { iter: e, .. } => (e, None),
+            StmtKind::Decl { target, value, .. } => (target, value.as_ref()),
+            StmtKind::Assign { targets, value } => {
+                for t in targets {
+                    sum = f(sum, t);
+                }
+                (value, None)
+            }
+            StmtKind::AugAssign { target, value, .. } => (target, Some(value)),
+            StmtKind::If { branches, .. } => return branches.iter().fold(sum, |sum, b| f(sum, &b.0)),
+            StmtKind::Match { subject, .. } => {
+                sum = f(sum, subject);
+                return self.more.iter().fold(sum, |sum, e| f(sum, e));
+            }
+            StmtKind::Return(Some(e)) | StmtKind::Yield(Some(e)) => (e, None),
+            StmtKind::Raise(Some(e), cause) => (e, cause.as_ref()),
+            StmtKind::Assert { cond, msg } => (cond, msg.as_ref()),
+            _ => return sum,
+        };
+        sum = f(sum, first);
+        match second {
+            Some(e) => f(sum, e),
+            None => sum,
         }
     }
 }
@@ -449,7 +519,16 @@ impl Scopes {
 /// Names that plain assignments create at function level, with the place of the first one.
 /// `outer` holds block-scoped names already visible (parameters).
 pub fn plain_locals(body: &Block, outer: &[Name], top_level: bool) -> HashMap<Name, Span> {
-    let mut w = Locals { scopes: Scopes(outer.to_vec()), found: HashMap::default(), globals: vec![] };
+    locals(body, outer, top_level, true)
+}
+
+/// The same for the code of a function.
+pub fn function_locals(body: &Code, params: &[Name]) -> HashMap<Name, Span> {
+    locals(body, params, false, body.marks().own.has(Mark::WALRUS))
+}
+
+fn locals(body: &Block, outer: &[Name], top_level: bool, walrus: bool) -> HashMap<Name, Span> {
+    let mut w = Locals { scopes: Scopes(outer.to_vec()), found: HashMap::default(), globals: vec![], walrus };
     w.block(body, top_level);
     for g in &w.globals {
         w.found.remove(g);
@@ -461,6 +540,8 @@ struct Locals {
     scopes: Scopes,
     found: HashMap<Name, Span>,
     globals: Vec<Name>,
+    /// There may be a `:=` in an expression.
+    walrus: bool,
 }
 
 impl Locals {
@@ -480,7 +561,7 @@ impl Locals {
             ExprKind::Walrus { name, .. } => self.name(name.name, name.span),
             _ => {}
         }
-        each_child(e, &mut |c| self.walrus(c));
+        children(e, |c| self.walrus(c));
     }
 
     /// A block with names of its own.
@@ -494,7 +575,9 @@ impl Locals {
     fn block(&mut self, b: &Block, top: bool) {
         let outer = self.scopes.0.len();
         for s in b {
-            stmt_exprs(s).for_each(|e| self.walrus(e));
+            if self.walrus {
+                stmt_exprs(s).for_each(|e| self.walrus(e));
+            }
             match &s.kind {
                 StmtKind::Decl { kind: DeclKind::Bare, target, .. } => self.plain(target),
                 StmtKind::Decl { target, .. } if top => self.plain(target),
@@ -579,23 +662,53 @@ pub struct Writes {
     /// Names whose value `del` takes away.
     pub dels: HashSet<Name>,
     inside_generator: bool,
+    /// Nothing but a call is of interest in the expressions.
+    only_calls: bool,
+}
+
+impl Writes {
+    /// `only_calls`: the code has no expression with [`Mark::TESTS`].
+    pub fn of(b: &Block, only_calls: bool) -> Writes {
+        let mut w = Writes { only_calls, ..Writes::default() };
+        writes_block(b, &mut w, false);
+        w
+    }
+
+    /// Adds those of a function inside.
+    fn inner(&mut self, f: &Writes) {
+        for (n, times) in &f.names {
+            *self.names.entry(*n).or_insert(0) += times;
+            self.in_closures.insert(*n);
+        }
+        f.loops.iter().for_each(|(n, times)| *self.loops.entry(*n).or_insert(0) += times);
+        f.in_generators.iter().for_each(|(n, times)| *self.in_generators.entry(*n).or_insert(0) += times);
+        self.in_closures.extend(&f.in_closures);
+        self.fields |= f.fields;
+        self.attrs.extend(&f.attrs);
+        self.none_tests.extend(&f.none_tests);
+        self.conditions.extend(&f.conditions);
+    }
 }
 
 pub fn writes(b: &Block) -> Writes {
-    let mut w = Writes::default();
-    writes_block(b, &mut w, false);
-    w
+    Writes::of(b, false)
+}
+
+fn has_call(e: &Expr) -> bool {
+    let mut found = matches!(e.kind, ExprKind::Call { .. } | ExprKind::Await(_) | ExprKind::AsyncIter(_));
+    if !found {
+        children(e, |c| found = found || has_call(c));
+    }
+    found
 }
 
 fn note_write(t: &Expr, w: &mut Writes, nested: bool) {
-    let mut names = vec![];
-    target_names(t, &mut names);
-    for (n, _) in names {
-        *w.names.entry(n.clone()).or_insert(0) += 1;
+    each_target(t, &mut |n, _| {
+        *w.names.entry(n).or_insert(0) += 1;
         if nested {
             w.in_closures.insert(n);
         }
-    }
+    });
     if !matches!(t.kind, ExprKind::Name(_)) {
         w.fields = true;
         note_attrs(t, w);
@@ -631,11 +744,17 @@ fn writes_block(b: &Block, w: &mut Writes, nested: bool) {
                 }
                 note_write(target, w, nested)
             }
-            StmtKind::Func(f) => writes_block(&f.body, w, true),
+            // The code of a lambda in a generator expression counts differently.
+            StmtKind::Func(f) if w.inside_generator => writes_block(&f.body, w, true),
+            StmtKind::Func(f) => w.inner(f.body.writes()),
             StmtKind::Del(Expr { kind: ExprKind::Name(n), .. }) if !nested => drop(w.dels.insert(n.clone())),
             _ => {}
         }
-        stmt_exprs(s).for_each(|e| writes_in(e, w, nested));
+        if !w.only_calls {
+            stmt_exprs(s).for_each(|e| writes_in(e, w, nested));
+        } else if !w.fields {
+            w.fields = stmt_exprs(s).any(has_call);
+        }
         child_blocks(s).for_each(|b| writes_block(b, w, nested));
     }
 }
@@ -658,7 +777,7 @@ fn writes_in(e: &Expr, w: &mut Writes, nested: bool) {
                 }
             }
             let outer = std::mem::replace(&mut w.inside_generator, true);
-            each_child(e, &mut |c| writes_in(c, w, nested));
+            children(e, |c| writes_in(c, w, nested));
             w.inside_generator = outer;
             return;
         }
@@ -684,7 +803,7 @@ fn writes_in(e: &Expr, w: &mut Writes, nested: bool) {
         }
         _ => {}
     }
-    each_child(e, &mut |c| writes_in(c, w, nested));
+    children(e, |c| writes_in(c, w, nested));
 }
 
 /// Names of the fields that this code may change. What `__init__` gives to its own `self` is not
@@ -711,7 +830,7 @@ pub fn changed_fields(b: &[Stmt], init: bool, out: &mut HashSet<Name>) {
             }
             _ => {}
         }
-        each_child(e, &mut |c| expr(c, init, out));
+        children(e, |c| expr(c, init, out));
     }
     for s in b {
         match &s.kind {
@@ -719,7 +838,7 @@ pub fn changed_fields(b: &[Stmt], init: bool, out: &mut HashSet<Name>) {
             StmtKind::Decl { target: t, .. } | StmtKind::AugAssign { target: t, .. } | StmtKind::For { target: t, .. } => {
                 target(t, init, out)
             }
-            StmtKind::Func(f) => changed_fields(&f.body, false, out),
+            StmtKind::Func(f) if f.body.marks().has(Mark::ATTR) => changed_fields(&f.body, false, out),
             _ => {}
         }
         stmt_exprs(s).for_each(|e| expr(e, init, out));

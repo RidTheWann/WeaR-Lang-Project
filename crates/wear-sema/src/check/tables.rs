@@ -66,7 +66,7 @@ impl<'a> Checker<'a> {
 
     /// `x` is an element of a literal and has the type `ty`.
     pub(super) fn note_part(&mut self, x: &'a Expr, ty: Ty) {
-        if self.strict || self.cxr().env.is_std || !matches!(self.t.get(ty), TyK::Func(..)) {
+        if self.strict || self.cxr().env.is_std || !matches!(self.t.kind_ref(ty), TyK::Func(..)) {
             return;
         }
         let Some(table) = self.tables.now else { return };
@@ -110,10 +110,10 @@ impl<'a> Checker<'a> {
             return;
         }
         let (given, ret) = (self.t.shallow(given), self.t.shallow(ret));
-        let none = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Unit | TyK::NoneT | TyK::Never | TyK::Error | TyK::Var(_));
-        let silent = self.t.get(ret) == TyK::Unit && !none(self, given);
+        let none = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::Unit | TyK::NoneT | TyK::Never | TyK::Error | TyK::Var(_));
+        let silent = *self.t.kind_ref(ret) == TyK::Unit && !none(self, given);
         let wrong = match self.t.get(given) {
-            TyK::Unit | TyK::NoneT => !none(self, ret) && !matches!(self.t.get(ret), TyK::Optional(_)) && !self.is_json(ret),
+            TyK::Unit | TyK::NoneT => !none(self, ret) && !matches!(self.t.kind_ref(ret), TyK::Optional(_)) && !self.is_json(ret),
             _ => self.is_misfit(given, ret),
         };
         if !silent && !wrong {
@@ -135,7 +135,7 @@ impl<'a> Checker<'a> {
     /// `v = f(v)` where `v` has been a text and `f` gives a value of any kind. True if the variable takes such values now.
     pub(super) fn grows_to_any(&mut self, given: Ty, to: Ty, why: &Why, span: Span) -> bool {
         let Why::Assign(name) = why else { return false };
-        if self.strict || self.cxr().env.is_std || !self.is_json(given) || matches!(self.t.get(to), TyK::Error | TyK::Var(_)) || self.is_json(to) {
+        if self.strict || self.cxr().env.is_std || !self.is_json(given) || matches!(self.t.kind_ref(to), TyK::Error | TyK::Var(_)) || self.is_json(to) {
             return false;
         }
         self.tables.forced += 1;
@@ -163,7 +163,7 @@ impl<'a> Checker<'a> {
 
     /// Elements of the types `a` and `b` are in one literal, and that is an error.
     pub(super) fn note_odd_parts(&mut self, a: Ty, b: Ty) {
-        let functions = [a, b].iter().all(|t| matches!(self.t.get(*t), TyK::Func(..)));
+        let functions = [a, b].iter().all(|t| matches!(self.t.kind_ref(*t), TyK::Func(..)));
         if let (Some(table), true) = (self.tables.now, functions) {
             self.tables.apart.push(table);
         }
@@ -190,7 +190,7 @@ impl<'a> Checker<'a> {
 
     /// The functions of tables whose results have no common type
     fn with_mixed_results(&mut self, parts: &[Part]) -> Vec<Ty> {
-        let result = |s: &Self, p: &Part| if let TyK::Func(_, r) = s.t.get(p.ty) { r } else { ERROR };
+        let result = |s: &Self, p: &Part| if let &TyK::Func(_, r) = s.t.kind_ref(p.ty) { r } else { ERROR };
         let mut out = vec![];
         for p in parts {
             let first = parts.iter().find(|q| q.table == p.table).map_or(ERROR, |q| result(self, q));

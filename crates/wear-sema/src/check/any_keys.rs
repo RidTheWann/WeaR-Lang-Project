@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
             return false;
         }
         let unknown = self.t.open_var(k).is_some() && !self.t.open_lit(k);
-        !unknown && !matches!(self.t.get(k), TyK::Optional(_) | TyK::NoneT | TyK::Error) && (self.t.open_lit(k) || self.can_be_any(k))
+        !unknown && !matches!(self.t.kind_ref(k), TyK::Optional(_) | TyK::NoneT | TyK::Error) && (self.t.open_lit(k) || self.can_be_any(k))
     }
 
     /// `x` as a key of type `k`, none if it is of another kind.
@@ -98,7 +98,7 @@ impl<'a> Checker<'a> {
     }
 
     fn same_parts(&mut self, xs: &[Ty], ys: &[Ty]) -> bool {
-        let int = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(IntKind::I64));
+        let int = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.kind_ref(t), TyK::Int(IntKind::I64));
         xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| int(self, *x) && int(self, *y) || self.t.zonk(*x) == self.t.zonk(*y))
     }
 
@@ -209,7 +209,7 @@ impl<'a> Checker<'a> {
         if matches!(found.kind, TK::Error) || self.is_mistake(&found) {
             return Ok(found);
         }
-        if self.t.get(found.ty) == TyK::Unit {
+        if *self.t.kind_ref(found.ty) == TyK::Unit {
             setup.push(TStmt { kind: TS::If(is_none(key), vec![], vec![TStmt { kind: TS::Expr(found), span }]), span });
             return Ok(block(setup, TExpr::new(TK::Zero, UNIT, span)));
         }
@@ -219,7 +219,7 @@ impl<'a> Checker<'a> {
             None => TExpr::new(TK::None, NONE_T, span),
         };
         // `print(names.get(tok, tok))` has made a text of what was found, see `other_default`.
-        let as_text = self.cxr().as_text == Some(span) && self.t.get(found.ty) == TyK::Str;
+        let as_text = self.cxr().as_text == Some(span) && *self.t.kind_ref(found.ty) == TyK::Str;
         let other = if as_text { self.to_str(other) } else { self.coerce(other, found.ty, &Why::Value) };
         let ty = found.ty;
         Ok(block(setup, TExpr::new(TK::Cond(is_none(key).boxed(), other.boxed(), found.boxed()), ty, span)))

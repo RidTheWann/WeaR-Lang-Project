@@ -87,7 +87,7 @@ impl<'a> Checker<'a> {
             let here = std::mem::take(self.flow());
             return Cond { expr: TExpr::error(span), yes: here.clone(), no: here, known: None };
         }
-        if self.is_json(from) || self.is_json(class) || matches!(self.t.get(class), TyK::Optional(_)) {
+        if self.is_json(from) || self.is_json(class) || matches!(self.t.kind_ref(class), TyK::Optional(_)) {
             let names = [x, y].map(|v| self.name_of_type(v, span)).into();
             let here = std::mem::take(self.flow());
             return Cond { expr: builtin(Builtin::StrEq, names, BOOL, span), yes: here.clone(), no: here, known: None };
@@ -148,7 +148,7 @@ impl<'a> Checker<'a> {
         let x = self.seen_place(e, x);
         // `best = None` in front of a loop that gives it a value further down: the answer depends on what that is.
         let ty = self.concrete(x.ty);
-        let plain = if let TyK::Optional(t) = self.t.get(ty) { t } else { ty };
+        let plain = if let &TyK::Optional(t) = self.t.kind_ref(ty) { t } else { ty };
         if self.t.open_var(plain).is_some() && self.put_off(plain, x.span) {
             let here = std::mem::take(self.flow());
             return Cond { expr: TExpr { ty: BOOL, ..TExpr::error(span) }, yes: here.clone(), no: here, known: None };
@@ -213,7 +213,7 @@ impl<'a> Checker<'a> {
         }
         let c = self.type_test(x.clone(), t, many, span);
         let (Some(target), true) = (target, exact) else { return c };
-        let TyK::Nom(d, _) = self.t.get(target) else { return c };
+        let &TyK::Nom(d, _) = self.t.kind_ref(target) else { return c };
         if !self.is_class(target) || self.d.ty(d).children.is_empty() || c.known == Some(false) || !self.is_class(plain) {
             return c;
         }
@@ -291,9 +291,9 @@ impl<'a> Checker<'a> {
             TyK::Func(..) => self.prelude_call("__fn_short_name", vec![v], span),
             TyK::Str => v,
             _ if self.is_json(ty) => self.method_call_typed(v, "__kind_names", vec![], span),
-            TyK::List(t) | TyK::Set(t) if matches!(self.t.get(t), TyK::Func(..)) => self.prelude_call("__kind_names", vec![v], span),
+            TyK::List(t) | TyK::Set(t) if matches!(self.t.kind_ref(t), TyK::Func(..)) => self.prelude_call("__kind_names", vec![v], span),
             // `*catch: type[Exception]`
-            _ if self.long_tuple(ty).is_some_and(|t| matches!(self.t.get(t), TyK::Func(..))) => {
+            _ if self.long_tuple(ty).is_some_and(|t| matches!(self.t.kind_ref(t), TyK::Func(..))) => {
                 let items = self.fields(ty)[0].1;
                 self.prelude_call("__kind_names", vec![TExpr::new(TK::Field(v.boxed(), 0), items, span)], span)
             }
@@ -329,7 +329,7 @@ impl<'a> Checker<'a> {
 
     fn has_kind(&mut self, x: TExpr, kinds: &[TExpr], exact: bool, span: Span) -> TExpr {
         let ty = self.concrete(x.ty);
-        if let TyK::Optional(t) = self.t.get(ty) {
+        if let &TyK::Optional(t) = self.t.kind_ref(ty) {
             let none = self.named_there(&str_lit("NoneType", span), kinds, span);
             let some = self.has_kind(unwrap(x.clone(), t, false), kinds, exact, span);
             return TExpr::new(TK::Cond(is_none(x).boxed(), none.boxed(), some.boxed()), BOOL, span);
@@ -460,7 +460,7 @@ impl<'a> Checker<'a> {
             ExprKind::Attr { name, .. } => &name.name,
             _ => return false,
         };
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
         let flag = self.d.ty(d).methods.contains_key("__values__");
         &**name == "Enum" && (self.d.ty(d).kind == TypeKind::Enum || flag)
     }
@@ -565,7 +565,7 @@ impl<'a> Checker<'a> {
             return self.method_call_typed(x, "__type_name", vec![], span);
         }
         let ty = self.concrete(x.ty);
-        if let TyK::Optional(t) = self.t.get(ty) {
+        if let &TyK::Optional(t) = self.t.kind_ref(ty) {
             let (st, r) = self.temp("o", x);
             let name = self.long_name_of_type(unwrap(r.clone(), t, false), long, span);
             let parts = [is_none(r), str_lit("NoneType", span), name].map(TExpr::boxed);
@@ -577,7 +577,7 @@ impl<'a> Checker<'a> {
             let generic = !args.is_empty() || self.d.ty(d).children.iter().any(|c| !self.d.ty(*c).generics.is_empty());
             let full = TExpr::new(TK::TypeName(x.boxed()), STR, span);
             let name = if generic { self.prelude_call("__short_name", vec![full], span) } else { full };
-            let inner = self.d.ty(d).name.contains('.') || self.classes_below(ty).into_iter().any(|t| matches!(self.t.get(t), TyK::Nom(d, _) if self.d.ty(d).name.contains('.')));
+            let inner = self.d.ty(d).name.contains('.') || self.classes_below(ty).into_iter().any(|t| matches!(self.t.kind_ref(t), &TyK::Nom(d, _) if self.d.ty(d).name.contains('.')));
             return if inner && !long { self.prelude_call("__last_name", vec![name], span) } else { name };
         }
         let name = match self.t.get(ty) {
@@ -605,7 +605,7 @@ impl<'a> Checker<'a> {
         for b in bases {
             let b = self.expr_type(b)?;
             // `bool` is a kind of `int` in Python.
-            let truth = self.t.get(sub) == TyK::Bool && b == INT;
+            let truth = *self.t.kind_ref(sub) == TyK::Bool && b == INT;
             found |= truth || self.t.shallow(sub) == self.t.shallow(b) || self.is_subtype(sub, b);
         }
         Some(boolean(found, span))
@@ -673,7 +673,7 @@ impl<'a> Checker<'a> {
     /// What `defaultdict(Counter)` shows for the function that makes the values, which is known by their type only.
     pub(super) fn class_of_all(&mut self, values: TExpr, span: Span) -> TExpr {
         let ty = self.concrete(values.ty);
-        let TyK::List(t) = self.t.get(ty) else { return TExpr::error(span) };
+        let &TyK::List(t) = self.t.kind_ref(ty) else { return TExpr::error(span) };
         let class = match self.t.get(t) {
             TyK::Int(_) => "int",
             TyK::Float(_) => "float",

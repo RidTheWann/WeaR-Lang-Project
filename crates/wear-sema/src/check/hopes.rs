@@ -76,7 +76,7 @@ impl<'a> Checker<'a> {
 
     /// Keeps what is no longer certain in mind. `None` types and exclusions are of no use then.
     pub(super) fn doubt(&mut self, p: Path, ty: Ty) {
-        if p.fields.last() == Some(&NOT) || matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT) {
+        if p.fields.last() == Some(&NOT) || matches!(self.t.kind_ref(ty), TyK::Optional(_) | TyK::NoneT) {
             return;
         }
         let f = self.flow();
@@ -126,7 +126,7 @@ impl<'a> Checker<'a> {
     pub(super) fn look_again(&mut self, e: TExpr, ty: Ty) -> TExpr {
         let span = e.span;
         let mut e = e;
-        if let TyK::Optional(t) = self.t.get(e.ty) {
+        if let &TyK::Optional(t) = self.t.kind_ref(e.ty) {
             e = unwrap(e, t, true);
         }
         if self.is_class(ty) && self.is_class(e.ty) && self.t.zonk(e.ty) != self.t.zonk(ty) {
@@ -137,7 +137,7 @@ impl<'a> Checker<'a> {
 
     /// The same if `e` has an optional type.
     pub(super) fn hoped_value(&mut self, e: TExpr) -> TExpr {
-        if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.hoped(e) } else { self.settled(e) }
+        if matches!(self.t.kind_ref(e.ty), TyK::Optional(_)) { self.hoped(e) } else { self.settled(e) }
     }
 
     /// `e` where none is of no use. A program that did not test it before stops as in Python, with an error that it can
@@ -145,7 +145,7 @@ impl<'a> Checker<'a> {
     pub(super) fn needed(&mut self, e: TExpr, how: Use) -> TExpr {
         let e = self.hoped_value(e);
         let ty = self.concrete(e.ty);
-        let TyK::Optional(t) = self.t.get(ty) else { return e };
+        let &TyK::Optional(t) = self.t.kind_ref(ty) else { return e };
         if !self.lenient() {
             return e;
         }
@@ -210,7 +210,7 @@ impl<'a> Checker<'a> {
     pub(super) fn or_raise(&mut self, e: TExpr, t: Ty, how: &Use) -> TExpr {
         let span = e.span;
         let path = self.path_of(&e);
-        let of_struct = matches!(self.t.get(t), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct);
+        let of_struct = matches!(self.t.kind_ref(t), &TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct);
         let out = if of_struct && matches!(how, Use::SetAttr(_)) && self.is_place(&e) {
             // `line.start.x = 1` changes the struct where it is.
             unwrap(e, t, true)
@@ -231,11 +231,11 @@ impl<'a> Checker<'a> {
     /// The field that gets its first value outside `__init__`, see `late_fields.rs`.
     pub(super) fn late_field(&mut self, of: Ty, index: u32) -> Option<(DeclId, Name)> {
         let of = self.concrete(of);
-        if !matches!(self.t.get(of), TyK::Nom(..)) {
+        if !matches!(self.t.kind_ref(of), TyK::Nom(..)) {
             return None;
         }
         let (owner, own) = self.field_decl(of, index)?;
-        let TyK::Nom(d, _) = self.t.get(owner) else { return None };
+        let &TyK::Nom(d, _) = self.t.kind_ref(owner) else { return None };
         self.d.ty(d).fields.get(own).filter(|f| f.late).map(|f| (d, f.name.clone()))
     }
 
@@ -244,7 +244,7 @@ impl<'a> Checker<'a> {
         let TK::Field(o, i) = &place.kind else { return place };
         let (TyK::Optional(t), of, i) = (self.t.get(place.ty), o.ty, *i) else { return place };
         let Some(f) = self.late_field(of, i).filter(|f| !self.late_none.contains(f)) else { return place };
-        if matches!(self.t.get(t), TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct) {
+        if matches!(self.t.kind_ref(t), &TyK::Nom(d, _) if self.d.ty(d).kind == TypeKind::Struct) {
             // `self.pos.x = 1` changes the struct where it is.
             return unwrap(place, t, true);
         }
@@ -255,7 +255,7 @@ impl<'a> Checker<'a> {
     /// `node.seen = True`, where the class of `node` has no such field: everything starts again with one.
     pub(super) fn make_field(&mut self, of: Ty, name: &ast::Ident) -> bool {
         let of = self.concrete(of);
-        let TyK::Nom(d, _) = self.t.get(of) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(of) else { return false };
         let t = self.d.ty(d);
         let open = !self.strict && t.kind == TypeKind::Class && !t.frozen && !self.is_std_mod(t.module) && !self.cxr().env.is_std;
         if !open || self.field(of, &name.name).is_some() || self.find_method(of, &name.name, None).is_some() {
@@ -272,7 +272,7 @@ impl<'a> Checker<'a> {
     /// `self.job = None`: the field may be none from now on.
     pub(super) fn late_store(&mut self, place: &TExpr, from: Ty) {
         let TK::Field(o, i) = &place.kind else { return };
-        if !matches!(self.t.get(from), TyK::Optional(_) | TyK::NoneT) {
+        if !matches!(self.t.kind_ref(from), TyK::Optional(_) | TyK::NoneT) {
             return;
         }
         let (of, i) = (o.ty, *i);
@@ -323,9 +323,9 @@ impl<'a> Checker<'a> {
         let name = name.clone();
         let store = matches!(how, Use::SetAttr(_));
         let e = self.hoped_object(e, &name);
-        let e = if matches!(self.t.get(e.ty), TyK::Optional(_)) { self.needed(e, how) } else { e };
+        let e = if matches!(self.t.kind_ref(e.ty), TyK::Optional(_)) { self.needed(e, how) } else { e };
         // Any object can get a new field.
-        let gets_field = |s: &Self| matches!(s.t.get(e.ty), TyK::Nom(d, _) if !defined_below(&s.d, d, &name));
+        let gets_field = |s: &Self| matches!(s.t.kind_ref(e.ty), &TyK::Nom(d, _) if !defined_below(&s.d, d, &name));
         if self.strict || store && gets_field(self) { e } else { self.of_subclass(e, &name) }
     }
 
@@ -345,7 +345,7 @@ impl<'a> Checker<'a> {
     /// `shapes[2].side = 5` where one subclass of `Shape` has a `side`: the running program tests that it is one.
     fn of_subclass(&mut self, e: TExpr, name: &str) -> TExpr {
         let ty = self.concrete(e.ty);
-        let TyK::Nom(d, _) = self.t.get(ty) else { return e };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return e };
         if self.d.ty(d).children.is_empty() || !self.is_class(ty) || self.cxr().env.is_std || name.starts_with("__") {
             return e;
         }
@@ -413,7 +413,7 @@ impl<'a> Checker<'a> {
             Root::Glob(g) => self.globals[g.ix()].ty,
         };
         for f in &p.fields {
-            if let TyK::Optional(t) = self.t.get(ty) {
+            if let &TyK::Optional(t) = self.t.kind_ref(ty) {
                 ty = t;
             }
             let i = *f & !FIXED;

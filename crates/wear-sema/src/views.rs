@@ -71,7 +71,7 @@ impl<'a> Lower<'_, 'a> {
 
     /// The class of the IR that a value with the class type `t` has.
     pub fn view(&mut self, t: Ty) -> ClassId {
-        let TyK::Nom(d, _) = self.c.t.get(t) else { return self.class(t) };
+        let &TyK::Nom(d, _) = self.c.t.kind_ref(t) else { return self.class(t) };
         let Some(common) = self.views.of.get(&d).copied() else { return self.class(t) };
         let Some(common) = common else { return self.root_class() };
         let base = self.c.in_line(t, common).unwrap_or(t);
@@ -200,7 +200,7 @@ impl<'a> Lower<'_, 'a> {
 
     fn is_meant(&mut self, sub: Ty, t: Ty, what: Access) -> bool {
         let Access::Kind(_) = what else { return self.c.is_subtype(sub, t) };
-        let TyK::Nom(d, _) = self.c.t.get(t) else { return false };
+        let &TyK::Nom(d, _) = self.c.t.kind_ref(t) else { return false };
         self.c.in_line(sub, d).is_some()
     }
 
@@ -330,7 +330,7 @@ impl<'a> Lower<'_, 'a> {
         if self.views.is_empty() {
             return vec![];
         }
-        let mut all: Vec<Ty> = self.ids.iter().filter(|x| *x.1 == key).map(|x| *x.0).collect();
+        let mut all = self.checker_types(key);
         all.sort();
         all.dedup();
         let every = all.clone();

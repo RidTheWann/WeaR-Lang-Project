@@ -66,7 +66,7 @@ impl<'a> Checker<'a> {
 
     /// `seen = {}` gets into a `Json` before anything is known about its keys: only those that it gets later say how.
     pub(super) fn waits_for_keys(&mut self, e: &TExpr, to: Ty) -> bool {
-        let TyK::Dict(k, _) = self.t.get(e.ty) else { return false };
+        let &TyK::Dict(k, _) = self.t.kind_ref(e.ty) else { return false };
         if self.t.open_var(k).is_none() || !self.is_json(to) || !self.is_changed_later(e.span) {
             return false;
         }

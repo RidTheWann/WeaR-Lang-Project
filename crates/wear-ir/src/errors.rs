@@ -7,9 +7,11 @@
 
 use crate::hir::*;
 use crate::types::{ClassId, Type, TypeId};
+use crate::uses::{methods, Use, Uses};
 use crate::verify::is_subclass;
 use crate::walk::{self, Node};
 use std::cell::RefCell;
+use std::ops::Range;
 use wear_syntax::map::{HashMap, HashSet};
 
 /// One bit per error class. The last bit stands for all classes that have no bit of their own.
@@ -60,10 +62,6 @@ struct Walk<'e, 'a> {
     e: &'e Errors<'a>,
     steps: Vec<Step>,
     raises: Vec<&'a Expr>,
-    /// Errors that are made.
-    made: Set,
-    /// Functions that are used as values.
-    values: HashSet<FuncId>,
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -112,27 +110,10 @@ impl<'a> Walk<'_, 'a> {
             ExprKind::Call(f, _) => self.steps.push(Step::Func(*f)),
             ExprKind::CallVirtual(s, _) => self.steps.push(Step::Slot(*s)),
             ExprKind::CallClosure(..) => self.steps.push(Step::Closure),
-            ExprKind::New(c) => self.made |= self.e.bit(*c),
-            ExprKind::FuncRef(f) | ExprKind::Closure { func: f, .. } => {
-                self.values.insert(*f);
-            }
             _ => {}
         }
         walk::expr_children(e, &mut |n| self.node(n));
     }
-}
-
-/// Functions that are used as values, so that any call of a value may be a call of them.
-pub fn function_values(p: &Program) -> HashSet<FuncId> {
-    let mut values = HashSet::default();
-    for f in &p.funcs {
-        walk::each_expr(Node::Block(&f.body), &mut |x| {
-            if let ExprKind::FuncRef(f) | ExprKind::Closure { func: f, .. } = x.kind {
-                values.insert(f);
-            }
-        });
-    }
-    values
 }
 
 pub struct Errors<'a> {
@@ -140,6 +121,8 @@ pub struct Errors<'a> {
     classes: Vec<ClassId>,
     /// The bit of every class of the program, 0 for those that are no errors.
     bits: Vec<Set>,
+    /// The same with the bits of all classes below it.
+    below: Vec<Set>,
     /// Errors that the program makes.
     made: Set,
     /// What the functions return, as far as somebody asked.
@@ -149,55 +132,105 @@ pub struct Errors<'a> {
     pub closures: Set,
 }
 
+/// How the errors that a function raises are found.
+enum Way {
+    /// It raises what the functions that it calls raise.
+    Calls,
+    /// It has a `raise` or a `try`: by these steps. `raises` is the number of its first `raise`.
+    Steps { steps: Range<usize>, raises: usize },
+}
+
 impl<'a> Errors<'a> {
-    pub fn new(p: &'a Program) -> Self {
+    /// `uses` has to be that of the program.
+    pub fn new(p: &'a Program, uses: &Uses) -> Self {
         let classes: Vec<ClassId> = (0..p.classes.len()).map(|c| ClassId(c as u32)).filter(|c| is_subclass(p, *c, p.error_class)).collect();
         let mut bits = vec![0; p.classes.len()];
-        classes.iter().enumerate().for_each(|(i, c)| bits[c.0 as usize] = 1 << i.min(REST));
-        let mut e = Errors { p, classes, bits, made: 0, results: RefCell::default(), funcs: vec![0; p.funcs.len()], slots: vec![0; p.slots.len()], closures: 0 };
-        // The functions that can raise something: their number and where their steps and the first `raise` stand.
-        let mut busy: Vec<(usize, usize, usize)> = vec![];
-        let mut w = e.walk();
-        for (i, f) in p.funcs.iter().enumerate() {
-            let (steps, raises) = (w.steps.len(), w.raises.len());
-            w.block(&f.body);
-            if w.steps.len() > steps {
-                busy.push((i, steps, raises));
+        let mut below = bits.clone();
+        for (i, c) in classes.iter().enumerate() {
+            let bit = 1 << i.min(REST);
+            bits[c.0 as usize] = bit;
+            std::iter::successors(Some(*c), |c| p.classes[c.0 as usize].base).for_each(|c| below[c.0 as usize] |= bit);
+        }
+        let mut made = 0;
+        let mut values: HashSet<FuncId> = HashSet::default();
+        // The functions that can raise something.
+        let mut busy: Vec<(usize, Way)> = vec![];
+        for f in 0..p.funcs.len() {
+            let mut calls = false;
+            for u in uses.of(f) {
+                match u {
+                    Use::Call(_) | Use::Virtual(_) | Use::Closure => calls = true,
+                    Use::New(c) => made |= bits[c.0 as usize],
+                    Use::Value(f) => {
+                        values.insert(*f);
+                    }
+                    _ => {}
+                }
+            }
+            if uses.raises(f) || uses.tries(f) {
+                busy.push((f, Way::Steps { steps: 0..0, raises: 0 }));
+            } else if calls {
+                busy.push((f, Way::Calls));
             }
         }
-        let Walk { steps, raises, made, values, .. } = w;
-        e.made = made;
+        let mut e = Errors { p, classes, bits, below, made, results: RefCell::default(), funcs: vec![0; p.funcs.len()], slots: vec![0; p.slots.len()], closures: 0 };
+        let mut w = e.walk();
+        for (f, way) in &mut busy {
+            if let Way::Steps { steps, raises } = way {
+                (steps.start, *raises) = (w.steps.len(), w.raises.len());
+                w.block(&p.funcs[*f].body);
+                steps.end = w.steps.len();
+            }
+        }
+        let Walk { steps, raises, .. } = w;
         let mut raised: Vec<Raised> = vec![];
         let mut end = raises.len();
-        for (i, _, first) in busy.iter().rev() {
+        for (f, way) in busy.iter().rev() {
+            let Way::Steps { raises: first, .. } = way else { continue };
             if *first < end {
-                let known = e.known(&p.funcs[*i].body);
+                let known = e.known(&p.funcs[*f].body);
                 raised.extend(raises[*first..end].iter().rev().map(|x| e.raise(x, &known)));
             }
             end = *first;
         }
         raised.reverse();
+        let methods = methods(p);
         // From the last function to the first, as most of them stand in front of those that they call.
         loop {
-            let (mut end, mut done, mut held) = (steps.len(), true, vec![]);
-            for (i, start, _) in busy.iter().rev() {
-                let all = e.funcs[*i] | e.leaving(&steps[*start..end], &raised, &mut held);
-                done &= all == e.funcs[*i];
-                e.funcs[*i] = all;
-                end = *start;
+            let (mut done, mut held) = (true, vec![]);
+            for (f, way) in busy.iter().rev() {
+                let left = match way {
+                    Way::Calls => e.calls(uses.of(*f)),
+                    Way::Steps { steps: range, .. } => e.leaving(&steps[range.clone()], &raised, &mut held),
+                };
+                let all = e.funcs[*f] | left;
+                done &= all == e.funcs[*f];
+                e.funcs[*f] = all;
             }
             if done {
                 return e;
             }
-            for (s, slot) in e.slots.iter_mut().enumerate() {
-                *slot = p.classes.iter().filter_map(|c| c.vtable[s]).fold(0, |all, f| all | e.funcs[f.0 as usize]);
+            for (slot, methods) in e.slots.iter_mut().zip(&methods) {
+                *slot = methods.iter().fold(0, |all, (_, f)| all | e.funcs[f.0 as usize]);
             }
             e.closures = values.iter().fold(0, |all, f| all | e.funcs[f.0 as usize]);
         }
     }
 
     fn walk(&self) -> Walk<'_, 'a> {
-        Walk { e: self, steps: vec![], raises: vec![], made: 0, values: HashSet::default() }
+        Walk { e: self, steps: vec![], raises: vec![] }
+    }
+
+    /// What the functions that these call raise.
+    fn calls(&self, uses: &[Use]) -> Set {
+        uses.iter().fold(0, |all, u| {
+            all | match u {
+                Use::Call(f) => self.funcs[f.0 as usize],
+                Use::Virtual(s) => self.slots[s.0 as usize],
+                Use::Closure => self.closures,
+                _ => 0,
+            }
+        })
     }
 
     fn bit(&self, c: ClassId) -> Set {
@@ -206,8 +239,7 @@ impl<'a> Errors<'a> {
 
     /// The class and everything below it.
     pub fn raised(&self, c: ClassId) -> Set {
-        let below = self.classes.iter().enumerate().filter(|(_, x)| is_subclass(self.p, **x, c));
-        below.fold(0, |all, (i, _)| all | 1 << i.min(REST))
+        self.below[c.0 as usize]
     }
 
     /// What `except c` takes for sure.

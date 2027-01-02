@@ -8,7 +8,7 @@
 
 use crate::decls::*;
 use crate::modules::{Loaded, ModId};
-use crate::scan::{self, Name};
+use crate::scan::Name;
 use crate::ty::DeclId;
 use wear_syntax::map::HashMap;
 use wear_syntax::ast::*;
@@ -269,7 +269,7 @@ fn common(name: &Name, class: &TypeDecl, all: &[Member]) -> Option<FuncDef> {
     def.params = params;
     def.ret = same(&|f| f.ret.as_ref());
     // Without a result nothing may be returned anywhere.
-    if def.ret.is_none() && defs.iter().any(|f| scan::returns_value(&f.1.body) != scan::returns_value(&first.body)) {
+    if def.ret.is_none() && defs.iter().any(|f| f.1.body.returns_value() != first.body.returns_value()) {
         return None;
     }
     Some(def)

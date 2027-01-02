@@ -6,6 +6,7 @@ use crate::dump::builtin_info;
 use crate::errors::Errors;
 use crate::hir::*;
 use crate::types::*;
+use crate::uses::Uses;
 use wear_syntax::map::HashSet;
 
 /// Checks a whole program and returns every problem found (at most 50).
@@ -20,7 +21,7 @@ pub fn verify(p: &Program) -> Result<(), Vec<String>> {
             }
         }
         if errors.is_empty() {
-            let raises = Errors::new(p).funcs;
+            let raises = Errors::new(p, &Uses::new(p)).funcs;
             let missing = p.funcs.iter().zip(raises).filter(|(f, s)| *s != 0 && !f.raises);
             errors.extend(missing.map(|(f, _)| format!("fn {}: may raise but is not marked", f.symbol)));
         }

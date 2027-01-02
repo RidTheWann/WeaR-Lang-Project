@@ -263,7 +263,7 @@ impl Sends<'_> {
 
     /// The steps of the function, which then only creates the object.
     fn func(&mut self, f: &mut Rc<FuncDef>, class: Option<&str>) -> Option<Rc<FuncDef>> {
-        if !has_functions(&f.body) && !block_asks(&f.body) && !scan::yields(&f.body) {
+        if !has_functions(&f.body) && !block_asks(&f.body) && !f.body.yields() {
             return None;
         }
         self.block(&mut Rc::make_mut(f).body);
@@ -276,7 +276,7 @@ impl Sends<'_> {
         }
         let value = returns(&f.body, true);
         let throws = self.throws && !f.decorators.iter().any(|d| d.path().ends_with("contextmanager"));
-        if !waits && !(scan::yields(&f.body) && (value || throws)) {
+        if !waits && !(f.body.yields() && (value || throws)) {
             return None;
         }
         let ends = goes_on(&f.body);

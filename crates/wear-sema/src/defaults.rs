@@ -6,6 +6,7 @@ use crate::decls::Decls;
 use crate::modules::ModId;
 use crate::scan::{each_child, Name};
 use crate::ty::DeclId;
+use std::borrow::Cow;
 use wear_syntax::map::HashSet;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -96,7 +97,7 @@ fn makes<'e>(d: &Decls, m: ModId, e: &'e Expr) -> Option<(DeclId, &'e [Arg])> {
     let entry = match &name.kind {
         ExprKind::Name(n) => d.lookup(m, n)?,
         ExprKind::Attr { obj, name, optional: false } => match &obj.kind {
-            ExprKind::Name(n) => d.lookup(m, n)?.member(d, &name.name)?,
+            ExprKind::Name(n) => Cow::Owned(d.lookup(m, n)?.member(d, &name.name)?),
             _ => return None,
         },
         _ => return None,

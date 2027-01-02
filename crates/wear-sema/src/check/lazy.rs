@@ -31,7 +31,7 @@ impl<'a> Checker<'a> {
     /// classes, but not the containers of the library.
     pub(super) fn is_lazy(&mut self, t: Ty) -> bool {
         let t = self.concrete(t);
-        let TyK::Nom(d, _) = self.t.get(t) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(t) else { return false };
         if self.is_json(t) {
             return self.holds_steps();
         }
@@ -55,11 +55,11 @@ impl<'a> Checker<'a> {
         let fields = self.fields(t);
         found.into_iter().any(|name| {
             let Some(ty) = fields.iter().find(|f| f.0 == name).map(|f| self.t.shallow(f.1)) else { return false };
-            let TyK::Dict(k, _) = self.t.get(ty) else { return false };
+            let &TyK::Dict(k, _) = self.t.kind_ref(ty) else { return false };
             if self.t.open_var(k).is_some() && self.put_off(k, key.name.span) {
                 return true;
             }
-            !self.is_json(k) && !matches!(self.t.get(k), TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Var(_) | TyK::Error)
+            !self.is_json(k) && !matches!(self.t.kind_ref(k), TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Var(_) | TyK::Error)
         })
     }
 
@@ -88,7 +88,7 @@ impl<'a> Checker<'a> {
             },
             _ => return Err(args),
         };
-        let pairs = matches!(self.t.get(ty), TyK::Dict(..));
+        let pairs = matches!(self.t.kind_ref(ty), TyK::Dict(..));
         let mapping = |s: &mut Self| ["keys", "items"].iter().any(|m| s.find_method(x.ty, m, Some(0)).is_some());
         if !self.is_lazy(x.ty) || pairs && mapping(self) {
             *value = Av::T(x);

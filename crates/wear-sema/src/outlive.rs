@@ -8,7 +8,7 @@
 //! the guard says no: `case [n] if n > 3` becomes `case [__case_n] if __bound(n := __case_n) and n > 3`.
 
 use crate::scan::{self, Name};
-use wear_syntax::map::HashSet;
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::marks::Mark;
@@ -21,8 +21,9 @@ pub fn module(body: &mut Block) {
     let names = loop_names(body);
     if !names.is_empty() {
         let mut used = HashSet::default();
-        of_functions(body, &names, &mut used);
-        read_inside(body, &names, &mut vec![], &mut used);
+        let any = names.iter().copied().collect();
+        of_functions(body, &any, &mut used);
+        read_inside(body, &any, &mut vec![], &mut used);
         let mut globals = vec![];
         scan::declared_globals(body, &mut globals);
         used.extend(globals.into_iter().map(|g| g.name));
@@ -35,7 +36,7 @@ pub fn module(body: &mut Block) {
 }
 
 /// Names that the functions in this block and the methods of its classes read, all those in `names` among them.
-fn of_functions(b: &Block, names: &[Name], used: &mut HashSet<Name>) {
+fn of_functions(b: &Block, names: &HashSet<Name>, used: &mut HashSet<Name>) {
     for s in b {
         let fs = match &s.kind {
             StmtKind::Func(f) => std::slice::from_ref(f),
@@ -44,7 +45,7 @@ fn of_functions(b: &Block, names: &[Name], used: &mut HashSet<Name>) {
             StmtKind::Extend(c) => &c.methods[..],
             _ => &[],
         };
-        for f in fs.iter().filter(|f| scan::mentions_any(&f.params, &f.body, names)) {
+        for f in fs.iter().filter(|f| scan::mentions_any(&f.params, &f.body, &|n| names.contains(&n))) {
             used.extend(scan::unbound_names(&f.params, &f.body).into_iter().map(|n| n.0));
         }
         scan::child_blocks(s).for_each(|b| of_functions(b, names, used));
@@ -58,12 +59,9 @@ fn inside(b: &mut Block) {
         if !has.has(Mark::BINDS) {
             return;
         }
-        let mut names = loop_names(&f.body);
+        let names = loop_names(&f.body);
         // Only the code itself can read them.
         let alone = !has.has(Mark::FUNC | Mark::TYPE | Mark::LAMBDA | Mark::GLOBAL);
-        if alone {
-            names = Mentions::outside(&f.body, names);
-        }
         if !names.is_empty() {
             let mut kept = HashSet::default();
             if !alone {
@@ -71,7 +69,7 @@ fn inside(b: &mut Block) {
                 scan::declared_globals(&f.body, &mut globals);
                 kept.extend(globals.into_iter().map(|g| g.name));
                 nonlocals(&f.body, &mut kept);
-                read_inside(&f.body, &names, &mut vec![], &mut kept);
+                read_inside(&f.body, &names.iter().copied().collect(), &mut vec![], &mut kept);
             }
             let found = outliving(&f.body, names, &kept);
             if !found.is_empty() {
@@ -107,11 +105,11 @@ fn nonlocals(b: &Block, out: &mut HashSet<Name>) {
 
 /// Names that the functions in this block read, all those in `names` among them, but for those defined in a loop over
 /// that name: they mean the one of their round. `loops`: the names of the loops and cases around the block.
-fn read_inside(b: &Block, names: &[Name], loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
+fn read_inside(b: &Block, names: &HashSet<Name>, loops: &mut Vec<Name>, out: &mut HashSet<Name>) {
     for s in b {
         let around = loops.len();
         match &s.kind {
-            StmtKind::Func(f) if scan::mentions_any(&f.params, &f.body, names) => {
+            StmtKind::Func(f) if scan::mentions_any(&f.params, &f.body, &|n| names.contains(&n)) => {
                 let read = scan::unbound_names(&f.params, &f.body).into_iter().map(|n| n.0);
                 out.extend(read.filter(|n| !loops.contains(n)));
             }
@@ -150,32 +148,40 @@ fn captures(a: &MatchArm) -> Vec<Name> {
     names
 }
 
-/// The names of loops and cases that the code mentions outside of these. Only they can be read behind a loop, which is
-/// so rare that this question comes before the one where exactly that is.
+/// The names of loops and cases that the code mentions outside of these. But for those that functions read, only they can
+/// be read behind a loop, which is so rare that this question comes before the one where exactly that is.
 struct Mentions {
     /// The names, and whether they were found.
-    names: Vec<(Name, bool)>,
+    names: HashMap<Name, bool>,
     /// Those that belong to the loops, cases and comprehensions around this place.
     around: Vec<Name>,
 }
 
 impl Mentions {
-    fn outside(b: &Block, names: Vec<Name>) -> Vec<Name> {
-        let mut m = Mentions { names: names.into_iter().map(|n| (n, false)).collect(), around: vec![] };
+    /// Takes the others out of `names`.
+    fn outside(b: &Block, names: &mut Vec<Name>) {
+        if names.is_empty() {
+            return;
+        }
+        let mut m = Mentions { names: names.iter().map(|n| (*n, false)).collect(), around: vec![] };
         m.block(b);
-        m.names.into_iter().filter(|n| n.1).map(|n| n.0).collect()
+        names.retain(|n| m.names[n]);
+    }
+
+    fn found(&mut self, n: Name) {
+        self.names.entry(n).and_modify(|found| *found = true);
     }
 
     fn name(&mut self, n: Name) {
         if !self.around.contains(&n) {
-            self.names.iter_mut().filter(|m| m.0 == n).for_each(|m| m.1 = true);
+            self.found(n);
         }
     }
 
     /// The name belongs to a loop from here on. The value of a loop inside one of the same name can be read in the outer one.
     fn bind(&mut self, n: Name) {
         if self.around.contains(&n) {
-            self.names.iter_mut().filter(|m| m.0 == n).for_each(|m| m.1 = true);
+            self.found(n);
         }
         self.around.push(n);
     }
@@ -262,7 +268,9 @@ impl Mentions {
 /// values to, `kept`: names that others may read at any time.
 fn outliving(b: &Block, names: Vec<Name>, kept: &HashSet<Name>) -> HashSet<(Span, Name)> {
     let mut found = HashSet::default();
-    for name in names {
+    let (mut names, read): (Vec<Name>, Vec<Name>) = names.into_iter().partition(|n| !kept.contains(n));
+    Mentions::outside(b, &mut names);
+    for name in names.into_iter().chain(read) {
         let out = kept.contains(&name);
         let mut l = Live { name, found: HashSet::default(), stop: false, next: false, error: out };
         l.block(b, out);
@@ -480,7 +488,7 @@ impl Live {
             StmtKind::Break => self.stop,
             StmtKind::Continue => self.next,
             StmtKind::Func(f) => {
-                let asks = || scan::mentions_any(&f.params, &f.body, &[self.name]) && scan::unbound_names(&f.params, &f.body).iter().any(|n| n.0 == self.name);
+                let asks = || scan::mentions_any(&f.params, &f.body, &|n| n == self.name) && scan::unbound_names(&f.params, &f.body).iter().any(|n| n.0 == self.name);
                 live || asks()
             }
             _ => live || scan::stmt_exprs(s).any(|e| self.reads(e)),

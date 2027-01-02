@@ -44,7 +44,7 @@ impl<'a> Checker<'a> {
     /// The same for the field number `index` of `class`.
     pub(super) fn field_keeps_default(&mut self, ty: Ty, class: Ty, index: u32) {
         let Some((owner, own)) = self.field_decl(class, index).filter(|_| self.default_dict.is_some()) else { return };
-        let TyK::Nom(d, _) = self.t.get(owner) else { return };
+        let &TyK::Nom(d, _) = self.t.kind_ref(owner) else { return };
         let te = self.d.ty(d).fields.get(own).and_then(|f| f.ty);
         let Some(to) = self.fields(class).get(index as usize).map(|f| f.1) else { return };
         self.keeps_default(ty, to, te);

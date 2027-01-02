@@ -13,11 +13,11 @@
 //!
 //! Which class `type(x)` is only the running program knows: `type(x).count = 1` becomes a call of a class method.
 
-use crate::class_attrs::ClassAttrs;
+use crate::class_attrs::{base_names, ClassAttrs};
 use crate::decorate::{blocks_mut, call, ident, name, param, stmt};
 use crate::modules::Loaded;
 use crate::scan::{self, Name};
-use wear_syntax::map::HashSet;
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::marks::{Mark, Marks};
@@ -59,12 +59,19 @@ pub fn run(l: &mut Loaded) {
     if made.is_empty() {
         followers(l, attrs);
     } else {
+        let mut by_attr: HashMap<Name, Vec<usize>> = HashMap::default();
+        for (i, (attr, _)) in made.iter().enumerate() {
+            by_attr.entry(*attr).or_default().push(i);
+        }
         for s in l.mods.iter_mut().filter(|m| !m.is_std).flat_map(|m| &mut m.ast.body) {
             let StmtKind::Class(c) = &mut s.kind else { continue };
-            let own = made.iter().filter(|(attr, _)| attrs.is_first(&c.name.name, attr)).map(|m| m.1.clone());
-            let own: Vec<Rc<FuncDef>> = own.collect();
+            let class = c.name.name;
+            let firsts = attrs.declared_by(&class).iter().filter(|a| by_attr.contains_key(*a) && attrs.is_first(&class, a));
+            let mut own: Vec<usize> = firsts.flat_map(|a| &by_attr[a]).copied().collect();
+            own.sort_unstable();
+            own.dedup();
             if !own.is_empty() {
-                Rc::make_mut(c).methods.extend(own);
+                Rc::make_mut(c).methods.extend(own.into_iter().map(|i| made[i].1.clone()));
             }
         }
         followers(l, ClassAttrs::collect(l));
@@ -77,9 +84,13 @@ fn new_attrs(l: &mut Loaded) -> Option<ClassAttrs> {
     let attrs = ClassAttrs::collect(l);
     let mut new = attrs.undeclared();
     // `hasattr(cls, "_one")` asks for the value from now on. Another class may not have the attribute at all.
-    let asked = |a: &Name| -> Vec<&(Name, Option<Name>, Span)> { attrs.asked.iter().filter(|x| x.0 == *a).collect() };
-    new.retain(|(c, a)| !attrs.asks_any && asked(a).iter().all(|x| x.1.as_ref().is_some_and(|k| attrs.inherits(k, c))));
-    let tests: HashSet<Span> = new.iter().flat_map(|(_, a)| asked(a).into_iter().map(|x| x.2)).collect();
+    let mut questions: HashMap<Name, Vec<(Option<Name>, Span)>> = HashMap::default();
+    for (a, class, at) in &attrs.asked {
+        questions.entry(*a).or_default().push((*class, *at));
+    }
+    let asked = |a: &Name| questions.get(a).map_or(&[][..], |q| q);
+    new.retain(|(c, a)| !attrs.asks_any && asked(a).iter().all(|x| x.0.as_ref().is_some_and(|k| attrs.inherits(k, c))));
+    let tests: HashSet<Span> = new.iter().flat_map(|(_, a)| asked(a).iter().map(|x| x.1)).collect();
     for v in l.class_sets.values().filter(|v| !attrs.asks_any && asked(&v[0]).is_empty()) {
         new.extend(v[1..].iter().map(|c| (c.clone(), v[0].clone())));
     }
@@ -88,18 +99,21 @@ fn new_attrs(l: &mut Loaded) -> Option<ClassAttrs> {
     }
     new.sort();
     new.dedup();
-    let has_method = |c: &ClassDef, n: &str| c.methods.iter().any(|m| &*m.name.name == n);
-    let mut methods = vec![];
+    let names: HashSet<Name> = new.iter().map(|x| x.1).collect();
+    let mut methods: HashSet<(Name, Name)> = HashSet::default();
     for s in l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body) {
         if let StmtKind::Class(c) = &s.kind {
-            methods.extend(new.iter().filter(|(_, a)| has_method(c, a)).map(|(_, a)| (c.name.name.clone(), a.clone())));
+            methods.extend(c.methods.iter().map(|m| (c.name.name, m.name.name)).filter(|m| names.contains(&m.1)));
         }
     }
-    new.retain(|(c, a)| !methods.iter().any(|(d, n)| n == a && (attrs.inherits(c, d) || attrs.inherits(d, c))));
+    new.retain(|(c, a)| methods.is_empty() || !attrs.related(*c).iter().any(|d| methods.contains(&(*d, *a))));
+    let mut of_class: HashMap<Name, Vec<Name>> = HashMap::default();
+    for (c, a) in new {
+        of_class.entry(c).or_default().push(a);
+    }
     for s in l.mods.iter_mut().filter(|m| !m.is_std).flat_map(|m| &mut m.ast.body) {
         let StmtKind::Class(c) = &mut s.kind else { continue };
-        let found: Vec<&Name> = new.iter().filter(|(d, _)| *d == c.name.name).map(|x| &x.1).collect();
-        for (i, n) in found.into_iter().enumerate() {
+        for (i, n) in of_class.get(&c.name.name).into_iter().flatten().enumerate() {
             let at = Span { hi: c.name.span.hi + 1 + i as u32, ..c.name.span };
             let none = Expr { kind: ExprKind::None, span: at };
             let c = Rc::make_mut(c);
@@ -129,14 +143,17 @@ fn new_attrs(l: &mut Loaded) -> Option<ClassAttrs> {
 
 /// Classes whose variable is the one of the class above until it is set.
 fn followers(l: &mut Loaded, mut attrs: ClassAttrs) {
-    let mut names: Vec<Name> = attrs.assigned_names().into_iter().collect();
-    names.sort();
-    if names.is_empty() {
+    let assigned = attrs.assigned_names();
+    if assigned.is_empty() {
         return;
     }
     for s in l.mods.iter_mut().filter(|m| !m.is_std).flat_map(|m| &mut m.ast.body) {
         let StmtKind::Class(c) = &mut s.kind else { continue };
-        let found: Vec<(Name, TypeExpr)> = names.iter().filter_map(|n| Some((n.clone(), attrs.follows(c, n)?))).collect();
+        let above: Vec<Name> = base_names(c).flat_map(|b| attrs.above(b)).collect();
+        let mut names: Vec<Name> = above.iter().flat_map(|c| attrs.declared_by(c)).filter(|a| assigned.contains(*a)).copied().collect();
+        names.sort();
+        names.dedup();
+        let found: Vec<(Name, TypeExpr)> = names.iter().filter_map(|n| Some((*n, attrs.follows(c, n)?))).collect();
         for (i, (attr, base)) in found.into_iter().enumerate() {
             let TypeExprKind::Name { path, .. } = &base.kind else { continue };
             attrs.declare(&c.name.name, &attr);

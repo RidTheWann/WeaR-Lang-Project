@@ -50,7 +50,7 @@ Selamat pagi, Siti
 - **Easy syntax.** Indentation or braces, inferred types, f-strings, comprehensions, `match`, pipes (`words |> sorted |> print`), operator overloading,
   generators, decorators, `async`/`await`. Many everyday Python programs run unchanged.
 - **Programs in milliseconds.** WeaR writes machine code itself on Linux and Windows (x86-64), with a code generator and a linker of its own. `wear run` and `wear build`
-  need no C compiler and are [many times faster than Go](#compile-time).
+  need no C compiler and build a changed program [6 to 21 times as fast as Go](#compile-time).
 - **Native programs.** The result is one executable without a runtime to install. `--release` goes through C and your system's `clang` or `gcc` for the fastest program.
 - **Memory without a collector.** The compiler inserts the releases. Structs are stored inline, unshared values are updated in place,
   and there are no pauses. Reference cycles need one `weak` link; `wear run --debug` reports leaks.
@@ -119,21 +119,43 @@ wear build --target web -o index.html
 Seconds, fastest of 7 runs (Python: one run) with the start of the process, on one Linux machine (x86-64, 4 cores, clang 18, rustc 1.100, Node 22, Python 3.13). The same
 program varies by up to 15 % between measurements there:
 
-| program | WeaR | C++ `-O2` | Rust `-O3` | WeaR wasm | WeaR JS | JavaScript | Python |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| nbody (gravity, floats) | 0.242 | 0.210 | 0.175 | 0.355 | 0.448 | 0.377 | 16.844 |
-| spectral (nested loops, floats) | 0.193 | 0.191 | 0.193 | 0.279 | 0.443 | 0.240 | 19.369 |
-| sieve (a large list of bools) | 0.558 | 0.588 | 0.540 | 0.699 | 0.773 | 0.770 | 10.896 |
-| matmul (lists of lists of floats) | 0.651 | 0.649 | 0.566 | 0.932 | 1.043 | 1.073 | 42.295 |
-| trees (many small objects) | 0.325 | 0.871 | 0.677 | 0.467 | 0.462 | 0.462 | 9.933 |
-| dict (dict with int and str keys) | 0.524 | 0.586 | 0.518 | 0.988 | 1.608 | 1.439 | 2.528 |
-| strings (text, character by character) | 0.053 | 0.044 | 0.035 | 0.168 | 0.990 | 1.088 | 1.867 |
-| particles (list of structs) | 0.183 | 0.205 | 0.167 | 0.284 | 0.557 | 0.579 | 15.050 |
+| program | WeaR `--release` | WeaR | C++ `-O2` | Rust `-O3` | WeaR wasm | WeaR JS | JavaScript | Python |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| nbody (gravity, floats) | 0.258 | 0.284 | 0.270 | 0.225 | 0.374 | 0.470 | 0.415 | 17.432 |
+| spectral (nested loops, floats) | 0.202 | 0.205 | 0.204 | 0.201 | 0.301 | 0.455 | 0.296 | 20.617 |
+| sieve (a large list of bools) | 0.588 | 0.648 | 0.592 | 0.580 | 0.802 | 0.824 | 0.799 | 12.240 |
+| matmul (lists of lists of floats) | 0.774 | 0.729 | 0.685 | 0.684 | 0.963 | 1.148 | 1.190 | 45.923 |
+| trees (many small objects) | 0.350 | 0.387 | 0.897 | 0.730 | 0.509 | 0.774 | 0.730 | 12.430 |
+| dict (dict with int and str keys) | 0.613 | 0.656 | 0.609 | 0.552 | 1.179 | 1.748 | 1.626 | 2.467 |
+| strings (text, character by character) | 0.054 | 0.065 | 0.044 | 0.036 | 0.176 | 1.284 | 1.508 | 2.088 |
+| particles (list of structs) | 0.195 | 0.275 | 0.201 | 0.177 | 0.318 | 0.625 | 0.584 | 17.201 |
 
-Compared with the faster of C++ and Rust, native WeaR takes about half the time where many small objects are made, up to 15 % more in five of the others, and
-40 to 50 % more in `nbody` and where text is built one character at a time. Small programs like these say little about large ones; `python3 bench/run.py` measures them on your machine. The sources in all
+Compared with the faster of C++ and Rust, WeaR with `--release` takes about half the time where many small objects are made, up to 15 % more in six of the others, and
+50 % more where text is built one character at a time. Programs of `wear build` without `--release` are made in milliseconds and take up to 20 % longer than those with it, `particles` 41 %.
+Small programs like these say little about large ones; `python3 bench/run.py` measures them on your machine. The sources in all
 languages are in [`bench/`](bench), written the same way without tricks for one compiler.
 <!-- bench:end -->
+
+## Compile time
+
+<!-- compile:begin -->
+Milliseconds for the whole command on the same machine, median of 9 runs, next to Go 1.27. The programs are the same in both languages, statement by statement, and each is one file:
+20, 200 or 1,000 times a struct with a method and four functions with loops, lists, dicts and text.
+
+| program | lines | | `build` after a change | `run` after a change | `run` again | size of the result |
+|---|---:|---|---:|---:|---:|---:|
+| hello world | 1 | WeaR | **8** | **8** | **4** | 103 kB |
+| | 7 | Go | 170 | 135 | 51 | 2,346 kB |
+| 20 times | 943 | WeaR | **16** | **16** | **4** | 128 kB |
+| | 1,212 | Go | 216 | 178 | 49 | 2,423 kB |
+| 200 times | 9,403 | WeaR | **68** | **69** | **4** | 336 kB |
+| | 12,012 | Go | 741 | 643 | 47 | 2,845 kB |
+| 1,000 times | 47,003 | WeaR | **436** | **398** | **7** | 1,260 kB |
+| | 60,012 | Go | 2,616 | 2,330 | 55 | 4,881 kB |
+
+Go has its library compiled already in these numbers; the first build on a machine takes it 4 to 6 seconds, and WeaR no longer than any other. Go compiles only the packages that
+have changed, which helps in projects with many of them, while WeaR goes through the whole program each time. `python3 bench/compile.py` measures this on your machine.
+<!-- compile:end -->
 
 ## How it works
 
@@ -189,6 +211,23 @@ cargo build --release -p wear-cli
 
 Setelah kompiler ini ada di `PATH`, buat proyek dengan `wear new --msg id halo`. Di dalam folder `halo`,
 `wear check`, `wear run`, dan `wear build` otomatis memakai `main.wr`.
+
+### Kecepatan kompilasi
+
+Milidetik untuk seluruh perintah di satu komputer Linux (x86-64, 4 inti), median dari 9 kali, dibandingkan dengan Go 1.27. Programnya sama di kedua bahasa, pernyataan demi pernyataan.
+
+| program | baris WeaR | `wear build` setelah diubah | `go build` setelah diubah | `wear run` tanpa perubahan | `go run` tanpa perubahan |
+|---|---:|---:|---:|---:|---:|
+| hello world | 1 | **8** | 170 | **4** | 51 |
+| kecil | 943 | **16** | 216 | **4** | 49 |
+| sedang | 9.403 | **68** | 741 | **4** | 47 |
+| besar | 47.003 | **436** | 2.616 | **7** | 55 |
+
+Pada angka ini pustaka Go sudah dikompilasi sebelumnya; build pertama Go di sebuah komputer memerlukan 4 sampai 6 detik, sedangkan WeaR tetap sama cepat.
+Go hanya mengompilasi ulang paket yang berubah, jadi ia diuntungkan pada proyek dengan banyak paket. Ukur sendiri dengan `python3 bench/compile.py`.
+Program hasil `wear build` berjalan paling banyak 20 % lebih lambat daripada hasil `wear build --release` pada tujuh dari delapan [program uji](#performance), dan 41 % pada satu program.
+
+### Belajar
 
 Mulai dari [Belajar WeaR](docs/BELAJAR.md). Pesan kesalahan juga tersedia dalam bahasa Indonesia: atur `WEAR_LANG=id` atau pakai `--msg id`.
 

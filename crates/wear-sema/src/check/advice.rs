@@ -16,7 +16,7 @@ impl<'a> Checker<'a> {
             let ty = self.value(v, None).ty;
             let ty = self.settle(ty);
             self.cx().diags.truncate(n);
-            if !word || self.t.has_error(ty) || self.t.has_vars(ty) || self.t.get(ty) == TyK::NoneT {
+            if !word || self.t.has_error(ty) || self.t.has_vars(ty) || *self.t.kind_ref(ty) == TyK::NoneT {
                 return None;
             }
             fields.push(format!("{name}: {}", self.show(ty)));
