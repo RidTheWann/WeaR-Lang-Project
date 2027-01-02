@@ -3,7 +3,8 @@
 WeaR adalah bahasa pemrograman bertipe statis yang ditulis semudah Python, dikompilasi menjadi program native, dan bisa
 juga dijalankan di browser. Kata kuncinya boleh bahasa Indonesia, bahasa Inggris, atau campuran keduanya.
 
-Semua contoh di halaman ini dijalankan otomatis oleh `tools/test_docs.py`, dan hasilnya dicocokkan dengan blok "hasil".
+Pilih **Coba di playground** lalu tekan **Jalankan**. Bandingkan hasilnya dengan contoh, lalu ubah kodenya.
+Browser menyimpan perubahan setiap pelajaran secara terpisah. Untuk contoh yang membaca dan menulis berkas, gunakan kompiler lokal.
 
 ## 1. Program pertama
 
@@ -18,6 +19,8 @@ print(f"Nama itu punya {len(nama)} huruf.")
 Halo, Budi!
 Nama itu punya 4 huruf.
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-halo "Program pertama")
 
 `cetak` dan `print` adalah hal yang sama. `f"..."` menyisipkan nilai ke dalam teks.
 
@@ -38,6 +41,8 @@ cetak 7 / 2, 7 div 2, 7 % 2, 2 ** 10
 18 1.72 true Bandung
 3.5 3 1 1024
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-tipe "Variabel dan tipe")
 
 `/` selalu menghasilkan pecahan; `div` atau `//` adalah pembagian bulat. Komentar diawali `#`.
 
@@ -71,6 +76,8 @@ putaran 2
 n sekarang 0
 ```
 
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-perulangan "Percabangan dan perulangan")
+
 ## 4. Fungsi
 
 Parameter tanpa tipe membuat fungsi bisa dipakai untuk banyak tipe. Setiap kombinasi tipe dikompilasi sendiri, jadi tidak
@@ -96,6 +103,8 @@ abcd
 10.0
 [0, 1, 4, 9, 16]
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-fungsi "Fungsi")
 
 ## 5. List, dict, dan set
 
@@ -126,6 +135,8 @@ mangga: 7
 [9, 5, 2]
 ```
 
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-koleksi "List, dict, dan set")
+
 ## 6. Nilai yang mungkin tidak ada
 
 Tipe dengan tanda tanya, misalnya `str?`, bisa berisi `kosong`. Compiler memberi peringatan di tempat nilai seperti itu dipakai
@@ -145,6 +156,8 @@ cetak cari(umur, "Siti") ?? -1
 tahun depan 18
 -1
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-kosong "Nilai opsional")
 
 Cukup sekali periksa: `jika`, `selama`, `pastikan`, `dan`, serta `kembalikan` lebih awal semuanya dihitung, juga untuk atribut seperti
 `simpul.lanjut`. Variabel yang dimulai dengan `kosong` otomatis bertipe `T?`, dan satu list boleh berisi objek dari beberapa kelas turunan.
@@ -173,6 +186,8 @@ jika isinstance(juara, Lingkaran): cetak "jari-jari", juara.r
 12
 jari-jari 2
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-bentuk "Membandingkan bentuk")
 
 ## 7. Struktur, kelas, dan pilihan
 
@@ -215,6 +230,8 @@ Oyen: meong
 314.0 9.0
 ```
 
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-struktur "Struktur, kelas, dan pilihan")
+
 Kalau ada kasus yang terlupa di `cocokkan`, compiler akan menyebutkannya.
 
 ## 8. Kesalahan
@@ -242,6 +259,8 @@ gagal: butuh 50 lagi
 selesai
 ```
 
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-galat "Menangani kesalahan")
+
 ## 9. Memori
 
 Tidak ada garbage collector dan tidak ada `free`. Compiler tahu kapan nilai terakhir kali dipakai dan melepaskannya saat itu
@@ -264,6 +283,8 @@ cetak daun.induk?.nama
 akar
 ```
 
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-memori "Memori")
+
 Program yang dijalankan dengan `wear run --debug` melaporkan objek yang bocor.
 
 ## 10. Modul
@@ -284,6 +305,8 @@ cetak json.dumps({"nama": "Belang", "umur": 2, "warna": ["putih", "hitam"]})
 Oyen 4
 {"nama": "Belang", "umur": 2, "warna": ["putih", "hitam"]}
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-modul "Modul")
 
 Berkas sendiri juga modul: `import alat` membaca `alat.wr` di folder yang sama, lalu dipakai sebagai `alat.fungsi_ku()`. Paket buatan orang lain
 ditambahkan dengan `wear add pemilik/repo`, lalu diimpor dengan cara yang sama.
@@ -316,6 +339,8 @@ cetak pertama, sisa, "%s=%05.1f" % ("pi", math.pi)
 a-b-c x+y
 3 [1, 2] pi=003.1
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-python "Dari Python ke WeaR")
 
 Yang berbeda:
 
@@ -359,6 +384,8 @@ sup matang
 selesai dalam 30 menit, bukan 41
 rendangnya terlalu lama
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-asinkron "Tugas asinkron")
 
 Ada juga `asinkron dengan`, `asinkron untuk`, antrean (`asyncio.Queue`), kunci (`Lock`, `Semaphore`), dan `TaskGroup`. Kalau `tunggu` di
 depan `masak(...)` terlupa, compiler memberi tahu. `tunggu asyncio.fetch(url)` meminta data dari server web tanpa membuat halaman macet.
@@ -421,11 +448,16 @@ jika __name__ == "__main__":
 2262
 ```
 
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-prima "Menghitung bilangan prima")
+
 `multiprocessing` punya `Pool`, `Process`, `Queue`, dan `Pipe`. Proses-proses itu tidak berbagi apa pun: tugas menerima nilai dan mengembalikan nilai, dan
 variabel global yang diubah di dalam tugas tidak berubah di program. Berikan tugas yang butuh beberapa milidetik atau lebih, bukan satu penjumlahan. Di Windows, di
 browser, dan di Node program yang sama tetap jalan, hanya di satu core. `examples/v2/parallel.wr` mengukur berapa kali lebih cepat beberapa proses.
 
 ## 15. Ke mana saja
+
+Dengan kompiler terbaru, coba `wear new --msg id aplikasi`, lalu `cd aplikasi`. Jalankan `wear check`, `wear run`, atau `wear build` di sana.
+Dari folder induk, `wear check aplikasi` juga memeriksa `aplikasi/main.wr` beserta modul yang diimpor.
 
 | Perintah | Hasil |
 |---|---|

@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 const folder = new URL("../docs/playground/", import.meta.url);
 new Function(readFileSync(new URL("examples.js", folder), "utf8"))();
+new Function(readFileSync(new URL("lessons.js", folder), "utf8"))();
 const wasm = await WebAssembly.compile(readFileSync(new URL("wear_playground.wasm", folder)));
 const { exports } = await WebAssembly.instantiate(wasm, {});
 
@@ -59,6 +60,11 @@ for (const [group, title, code] of globalThis.WEAR_EXAMPLES) {
   if (!other.ok) fail(title, "cannot be translated");
   else if (run(`${title} (translated)`, other.text) !== output) fail(title, "prints something else after translation:\n" + other.text);
 }
+for (const { id, code, output } of globalThis.WEAR_LESSONS) {
+  const got = run(id, code);
+  if (got !== null && got !== output) fail(id, `expected:\n${output}got:\n${got}`);
+}
 rmSync(dir, { recursive: true });
-console.log(failures ? `${failures} failures` : `${globalThis.WEAR_EXAMPLES.length} examples work`);
+console.log(failures ? `${failures} failures` :
+  `${globalThis.WEAR_EXAMPLES.length} examples and ${globalThis.WEAR_LESSONS.length} lessons work`);
 process.exit(failures ? 1 : 0);

@@ -3,7 +3,7 @@
 A statically typed programming language that is as easy to write as Python, compiles to native programs like C++, manages
 memory without a garbage collector, and runs in the browser. Keywords can be English, Indonesian, or a mix of both.
 
-[Bahasa Indonesia](#bahasa-indonesia) · [Tutorial](docs/TUTORIAL.md) · [Belajar WeaR](docs/BELAJAR.md) · [Library](docs/LIBRARY.md) · [Language specification](docs/spec/LANGUAGE.md)
+[Try WeaR online](https://ridthewann.github.io/WeaR-Lang-Project/playground/) · [Bahasa Indonesia](#bahasa-indonesia) · [Tutorial](docs/TUTORIAL.md) · [Belajar WeaR](docs/BELAJAR.md) · [Library](docs/LIBRARY.md) · [Language specification](docs/spec/LANGUAGE.md)
 
 ```wear
 struct Item:
@@ -25,6 +25,8 @@ Roti      8.00
 Total 33.0
 ```
 
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-cart "Shopping cart")
+
 The same language with Indonesian keywords:
 
 ```wear
@@ -40,6 +42,8 @@ untuk nama dalam ["Budi", "Siti"]:
 Hai Budi
 Selamat pagi, Siti
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-sapa "Menyapa pengguna")
 
 ## What it gives you
 
@@ -62,12 +66,27 @@ Selamat pagi, Siti
 
 ## Get started
 
+[Try a lesson in your browser](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-hello) and press **Run**. Change `Ada` to your name and run it again.
+The playground compiles your code on your device. **Save .wr** downloads the current program as `main.wr`.
+You can also [download a released compiler](https://github.com/RidTheWann/WeaR-Lang-Project/releases) or build the latest version from source.
+
 You need [Rust](https://rustup.rs) and `clang` or `gcc` to build the compiler (on Windows `clang`: `winget install LLVM.LLVM`). The finished compiler needs nothing else on
 Linux and Windows with x86-64; `--release`, WebAssembly and native programs on other machines use `clang` or `gcc`.
 
 ```sh
 cargo build --release -p wear-cli      # the compiler is target/release/wear
 ./target/release/wear run examples/v2/hello.wr
+```
+
+With the compiler on your `PATH`, start a project using the source build above.
+`check`, `run` and `build` use `main.wr` when you omit the file or pass a folder.
+
+```sh
+wear new hello
+cd hello
+wear check
+wear run
+wear build --target web -o index.html
 ```
 
 | Command | Result |
@@ -133,6 +152,15 @@ python3 tools/test_docs.py             # every example of the tutorials
 python3 tools/fuzz.py --count 200      # random programs compared with Python
 ```
 
+To take the playground and its lessons offline, build it with Rust and Python 3, then open
+`target/WeaR-Playground.html` in a browser. This single file includes the compiler. The optional test uses Node.js.
+
+```sh
+rustup target add wasm32-unknown-unknown
+sh tools/build_playground.sh
+node tools/check_playground_examples.mjs
+```
+
 ## Status
 
 WeaR 2 is an alpha: the language can still change. Known limits:
@@ -149,10 +177,17 @@ WeaR 2 is an alpha: the language can still change. Known limits:
 WeaR adalah bahasa pemrograman bertipe statis yang ditulis semudah Python, dikompilasi menjadi program native seperti C++, mengelola memori
 tanpa garbage collector, dan bisa berjalan di browser. Kata kunci boleh bahasa Indonesia, Inggris, atau campuran.
 
+[Coba WeaR tanpa instalasi](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-halo). Tekan **Jalankan**, ganti `Budi` dengan namamu, lalu jalankan lagi.
+Pilih **Unduh .wr** untuk menyimpan program sebagai `main.wr`.
+Untuk memakai versi terbaru di komputer, buat kompiler dari kode sumber dengan Rust dan Clang atau GCC.
+
 ```sh
 cargo build --release -p wear-cli
 ./target/release/wear run examples/v2/halo.wr
 ```
+
+Setelah kompiler ini ada di `PATH`, buat proyek dengan `wear new --msg id halo`. Di dalam folder `halo`,
+`wear check`, `wear run`, dan `wear build` otomatis memakai `main.wr`.
 
 Mulai dari [Belajar WeaR](docs/BELAJAR.md). Pesan kesalahan juga tersedia dalam bahasa Indonesia: atur `WEAR_LANG=id` atau pakai `--msg id`.
 

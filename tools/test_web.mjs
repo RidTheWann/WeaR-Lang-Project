@@ -399,6 +399,48 @@ pages.close();
 
 if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
   const docs = await serve(join(root, "docs"));
+  await test("playground lessons", async (page) => {
+    const url = docs.url + "/playground/";
+    const editor = page.locator("#source");
+    await page.goto(url);
+    await editor.fill("print(123)");
+    await page.locator("#examples").selectOption("en-hello");
+    await page.waitForURL(url + "?lesson=en-hello");
+    equal(await page.locator("html").getAttribute("lang"), "en", "English tutorial");
+    await page.goto(url + "?lesson=id-halo");
+    await page.locator("#run:enabled").waitFor();
+    equal(await page.locator("html").getAttribute("lang"), "id", "Indonesian tutorial");
+    const original = await editor.inputValue();
+    equal(original.startsWith('nama = "Budi"'), true, "linked program");
+    equal(await page.locator("#output").textContent(), "Tekan Jalankan atau Ctrl+Enter.\n", "no automatic execution");
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.locator("#run").click();
+    await page.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Selesai"));
+    equal(await page.locator("#output").textContent(), await page.locator("#expected-text").textContent(), "lesson output");
+    equal(await page.locator("#matches").isVisible(), true, "output matches the lesson");
+    equal(await page.evaluate(() => document.body.scrollWidth), 360, "mobile width");
+    await page.locator('button[data-pane="code"]').click();
+    const edited = original.replace("Budi", "José");
+    await editor.fill(edited);
+    const download = page.waitForEvent("download");
+    await page.locator("#download").click();
+    const file = await download;
+    equal(file.suggestedFilename(), "main.wr", "project file");
+    equal(readFileSync(await file.path(), "utf8"), edited, "download keeps edits");
+    await page.locator("#next-lesson").click();
+    await page.waitForURL(url + "?lesson=id-tipe");
+    await page.locator("#lessons").selectOption("id-halo");
+    await page.waitForURL(url + "?lesson=id-halo");
+    equal(await editor.inputValue(), edited, "lesson draft");
+    await page.locator("#reset-lesson").click();
+    equal(await editor.inputValue(), original, "reset lesson");
+    await page.locator("#my-program").click();
+    await page.waitForURL(url);
+    equal(await editor.inputValue(), "print(123)", "main draft unaffected");
+    await page.goto(url + "?lesson=unknown");
+    equal(await editor.inputValue(), "print(123)", "unknown lesson");
+    equal(await page.locator("#lesson-bar").isVisible(), false, "unknown lesson uses normal editor");
+  });
   await test("playground GPU", async (page) => {
     // A GPU program needs the page's canvas even without importing web or game.
     await page.goto(docs.url + "/playground/");
@@ -429,6 +471,19 @@ if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
     await page.waitForSelector("#problems li", { timeout: 10000 });
   });
   docs.close();
+  const offline = resolve(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "WeaR-Playground.html");
+  if (existsSync(offline)) await test("offline playground", async (page) => {
+    // Supply just the HTML document. No access to the web compiler, lesson or example files.
+    await page.context().setOffline(true);
+    const url = "http://127.0.0.1/WeaR-Playground.html";
+    await page.route(url + "*", (route) => route.fulfill({ path: offline }));
+    await page.goto(url + "?lesson=en-hello");
+    await page.locator("#run").click();
+    await page.locator("#matches").waitFor();
+    await page.locator("#my-program").click();
+    await page.waitForURL(url);
+    await page.locator("#run:enabled").waitFor();
+  });
 } else {
   console.log("skip  playground (run tools/build_playground.sh first)");
 }

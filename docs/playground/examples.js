@@ -225,7 +225,7 @@ def sunset(x: float, y: float) -> gpu.Pixel:
         return gpu.Pixel(1, 0.98, 0.7, 1)
     return gpu.Pixel(1.15 - 1.5 * v, 0.18 + 0.55 * math.exp(-6 * v), 0.33 + 0.45 * v, 1)
 
-if gpu.open(320, 200, require_hdr=false):
+if gpu.open(960, 600, require_hdr=false):
     gpu.draw(gpu.shader(sunset))
 else:
     print("This example needs WebGL 2.")

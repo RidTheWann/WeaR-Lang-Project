@@ -53,6 +53,16 @@ h1 span { color: var(--soft); font-weight: 400; }
 .primary:hover { background: var(--accent); filter: brightness(1.1); }
 .primary.stop { background: var(--error); color: var(--bg); }
 #examples { max-width: 220px; }
+#my-program { color: var(--accent); font-weight: 600; text-underline-offset: 3px; }
+#lesson-bar {
+  display: flex; align-items: center; padding: 6px 10px; gap: 6px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+#lessons { min-width: 0; flex: 1; font-weight: 600; }
+#expected { overflow: auto; max-height: 40%; border-top: 1px solid var(--line); }
+#expected summary { padding: 8px 12px; cursor: pointer; background: var(--panel); color: var(--soft); }
+#matches { color: var(--accent); font-weight: 600; margin-left: 10px; }
+#expected pre { margin: 0; font: 13.5px/1.55 var(--mono); padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 section { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -120,8 +130,16 @@ section + section { border-left: 1px solid var(--line); }
 }
 .pane-switch { display: none; }
 
+@media (max-width: 1000px) {
+  .tabs { flex-wrap: wrap; padding: 0 4px; }
+  .tabs button { padding: 0 6px; font-size: 13px; }
+  #status { padding: 3px 6px; }
+}
 @media (max-width: 760px) {
   header { gap: 6px; padding: 8px; }
+  header button, header select { padding: 0 6px; font-size: 13px; }
+  #translate { max-width: 100%; }
+  #more-dialects { min-width: 0; }
   h1 span, .space { display: none; }
   h1 { margin-right: auto; }
   #run { order: -1; } h1 { order: -2; }
@@ -135,6 +153,7 @@ section + section { border-left: 1px solid var(--line); }
   /* Smaller text would make iOS zoom in when the field gets the focus. */
   .editor, #stdin { font-size: 16px; }
   #examples { max-width: 150px; }
+  #lesson-bar { padding: 6px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   button { transition: background .12s; }
@@ -148,12 +167,14 @@ section + section { border-left: 1px solid var(--line); }
     WeaR <span>playground</span>
   </h1>
   <select id="examples" data-label="examples"></select>
+  <a href="./" id="my-program" data-text="myProgram" hidden></a>
   <div class="group" id="translate" role="group" data-label="translate">
     <button type="button" data-dialect="en" aria-pressed="false">English</button>
     <button type="button" data-dialect="id" aria-pressed="false">Indonesia</button>
     <select id="more-dialects" data-label="more"></select>
   </div>
   <button type="button" id="format" data-text="format"></button>
+  <button type="button" id="download" data-text="download"></button>
   <button type="button" id="share" data-text="share"></button>
   <span class="space"></span>
   <button type="button" id="language"></button>
@@ -166,6 +187,11 @@ section + section { border-left: 1px solid var(--line); }
 </div>
 <main data-pane="code">
   <section class="left">
+    <div id="lesson-bar" hidden>
+      <select id="lessons" data-label="learn"></select>
+      <button id="reset-lesson" type="button" data-text="reset"></button>
+      <button id="next-lesson" type="button" data-text="next"></button>
+    </div>
     <div class="editor">
       <pre id="gutter" aria-hidden="true">1</pre>
       <div class="code">
@@ -185,6 +211,10 @@ section + section { border-left: 1px solid var(--line); }
       <span id="status" role="status"></span>
     </div>
     <div class="view" id="output-view"><pre id="output"></pre></div>
+    <details id="expected" hidden open>
+      <summary><span data-text="expected"></span><span id="matches" data-text="matches" hidden></span></summary>
+      <pre id="expected-text"></pre>
+    </details>
     <div class="view" id="page-view" hidden></div>
     <div class="view" id="js-view" hidden><pre id="js" tabindex="0"></pre></div>
     <div class="view" id="input-view" hidden>
@@ -289,17 +319,21 @@ post({ ready: true });
 </script>
 
 <script src="examples.js"></script>
+<script src="lessons.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 const store = {
   get(key) { try { return localStorage.getItem("wear-playground-" + key); } catch { return null; } },
   set(key, value) { try { localStorage.setItem("wear-playground-" + key, value); } catch {} },
+  remove(key) { try { localStorage.removeItem("wear-playground-" + key); } catch {} },
 };
 
 // ---------------------------------------------------------------- texts
 const TEXT = {
   en: {
+    learn: "Learn WeaR", myProgram: "My program", reset: "Reset", next: "Next →", download: "Save .wr",
+    expected: "Example output", matches: "✓ Matches", missing: "Lesson unavailable. Showing your program.",
     examples: "Examples", translate: "Rewrite keywords in", more: "Other languages", moreItem: "More…", format: "Format",
     share: "Share", run: "Run", stop: "Stop", code: "Code", result: "Result", output: "Output", page: "Page",
     js: "Generated JS", input: "Input", editor: "Program", inputHint: "Lines for input(), one per line:",
@@ -315,6 +349,8 @@ const TEXT = {
     switchTo: "Ganti ke Bahasa Indonesia", replaced: "Example loaded; undo with Ctrl+Z",
   },
   id: {
+    learn: "Belajar WeaR", myProgram: "Program saya", reset: "Ulangi", next: "Lanjut →", download: "Unduh .wr",
+    expected: "Hasil contoh", matches: "✓ Sesuai", missing: "Pelajaran tidak tersedia. Programmu ditampilkan.",
     examples: "Contoh", translate: "Tulis ulang kata kunci dalam", more: "Bahasa lain", moreItem: "Lainnya…", format: "Rapikan",
     share: "Bagikan", run: "Jalankan", stop: "Hentikan", code: "Kode", result: "Hasil", output: "Keluaran", page: "Halaman",
     js: "Hasil JS", input: "Masukan", editor: "Program", inputHint: "Baris untuk masukan(), satu per baris:",
@@ -330,7 +366,11 @@ const TEXT = {
     switchTo: "Switch to English", replaced: "Contoh dimuat; batalkan dengan Ctrl+Z",
   },
 };
-let lang = store.get("language") ?? (navigator.language?.startsWith("id") ? "id" : "en");
+const lessons = globalThis.WEAR_LESSONS ?? [];
+const lessonId = new URLSearchParams(location.search).get("lesson");
+const lesson = lessons.find((l) => l.id === lessonId);
+const draftKey = lesson ? "lesson-" + lesson.id : "code";
+let lang = lesson?.lang ?? store.get("language") ?? (navigator.language?.startsWith("id") ? "id" : "en");
 const t = (key, ...args) => { const text = TEXT[lang][key]; return typeof text === "function" ? text(...args) : text; };
 
 function applyLanguage() {
@@ -546,7 +586,9 @@ let checkTimer = 0;
 source.addEventListener("input", () => {
   marks = [];
   redraw();
-  store.set("code", source.value);
+  $("matches").hidden = true;
+  if (lesson && source.value === lesson.code) store.remove(draftKey);
+  else store.set(draftKey, source.value);
   clearTimeout(checkTimer);
   checkTimer = setTimeout(check, 350);
 });
@@ -631,6 +673,7 @@ async function run() {
   if (!compiler) return;
   clearTimeout(checkTimer);
   checks++;
+  $("matches").hidden = true;
   output.textContent = "";
   $("page-view").replaceChildren();
   showView("output-view");
@@ -660,7 +703,7 @@ async function run() {
   frame.title = t("page");
   document.querySelector('[data-view="page-view"]').hidden = !page;
   if (page) {
-    frame.srcdoc = pageDocument(result.js, id);
+    frame.srcdoc = pageDocument(result.js, id, !result.modules.includes("web") && result.modules.includes("gpu"));
     $("page-view").append(frame);
     showView("page-view");
   } else {
@@ -682,7 +725,7 @@ async function run() {
 }
 
 /** Programs that use the page itself. Their console output is passed on as well. */
-function pageDocument(code, id) {
+function pageDocument(code, id, fitCanvas) {
   const script = `
     const post = (m) => parent.postMessage({ wear: ${id}, ...m }, "*");
     const show = (a) => a.map(String).join(" ") + "\\n";
@@ -699,7 +742,9 @@ function pageDocument(code, id) {
     addEventListener("unhandledrejection", (e) => post({ out: [[1, String(e.reason) + "\\n"]] }));`;
   // Keeps the HTML parser from seeing the end of the script, or a comment, inside string literals.
   const safe = code.replace(/<(\/script)/gi, "\\x3C$1").replace(/<(!--)/g, "\\x3C$1");
-  return `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#fff;color:#111;font:16px system-ui}` +
+  // Keep a standalone shader visible on small screens. Web programs own their layout.
+  const layout = fitCanvas ? "body{display:grid;place-items:center;background:#101820}#wear-gpu{max-width:100vw;max-height:100vh;object-fit:contain}" : "";
+  return `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#fff;color:#111;font:16px system-ui}${layout}` +
     `</style><body><script>${script}<\/script><script type="module">${safe}<\/script></body>`;
 }
 
@@ -715,6 +760,7 @@ addEventListener("message", ({ data, source: from }) => {
   if (data.truncated) note(t("truncated"));
   if (data.done !== undefined) {
     const ms = Math.round(performance.now() - running.started);
+    if (lesson && data.done === 0 && output.textContent === lesson.output) $("matches").hidden = false;
     finish(data.done === 0 ? t("finished", ms) : t("exited", data.done));
   }
 });
@@ -725,6 +771,7 @@ addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- views
 function showView(id) {
+  $("expected").hidden = !lesson || id !== "output-view";
   for (const tab of document.querySelectorAll("[data-view]")) {
     const on = tab.dataset.view === id;
     tab.setAttribute("aria-selected", on);
@@ -747,9 +794,37 @@ function toast(text) {
 }
 
 // ---------------------------------------------------------------- toolbar
+// A lesson has its own draft. Normal links keep Back, Forward and the main editor independent.
+function showLesson() {
+  const course = lessons.filter((l) => l.lang === lesson.lang);
+  const index = course.indexOf(lesson);
+  $("examples").hidden = true;
+  $("my-program").hidden = $("lesson-bar").hidden = $("expected").hidden = false;
+  $("expected-text").textContent = lesson.output;
+  document.title = lesson.title + " · WeaR";
+  const select = $("lessons");
+  course.forEach((l, i) => select.add(new Option(`${i + 1}/${course.length} · ${l.title}`, l.id)));
+  select.value = lesson.id;
+  select.onchange = () => {
+    const id = select.value;
+    select.value = lesson.id;
+    location.href = "?lesson=" + id;
+  };
+  $("reset-lesson").onclick = () => {
+    setText(lesson.code);
+    source.scrollTop = 0;
+    if (location.hash) history.replaceState(null, "", location.search);
+  };
+  const next = course[index + 1];
+  $("next-lesson").hidden = !next;
+  if (next) $("next-lesson").onclick = () => { location.href = "?lesson=" + next.id; };
+}
+
 function fillExamples() {
   const select = $("examples");
   select.replaceChildren(new Option(t("examples"), ""));
+  const first = lessons.find((l) => l.lang === lang);
+  if (first) select.add(new Option(t("learn") + " →", first.id));
   for (const [group, label] of lang === "id" ? [["id", "Indonesia"], ["en", "English"]] : [["en", "English"], ["id", "Indonesia"]]) {
     const list = document.createElement("optgroup");
     list.label = label;
@@ -758,8 +833,10 @@ function fillExamples() {
   }
 }
 $("examples").onchange = (e) => {
-  const example = WEAR_EXAMPLES[e.target.value];
+  const id = e.target.value;
+  const example = WEAR_EXAMPLES[id];
   e.target.value = "";
+  if (lessons.some((l) => l.id === id)) { location.href = "?lesson=" + id; return; }
   if (!example) return;
   setText(example[2]);
   source.setSelectionRange(0, 0);
@@ -803,6 +880,14 @@ $("language").onclick = () => {
 };
 
 // ---------------------------------------------------------------- sharing: the program is in the URL hash
+$("download").onclick = () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([source.value], { type: "text/plain;charset=utf-8" }));
+  link.download = "main.wr";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+
 const toBase64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromBase64 = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -842,10 +927,15 @@ addEventListener("hashchange", async () => {
 // ---------------------------------------------------------------- start
 (async () => {
   applyLanguage();
+  // A link to a file on this computer would not work on somebody else's.
+  if (location.protocol === "file:") $("share").hidden = true;
+  $("my-program").href = location.pathname;
   const shared = await decodeProgram(location.hash);
   const first = WEAR_EXAMPLES.find((e) => e[0] === lang)[2];
   // A shared program is only shown, never run without a click.
-  source.value = shared ?? (store.get("code") || first);
+  source.value = shared ?? (lesson ? store.get(draftKey) ?? lesson.code : store.get("code") || first);
+  if (lesson) showLesson();
+  else if (lessonId) toast(t("missing"));
   redraw();
   note(t("welcome"));
   status(t("loading"));
