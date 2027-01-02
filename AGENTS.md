@@ -13,7 +13,7 @@ Buat branch `claude/charming-wright-lbzcv0` dari `main` dan buka PR draf.
 - Naikkan `WEAR_KOMIT` di `.github/workflows/tayang.yml` dan tautan kompiler di README situs ke commit terbaru branch ini. Pastikan semua contoh dan permainan masih jalan.
 - Tambahkan bagian tentang Kilat: `wear run` dan `wear build` tanpa kompiler C di Linux dan Windows x86-64, `wear build --target windows` dari Linux, serta program yang tidak berubah langsung jalan tanpa dikompilasi lagi.
 - Tambahkan `|>`, `wear test`, dan `parallel for` setelah poinnya dicentang di [PR #15](https://github.com/RidTheWann/WeaR-Lang-Project/pull/15). Taruh contohnya di `contoh/` supaya `wear run salin_kode.wr` menerjemahkan dan mengujinya dalam sepuluh bahasa.
-- Angka kecepatan hanya dari tabel README setelah poin 3 dicentang. Jangan menulis angka yang belum diukur.
+- Poin 3 sudah selesai. Angka kecepatan di situs diambil dari tabel `Performance` dan `Compile time` di README, lengkap dengan keterangannya: Go 1.27 dengan pustaka yang sudah dikompilasi, satu berkas per program, mesin 4 inti. Angka di kedua tabel berubah jika diukur ulang, jadi tulis tanggal pengukurannya (2 Januari 2027). Jangan menulis angka yang belum diukur.
 
 Selesai jika situs seluruhnya ditulis dalam `.wr`, tidak meminta apa pun dari alamat lain (periksa daftar permintaan dengan Playwright), tetap terbuka tanpa internet, dan rapi pada lebar 360, 768, dan 1280 piksel. Periksa juga papan ketik, pengurangan gerak, dan browser tanpa WebGL 2.
 
@@ -38,10 +38,9 @@ Berkas ini sedang saya ubah. Jika ada yang perlu diperbaiki di sana, tulis di `C
 
 | Poin | Keadaan | Berkas |
 |---|---|---|
-| 3. Kecepatan kompiler | sedang digabung, lalu diukur | `crates/wear-syntax`, `crates/wear-sema`, `crates/wear-ir`, `crates/wear-cli/src/build.rs`, `bench/`, tabel di README |
-| 4. `parallel for` | sedang ditulis | `crates/wear-sema/src/parallel.rs`, `std/_parallel.wr`, `std/_process.wr`, `runtime/` |
+| 4. `parallel for` | sedang ditulis | `crates/wear-syntax`, `crates/wear-sema`, `crates/wear-ir`, `std/_parallel.wr`, `std/_process.wr`, `runtime/` |
 
-Di `docs/TUTORIAL.md`, `docs/BELAJAR.md`, dan `docs/spec/LANGUAGE.md` saya menambah bagian untuk ketiga fitur itu. Bagian lain boleh kamu ubah.
+Di `docs/TUTORIAL.md`, `docs/BELAJAR.md`, dan `docs/spec/LANGUAGE.md` saya menambah bagian untuk `parallel for`. Bagian lain boleh kamu ubah.
 
 ## Aturan dari pemilik repositori
 
