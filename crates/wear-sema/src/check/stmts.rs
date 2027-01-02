@@ -233,7 +233,7 @@ impl<'a> Checker<'a> {
         }
         // `def even(i): ... odd(i + 1) ...` before `def odd(i)`: fine as long as nothing between
         // the two uses any function of this block.
-        let writes = self.cxr().writes.clone();
+        let writes = self.cxr().writes().clone();
         let mut open: Vec<VarId> = vec![];
         for s in b {
             match &s.kind {
@@ -581,7 +581,7 @@ impl<'a> Checker<'a> {
             }
             Res::Later(at) => {
                 // `any((last := x) > 2 for x in xs)`: nobody else has a `last`.
-                let w = &self.cxr().writes;
+                let w = self.cxr().writes();
                 let private = self.in_generator() && w.names.get(name).is_some_and(|n| w.in_generators.get(name) == Some(n));
                 if !private && !self.frame().plain.contains_key(name) {
                     self.diag(
@@ -1950,7 +1950,7 @@ impl<'a> Checker<'a> {
     }
 
     fn while_stmt(&mut self, cond: &'a Expr, body: &'a Block, orelse: Option<&'a Block>, span: Span) -> TBlock {
-        let mut w = scan::writes(body);
+        let mut w = self.cxr().writes_in(body);
         scan::writes_expr(cond, &mut w);
         let own = self.start_loop(&w, span);
         let c = self.cond(cond);
@@ -2398,7 +2398,7 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> TBlock {
         let before = self.cxr().flow.clone();
-        let w = scan::writes(body);
+        let w = self.cxr().writes_in(body);
         let around = self.cxr().handlers.len();
         self.cx().handlers.extend(handlers.iter().map(|h| h.0));
         let mut checked = self.block(body);
@@ -2552,15 +2552,15 @@ impl<'a> Checker<'a> {
         let finally = finally.map(|f| {
             let normal = std::mem::take(self.flow());
             // It also runs when the body or a handler was left early.
-            let mut w = scan::writes(body);
+            let mut w = self.cxr().writes_in(body);
             for (_, block) in &handlers {
-                let more = scan::writes(block);
+                let more = self.cxr().writes_in(block);
                 w.names.extend(more.names);
                 w.dels.extend(more.dels);
                 w.fields |= more.fields;
             }
             if let Some(b) = orelse {
-                let more = scan::writes(b);
+                let more = self.cxr().writes_in(b);
                 w.names.extend(more.names);
                 w.dels.extend(more.dels);
                 w.fields |= more.fields;
@@ -2585,7 +2585,8 @@ impl<'a> Checker<'a> {
             flow.globs.extend(end.globs);
             flow.fields.extend(end.fields);
             self.cx().flow = flow;
-            self.enter_loop(&scan::writes(f));
+            let w = self.cxr().writes_in(f);
+            self.enter_loop(&w);
             b
         });
         if rest.is_empty() {

@@ -524,7 +524,7 @@ impl<'a> Checker<'a> {
     pub fn is_abstract(&self, f: FnId) -> bool {
         let d = self.d.func(f);
         let FnOwner::Type(owner) = d.owner else { return false };
-        if self.gives_none.contains(&d.def.name.span) || d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) || scan::yields(&d.def.body) {
+        if self.gives_none.contains(&d.def.name.span) || d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || d.def.body.returns_value() || d.def.body.yields() {
             return false;
         }
         let mut todo = self.d.ty(owner).children.clone();
@@ -535,7 +535,7 @@ impl<'a> Checker<'a> {
             for g in own.methods.get(&d.key()).into_iter().flatten().chain(implied).chain(&beside) {
                 let g = self.d.func(*g).def;
                 let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
-                if annotated || scan::returns_value(&g.body) || scan::yields(&g.body) {
+                if annotated || g.body.returns_value() || g.body.yields() {
                     return true;
                 }
             }
@@ -622,8 +622,8 @@ impl<'a> Checker<'a> {
             None => (false, base_name),
         };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
-        let yields = scan::yields(&def.body) && !is_struct_init;
-        let returns = yields || scan::returns_value(&def.body);
+        let yields = def.body.yields() && !is_struct_init;
+        let returns = yields || def.body.returns_value();
         let trace = self.trace_of_func(&name, &env, def, at);
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
@@ -663,7 +663,7 @@ impl<'a> Checker<'a> {
             body: None,
             diags: vec![],
             at,
-            trace: 0,
+            trace,
             parent,
             generic,
             never_returns: false,
@@ -1252,10 +1252,12 @@ impl<'a> Checker<'a> {
             _ => vec![],
         };
         let parent = self.ctxs.get(self.cur).map(|c| c.inst);
+        let name = self.show(class);
+        let trace = self.trace_of(&["new", &name, &self.t.show_all(&params)], Span::default(), at);
         let id = self.new_inst(Inst {
             kind: InstKind::Ctor { class, init },
             key: Some(Rc::new(key)),
-            name: self.show(class),
+            name,
             generics,
             self_ty: Some(class),
             params,
@@ -1265,7 +1267,7 @@ impl<'a> Checker<'a> {
             body: None,
             diags: vec![],
             at,
-            trace: 0,
+            trace,
             parent,
             generic: false,
             never_returns: false,

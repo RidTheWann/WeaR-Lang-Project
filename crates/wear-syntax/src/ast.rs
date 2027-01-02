@@ -47,6 +47,21 @@ impl Code {
     pub fn writes(&self) -> &Rc<Writes> {
         self.writes.get_or_init(|| Rc::new(Writes::of(self, !self.marks().has(Mark::TESTS))))
     }
+
+    /// `yield` occurs in the code, functions inside excluded: it is that of a generator.
+    pub fn yields(&self) -> bool {
+        self.marks().own.has(Mark::YIELD)
+    }
+
+    /// `return <value>` occurs in it, functions inside excluded.
+    pub fn returns_value(&self) -> bool {
+        self.marks().own.has(Mark::RESULT)
+    }
+
+    /// The same for `try`.
+    pub fn cleans_up(&self) -> bool {
+        self.marks().own.has(Mark::TRY)
+    }
 }
 
 impl Deref for Code {

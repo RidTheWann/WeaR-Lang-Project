@@ -665,7 +665,7 @@ impl<'a> Checker<'a> {
                 let name = &c.vars[v.ix()].name;
                 p.fields.is_empty()
                     && w.names.contains_key(name)
-                    && !c.writes.in_closures.contains(name)
+                    && !c.writes().in_closures.contains(name)
                     && !c.promos.loops.contains(&(at, name.clone()))
             })
             .cloned()
@@ -953,7 +953,7 @@ impl<'a> Checker<'a> {
     ) -> TBlock {
         let mut src = self.iter_any(iter);
         let left = src.as_mut().filter(|_| matches!(iter.kind, ExprKind::AsyncIter(_))).and_then(|i| self.closed_later(i));
-        let w = scan::writes(body);
+        let w = self.cxr().writes_in(body);
         let sure = self.never_empty(iter);
         self.cx().next_loop = LoopCx { sure, ..self.start_loop(&w, span) };
         match src {
@@ -1046,7 +1046,7 @@ impl<'a> Checker<'a> {
     /// Remembers `n = 100`.
     pub fn note_fixed(&mut self, target: &Expr, value: &Expr) {
         let ExprKind::Name(n) = &target.kind else { return };
-        if self.cxr().writes.names.get(n) != Some(&1) {
+        if self.cxr().writes().names.get(n) != Some(&1) {
             return;
         }
         let Some(v) = self.fixed_int(value) else { return };

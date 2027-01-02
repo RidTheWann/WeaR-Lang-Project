@@ -124,7 +124,7 @@ fn gives_nothing_away(deco: &FuncDef) -> bool {
     };
     fn fine(b: &Block, returned: bool, keeps: &dyn Fn(&Expr) -> bool) -> bool {
         b.iter().all(|s| match &s.kind {
-            StmtKind::Func(f) => !f.is_async && !scan::yields(&f.body) && fine(&f.body, false, keeps),
+            StmtKind::Func(f) => !f.is_async && !f.body.yields() && fine(&f.body, false, keeps),
             StmtKind::Return(Some(Expr { kind: ExprKind::Name(_), .. })) if returned => true,
             StmtKind::Class(_) => false,
             _ => !scan::stmt_exprs(s).any(keeps) && scan::child_blocks(s).all(|b| fine(b, returned, keeps)),
@@ -191,7 +191,7 @@ impl Pass<'_> {
             Target::Func(def, ..) => gives_nothing_away(def),
             _ => false,
         };
-        !f.is_async && !scan::yields(&f.body) && calls.iter().all(|c| wrapper(&c.1))
+        !f.is_async && !f.body.yields() && calls.iter().all(|c| wrapper(&c.1))
     }
 
     /// Empties the slots from number `first` on at the end of the body of the function that they belong to.
@@ -214,7 +214,7 @@ impl Slot {
         let reads_slot = |t: &[Expr], v: &Expr| is_name(&t[0], &self.shown) && matches!(&v.kind, ExprKind::Index { obj, .. } if is_name(obj, &self.name));
         body.iter().all(|s| match &s.kind {
             StmtKind::Func(f) if f.name.name == self.shown || f.name.name == early => true,
-            StmtKind::Func(f) if made(f) => !f.is_async && !scan::yields(&f.body) && names.iter().all(|n| only_calls(&f.body, n)),
+            StmtKind::Func(f) if made(f) => !f.is_async && !f.body.yields() && names.iter().all(|n| only_calls(&f.body, n)),
             StmtKind::Assign { targets, value } if self.fills(s) || reads_slot(targets, value) => true,
             _ => names.iter().all(|n| only_calls(&vec![s.clone()], n)),
         })

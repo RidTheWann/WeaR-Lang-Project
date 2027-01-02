@@ -31,6 +31,30 @@ impl Name {
     }
 }
 
+/// What can be looked up by name. A [`Name`] needs no work for that.
+pub trait AsName {
+    fn as_name(&self) -> Name;
+}
+
+impl AsName for Name {
+    #[inline]
+    fn as_name(&self) -> Name {
+        *self
+    }
+}
+
+impl AsName for str {
+    fn as_name(&self) -> Name {
+        Name::new(self)
+    }
+}
+
+impl AsName for String {
+    fn as_name(&self) -> Name {
+        Name::new(self)
+    }
+}
+
 /// All names. Who needs many of them locks the table once.
 pub struct Names(MutexGuard<'static, Table>);
 

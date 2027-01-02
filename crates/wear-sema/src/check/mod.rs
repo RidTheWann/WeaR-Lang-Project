@@ -74,6 +74,7 @@ use crate::tir::*;
 use crate::ty::*;
 use crate::Target;
 use wear_syntax::map::{HashMap, HashSet};
+use std::cell::OnceCell;
 use std::rc::Rc;
 use wear_syntax::ast;
 use wear_syntax::diag::{Diag, Severity};
@@ -312,6 +313,34 @@ pub struct InitCx {
     pub struct_fields: Option<Vec<VarId>>,
 }
 
+/// The code that is being checked.
+#[derive(Clone, Copy, Default)]
+pub enum Checked<'a> {
+    /// Nobody wrote the code of a constructor.
+    #[default]
+    Nothing,
+    Function(&'a ast::Code),
+    Module(&'a ast::Block),
+}
+
+impl Ctx<'_> {
+    /// What happens to names in the code. Made when something asks: this is seldom so for the code of a module, which
+    /// is long.
+    pub fn writes(&self) -> &Rc<Writes> {
+        self.written.get_or_init(|| match self.code {
+            Checked::Nothing => Rc::default(),
+            Checked::Function(f) => f.writes().clone(),
+            Checked::Module(b) => Rc::new(scan::writes(b)),
+        })
+    }
+
+    /// The same for a part of it, such as the body of a loop.
+    pub fn writes_in(&self, part: &ast::Block) -> Writes {
+        let only_calls = matches!(self.code, Checked::Function(f) if !f.marks().has(Mark::TESTS));
+        Writes::of(part, only_calls)
+    }
+}
+
 pub struct Ctx<'a> {
     pub inst: InstId,
     pub env: Env,
@@ -328,7 +357,8 @@ pub struct Ctx<'a> {
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
-    pub writes: Rc<Writes>,
+    pub code: Checked<'a>,
+    written: OnceCell<Rc<Writes>>,
     /// Names assigned once, with a number that is written in the program.
     pub fixed: HashMap<Name, i64>,
     pub init: Option<InitCx>,
@@ -487,7 +517,7 @@ impl Lam<'_> {
     pub fn yields(&self) -> bool {
         match &self.src {
             LamSrc::Lambda { body: ast::LambdaBody::Block(b), .. } => scan::yields(b),
-            LamSrc::Def(d) => scan::yields(&d.body),
+            LamSrc::Def(d) => d.body.yields(),
             LamSrc::Gen { .. } => true,
             _ => false,
         }
@@ -1141,14 +1171,8 @@ impl<'a> Checker<'a> {
 
     // ----------------------------------------------------------- instances
 
-    pub fn new_inst(&mut self, mut inst: Inst<'a>) -> InstId {
+    pub fn new_inst(&mut self, inst: Inst<'a>) -> InstId {
         let id = InstId(self.insts.len() as u32);
-        let whole = Span::default();
-        inst.trace = match &inst.kind {
-            InstKind::Fn(f) => self.trace_of_func(&inst.name, &inst.generics, self.d.func(*f).def, inst.at),
-            InstKind::Ctor { .. } => self.trace_of(&["new", &inst.name, &self.t.show_all(&inst.params)], whole, inst.at),
-            InstKind::Module(m) => self.trace_of(&["module", &m.0.to_string()], whole, inst.at),
-        };
         if let Some(k) = &inst.key {
             self.keys.insert(k.clone(), id);
         }
@@ -1191,7 +1215,8 @@ impl<'a> Checker<'a> {
                 promos: promos.clone(),
                 want_ret_opt: false,
                 diags: vec![],
-                writes: Rc::default(),
+                code: Checked::Nothing,
+                written: OnceCell::new(),
                 init: None,
                 caught: vec![],
                 ended: vec![],
@@ -1301,7 +1326,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let (gen, is_async) = match inst.kind {
-            InstKind::Fn(f) => (self.yield_type(&self.d.func(f).def.body, inst.ret), self.d.func(f).def.is_async),
+            InstKind::Fn(f) => (self.yield_type(self.d.func(f).def.body.yields(), inst.ret), self.d.func(f).def.is_async),
             _ => (None, false),
         };
         let ret = if is_async && gen.is_none() { self.awaited_ret(inst.ret) } else { inst.ret };
@@ -1330,7 +1355,7 @@ impl<'a> Checker<'a> {
             InstKind::Fn(f) => self.fn_body(id, f),
             InstKind::Module(m) => {
                 let body: &'a ast::Block = &self.loaded.mods[m.0 as usize].ast.body;
-                self.cx().writes = Rc::new(scan::writes(body));
+                self.cx().code = Checked::Module(body);
                 (vec![], self.block(body))
             }
             InstKind::Ctor { class, init } => self.ctor_body(class, init),
@@ -1343,7 +1368,7 @@ impl<'a> Checker<'a> {
         let is_init = &*def.name.name == "__init__" && decl.has_self();
         let types = self.insts[id.ix()].params.clone();
         let names: Vec<Name> = def.params.iter().map(|p| p.name.name.clone()).collect();
-        self.cx().writes = def.body.writes().clone();
+        self.cx().code = Checked::Function(&def.body);
         self.frame().plain = Rc::new(scan::function_locals(&def.body, &names));
         let is_struct_init = is_init && !self.is_class(types[0]);
         let mut params = vec![];
@@ -1500,7 +1525,7 @@ impl<'a> Checker<'a> {
                 out.push(TStmt { kind: TS::Let(v, Some(x)), span: at });
                 continue;
             }
-            if !self.cxr().writes.names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
+            if !self.cxr().writes().names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
                 continue;
             }
             if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Error) {
@@ -1520,7 +1545,7 @@ impl<'a> Checker<'a> {
         if !self.strict && !self.cxr().env.is_std {
             return true;
         }
-        let w = &self.cxr().writes;
+        let w = self.cxr().writes();
         w.none_tests.contains(name) || w.conditions.contains(name) && self.is_class(ty)
     }
 
@@ -1675,7 +1700,7 @@ impl<'a> Checker<'a> {
                 body: None,
                 diags: vec![],
                 at: Span::default(),
-                trace: 0,
+                trace: self.trace_of(&["module", &m.0.to_string()], Span::default(), Span::default()),
                 parent: None,
                 generic: false,
                 never_returns: false,

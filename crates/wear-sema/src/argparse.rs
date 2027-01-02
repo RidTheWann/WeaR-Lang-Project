@@ -1330,19 +1330,19 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
 fn returns_nothing(f: &FuncDef) -> bool {
     match &f.ret {
         Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
-        None => !scan::returns_value(&f.body) && !scan::yields(&f.body),
+        None => !f.body.returns_value() && !f.body.yields(),
     }
 }
 
 /// `fn(Namespace) -> R` if the definition tells what R is.
 fn handler_type(f: &FuncDef, class: &Name, span: Span) -> Option<TypeExpr> {
     let own = f.params.iter().filter(|p| &*p.name.name != "self" && p.default.is_none()).count();
-    if own != 1 || scan::yields(&f.body) {
+    if own != 1 || f.body.yields() {
         return None;
     }
     let ret = match &f.ret {
         Some(t) => Some(Box::new(t.clone())),
-        None if scan::returns_value(&f.body) => return None,
+        None if f.body.returns_value() => return None,
         None => None,
     };
     let ret = ret.filter(|_| !returns_nothing(f));

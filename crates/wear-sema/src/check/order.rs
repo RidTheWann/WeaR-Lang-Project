@@ -65,7 +65,7 @@ impl<'a> Checker<'a> {
     /// A call can give the variable another value.
     fn is_shared(&self, v: VarId) -> bool {
         let c = self.cxr();
-        c.writes.in_closures.contains(&c.vars[v.ix()].name)
+        c.writes().in_closures.contains(&c.vars[v.ix()].name)
     }
 
     /// The value of `e` may be another one after a call.

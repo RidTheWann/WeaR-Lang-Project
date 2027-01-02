@@ -385,7 +385,7 @@ impl<'a> Checker<'a> {
         let (TK::Call(f, _) | TK::CallMethod(f, _)) = &x.kind else { return None };
         let InstKind::Fn(f) = self.insts[f.ix()].kind else { return None };
         let def = &self.d.func(f).def;
-        if self.cxr().env.is_std || !def.is_async || !scan::yields(&def.body) || !scan::cleans_up(&def.body) {
+        if self.cxr().env.is_std || !def.is_async || !def.body.yields() || !def.body.cleans_up() {
             return None;
         }
         let leave = self.loop_fn("__leave")?;
@@ -401,7 +401,7 @@ impl<'a> Checker<'a> {
     pub(super) fn known_to_loop(&mut self, body: TBlock, def: &ast::FuncDef) -> TBlock {
         let ret = &self.frame().ret;
         let (Some(elem), true) = (ret.gen, ret.is_async) else { return body };
-        if self.cxr().env.is_std || !scan::cleans_up(&def.body) {
+        if self.cxr().env.is_std || !def.body.cleans_up() {
             return body;
         }
         let span = def.name.span;

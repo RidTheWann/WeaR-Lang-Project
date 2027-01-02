@@ -9,6 +9,7 @@ use super::expected::Raised;
 use super::*;
 use wear_ir::{BinOp, Builtin, IntKind, UnOp};
 use wear_syntax::ast::{CmpOp, Expr, ExprKind, FPart};
+use wear_syntax::name::AsName;
 
 /// Result of checking a condition.
 pub struct Cond {
@@ -625,34 +626,36 @@ impl<'a> Checker<'a> {
 
     // --------------------------------------------------------------- names
 
-    pub fn resolve(&self, name: &str) -> Res {
+    pub fn resolve(&self, name: &(impl AsName + ?Sized)) -> Res {
+        let name = name.as_name();
         let env = &self.cxr().env;
         for f in env.frames.iter().rev() {
-            if f.globals.contains(name) {
+            if f.globals.contains(&name) {
                 break;
             }
             for s in f.scopes.iter().rev() {
-                match s.get(name) {
+                match s.get(&name) {
                     Some(Binding::Var(v)) => return Res::Var(*v),
                     Some(Binding::Fn(f)) => return Res::Fn(*f),
                     Some(Binding::Glob(g)) => return Res::Entry(Entry { var: Some(*g), ..Entry::default() }),
                     None => {}
                 }
             }
-            if let Some(span) = f.plain.get(name) {
+            if let Some(span) = f.plain.get(&name) {
                 return Res::Later(*span);
             }
         }
-        if self.d.cls_names.contains(name) {
-            let class = env.generics.iter().rev().find(|g| &*g.0 == name).map(|g| self.t.kind_ref(g.1));
+        if self.d.cls_names.contains(&name) {
+            let class = env.generics.iter().rev().find(|g| g.0 == name).map(|g| self.t.kind_ref(g.1));
             if let Some(TyK::Nom(d, _)) = class {
                 return Res::Entry(Entry { ty: Some(*d), ..Entry::default() });
             }
         }
-        match self.d.lookup(env.module, name) {
-            Some(mut e) => {
-                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | "__slice_of") && !crate::test_blocks::LIBRARY.contains(&name) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
-                    e.funcs.clear();
+        match self.d.lookup(env.module, &name) {
+            Some(e) => {
+                let mut e = e.into_owned();
+                if name.starts_with("__") && !matches!(name.as_str(), crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | "__slice_of") && !crate::test_blocks::LIBRARY.contains(&name.as_str()) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                    e.funcs = Funcs::None;
                 }
                 Res::Entry(e)
             }
@@ -1040,7 +1043,7 @@ impl<'a> Checker<'a> {
             }
             TK::Global(g) => {
                 let g = &self.d.globals[g.ix()];
-                g.assigned_in_funcs || self.cxr().writes.in_closures.contains(&g.name)
+                g.assigned_in_funcs || self.cxr().writes().in_closures.contains(&g.name)
             }
             TK::Unwrap(a, _) | TK::Upcast(a) | TK::Downcast(a) | TK::DowncastChecked(a) => self.shared(a),
             // Also a field of a struct: `self` can be the place that holds it, and the names assigned in
@@ -1052,7 +1055,7 @@ impl<'a> Checker<'a> {
     /// A function inside the one that owns the variable assigns it.
     fn written_in_closures(&self, owner: Option<LamId>, name: &Name) -> bool {
         let nested = owner.and_then(|l| self.lambdas[l.ix()].writes.as_ref());
-        nested.unwrap_or(&self.cxr().writes).in_closures.contains(name)
+        nested.unwrap_or_else(|| self.cxr().writes()).in_closures.contains(name)
     }
 
     pub fn set_narrow(&mut self, p: Path, ty: Ty) {
@@ -1093,7 +1096,7 @@ impl<'a> Checker<'a> {
         if self.cxr().flow.narrow.is_empty() {
             return;
         }
-        let writes = self.cxr().writes.clone();
+        let writes = self.cxr().writes().clone();
         self.doubt_unless(|s, p| {
             p.is_own()
                 && match p.root {

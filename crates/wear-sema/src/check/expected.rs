@@ -132,7 +132,7 @@ impl<'a> Checker<'a> {
         let [CallArg { name: None, value: Av::E(e) }] = args else { return None };
         let plain = matches!(e.kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::None);
         let walks = matches!(name, "sum" | "sorted" | "list" | "tuple" | "set" | "frozenset" | "min" | "max" | "any" | "all" | "enumerate" | "iter" | "reversed");
-        let same = |own: &crate::decls::Entry| own.funcs == en.funcs && own.ty == en.ty;
+        let same = |own: &crate::decls::Entry| own.funcs[..] == en.funcs[..] && own.ty == en.ty;
         let known = self.d.scopes[0].get(name).is_some_and(same);
         if !plain || !(walks || matches!(name, "len" | "abs")) || !known || self.cxr().env.is_std || !self.is_expected(Raised::Type, false) {
             return None;

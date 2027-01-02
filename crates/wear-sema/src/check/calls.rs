@@ -7,6 +7,7 @@ use super::order::Acts;
 use super::spread::{inert, Piece, Shape};
 use super::expected::Raised;
 use super::*;
+use std::borrow::Cow;
 use wear_ir::dump::BUILTINS as INTRINSICS;
 use wear_ir::{BinOp, Builtin, IntKind};
 use wear_syntax::ast::{Expr, ExprKind, Ident, TypeExpr, TypeExprKind};
@@ -284,7 +285,7 @@ impl<'a> Checker<'a> {
                         return self.call_value(f, n, args, span);
                     }
                     // A variable and a function may share a name.
-                    match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()) {
+                    match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()).map(Cow::into_owned) {
                         Some(en) => self.call_entry(&en, n, &[], args, want, span, callee.span),
                         None => {
                             let f = self.read_var(v, callee.span, false);
@@ -292,7 +293,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                Res::Later(_) => match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()) {
+                Res::Later(_) => match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()).map(Cow::into_owned) {
                     Some(en) => self.call_entry(&en, n, &[], args, want, span, callee.span),
                     None => {
                         self.check_only(&args);
@@ -429,7 +430,7 @@ impl<'a> Checker<'a> {
                 let entry = match &obj.kind {
                     ExprKind::Name(n) => match self.resolve(n) {
                         Res::Entry(en) if en.var.is_none() => Some(en),
-                        Res::Fn(f) => Some(Entry { funcs: vec![f], ..Entry::default() }),
+                        Res::Fn(f) => Some(Entry { funcs: Funcs::One(f), ..Entry::default() }),
                         _ => None,
                     },
                     _ => self.static_entry(obj),
@@ -688,7 +689,7 @@ impl<'a> Checker<'a> {
                 // `UserId(7)` where `UserId = int`
                 _ if super::exprs::is_basic_type(&self.t.show(ty)) => {
                     let n = self.t.show(ty);
-                    let en = self.d.lookup(crate::modules::PRELUDE, &n).unwrap_or_default();
+                    let en = self.d.lookup(crate::modules::PRELUDE, &n).unwrap_or_default().into_owned();
                     self.call_entry(&en, &n, &[], args, want, span, at)
                 }
                 TyK::List(_) | TyK::Dict(..) | TyK::Set(_) => {
@@ -698,7 +699,7 @@ impl<'a> Checker<'a> {
                         TyK::Set(_) => "set",
                         _ => "dict",
                     };
-                    let en = self.d.lookup(crate::modules::PRELUDE, n).unwrap_or_default();
+                    let en = self.d.lookup(crate::modules::PRELUDE, n).unwrap_or_default().into_owned();
                     let x = self.call_entry(&en, n, &[], args, Some(ty), span, at);
                     self.coerce(x, ty, &Why::Value)
                 }

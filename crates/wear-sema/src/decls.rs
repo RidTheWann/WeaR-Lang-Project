@@ -9,11 +9,14 @@ use crate::linear::Link;
 use crate::modules::{imports_std, Loaded, ModId, Parsed, PRELUDE};
 use crate::scan::{self, Name};
 use crate::ty::{DeclId, Ty};
-use wear_syntax::map::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::ops::Deref;
 use std::rc::Rc;
 use wear_ir::IntKind;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
+use wear_syntax::map::{HashMap, HashSet};
+use wear_syntax::name::AsName;
 use wear_syntax::source::Span;
 
 macro_rules! id {
@@ -161,11 +164,42 @@ pub const BUILTINS: &[(&str, Bi)] = &[
     (crate::nested::BODY, Bi::ClassBody),
 ];
 
+/// The functions of one name. Mostly it is a single one, so that an [`Entry`] is copied without an allocation.
+#[derive(Clone, Debug, Default)]
+pub enum Funcs {
+    #[default]
+    None,
+    One(FnId),
+    More(Rc<[FnId]>),
+}
+
+impl Deref for Funcs {
+    type Target = [FnId];
+    fn deref(&self) -> &[FnId] {
+        match self {
+            Funcs::None => &[],
+            Funcs::One(f) => std::slice::from_ref(f),
+            Funcs::More(fs) => fs,
+        }
+    }
+}
+
+impl FromIterator<FnId> for Funcs {
+    fn from_iter<I: IntoIterator<Item = FnId>>(fs: I) -> Funcs {
+        let fs: Vec<FnId> = fs.into_iter().collect();
+        match fs[..] {
+            [] => Funcs::None,
+            [f] => Funcs::One(f),
+            _ => Funcs::More(fs.into()),
+        }
+    }
+}
+
 /// Everything one name can mean in a module. Variables and functions do not collide.
 #[derive(Clone, Debug, Default)]
 pub struct Entry {
     pub var: Option<GlobId>,
-    pub funcs: Vec<FnId>,
+    pub funcs: Funcs,
     pub ty: Option<DeclId>,
     pub alias: Option<AliasId>,
     pub module: Option<ModId>,
@@ -422,6 +456,8 @@ pub struct Decls<'a> {
     pub extend_methods: HashMap<Name, Vec<FnId>>,
     pub globals: Vec<GlobDecl<'a>>,
     pub scopes: Vec<HashMap<Name, Entry>>,
+    /// Those of [`BUILTINS`].
+    builtins: HashMap<Name, Entry>,
     pub error_class: Option<DeclId>,
     /// For every module the type `Json`, if the module imports `json`: the type of literals that
     /// mix types.
@@ -457,6 +493,7 @@ pub fn collect<'a>(l: &'a Loaded, outside: Option<&[Outside]>, diags: &mut Vec<D
             extend_methods: HashMap::default(),
             globals: vec![],
             scopes: vec![],
+            builtins: BUILTINS.iter().map(|b| (b.0.into(), Entry { builtin: Some(b.1), ..Entry::default() })).collect(),
             error_class: None,
             json: vec![],
             cls_names: HashSet::default(),
@@ -595,12 +632,8 @@ impl<'a> Collector<'a, '_> {
         // Aliases may name functions of the same module that come later.
         for s in body {
             if let StmtKind::Alias { name, target } = &s.kind {
-                let e = scope.get(&target.name).cloned().filter(|e| e.is_callable()).or_else(|| {
-                    BUILTINS
-                        .iter()
-                        .find(|b| *b.0 == *target.name)
-                        .map(|b| Entry { builtin: Some(b.1), ..Entry::default() })
-                });
+                let e = scope.get(&target.name).cloned().filter(|e| e.is_callable());
+                let e = e.or_else(|| self.d.builtins.get(&target.name).cloned());
                 let prelude = self.d.scopes.get(PRELUDE.0 as usize);
                 let e = e.or_else(|| prelude?.get(&target.name).cloned().filter(|e| e.is_callable()));
                 match e {
@@ -728,7 +761,8 @@ impl<'a> Collector<'a, '_> {
                     return;
                 }
                 let id = self.func(m, is_std, FnOwner::None, f);
-                own.entry(f.name.name.clone()).or_default().funcs.push(id);
+                let e = own.entry(f.name.name).or_default();
+                e.funcs = e.funcs.iter().copied().chain([id]).collect();
             }
             StmtKind::Class(c) => {
                 if !self.claim(spans, &c.name, ("type", "tipe")) {
@@ -1257,32 +1291,34 @@ impl<'a> Decls<'a> {
     }
 
     /// Looks `name` up in the module, then in the prelude.
-    pub fn lookup(&self, m: ModId, name: &str) -> Option<Entry> {
-        let mut e = self.scopes.get(m.0 as usize).and_then(|s| s.get(name)).cloned();
-        if m != PRELUDE {
-            if let Some(p) = self.scopes[PRELUDE.0 as usize].get(name) {
-                match &mut e {
-                    // The module only has a variable (or module) of that name: functions still come
-                    // from the prelude.
-                    Some(own) => {
-                        if !own.is_callable() {
-                            own.funcs = p.funcs.clone();
-                            own.ty = p.ty;
-                            own.ext = p.ext;
-                            own.builtin = p.builtin;
-                        }
-                    }
-                    // `__redirected`: variables that the library shares.
-                    None => e = Some(Entry { var: p.var.filter(|_| name.starts_with("__")), module: None, package: None, ..p.clone() }),
+    pub fn lookup(&self, m: ModId, name: &(impl AsName + ?Sized)) -> Option<Cow<'_, Entry>> {
+        let name = name.as_name();
+        let own = self.scopes.get(m.0 as usize).and_then(|s| s.get(&name));
+        let general = self.scopes[PRELUDE.0 as usize].get(&name).filter(|_| m != PRELUDE);
+        let found = match (own, general) {
+            // The module only has a variable (or module) of that name: functions still come
+            // from the prelude.
+            (Some(own), Some(p)) if !own.is_callable() => {
+                Some(Cow::Owned(Entry { funcs: p.funcs.clone(), ty: p.ty, ext: p.ext, builtin: p.builtin, ..own.clone() }))
+            }
+            (Some(own), _) => Some(Cow::Borrowed(own)),
+            // `__redirected`: variables that the library shares.
+            (None, Some(p)) if p.var.is_some() && !name.starts_with("__") || p.module.is_some() || p.package.is_some() => {
+                Some(Cow::Owned(Entry { var: p.var.filter(|_| name.starts_with("__")), module: None, package: None, ..p.clone() }))
+            }
+            (None, Some(p)) => Some(Cow::Borrowed(p)),
+            (None, None) => None,
+        };
+        match found {
+            Some(e) if e.is_callable() => Some(e),
+            Some(mut e) => {
+                if let Some(b) = self.builtins.get(&name) {
+                    e.to_mut().builtin = b.builtin;
                 }
+                Some(e)
             }
+            None => self.builtins.get(&name).map(Cow::Borrowed),
         }
-        if e.as_ref().is_none_or(|e| !e.is_callable()) {
-            if let Some(b) = BUILTINS.iter().find(|b| b.0 == name) {
-                e.get_or_insert_with(Entry::default).builtin = Some(b.1);
-            }
-        }
-        e
     }
 
     /// `_Node` in the body of the class `d` or of one above it, see `inner_classes.rs`.
@@ -1308,10 +1344,10 @@ impl<'a> Decls<'a> {
         None
     }
 
-    pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Entry> {
+    pub fn lookup_path(&self, m: ModId, path: &[Ident]) -> Option<Cow<'_, Entry>> {
         let mut e = self.lookup(m, &path[0].name)?;
         for p in &path[1..] {
-            e = e.member(self, &p.name)?;
+            e = Cow::Owned(e.member(self, &p.name)?);
         }
         Some(e)
     }

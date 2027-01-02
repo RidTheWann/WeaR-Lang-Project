@@ -132,8 +132,8 @@ impl<'a> Checker<'a> {
     }
 
     /// Element type for the frame of a function that returns `ret`.
-    pub fn yield_type(&self, body: &ast::Block, ret: Ty) -> Option<Ty> {
-        if scan::yields(body) { self.iter_elem(ret).or(self.async_elem(ret)).or(Some(ERROR)) } else { None }
+    pub fn yield_type(&self, yields: bool, ret: Ty) -> Option<Ty> {
+        if yields { self.iter_elem(ret).or(self.async_elem(ret)).or(Some(ERROR)) } else { None }
     }
 
     // ----------------------------------------------------------- statements

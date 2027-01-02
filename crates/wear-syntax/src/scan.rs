@@ -668,7 +668,7 @@ pub struct Writes {
 
 impl Writes {
     /// `only_calls`: the code has no expression with [`Mark::TESTS`].
-    pub(crate) fn of(b: &Block, only_calls: bool) -> Writes {
+    pub fn of(b: &Block, only_calls: bool) -> Writes {
         let mut w = Writes { only_calls, ..Writes::default() };
         writes_block(b, &mut w, false);
         w

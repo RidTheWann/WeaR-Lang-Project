@@ -82,9 +82,9 @@ impl<'a> Checker<'a> {
         let (module, generics) = (env.module, env.generics.clone());
         let at = f.name.span;
         let ret = match &f.ret {
-            _ if scan::yields(&f.body) => return self.generator_ret(f, module, &generics, (trace, at, u32::MAX)),
+            _ if f.body.yields() => return self.generator_ret(f, module, &generics, (trace, at, u32::MAX)),
             Some(te) => self.lower_ret_in(te, module, &generics),
-            None if scan::returns_value(&f.body) => self.open_at((trace, at, 0)),
+            None if f.body.returns_value() => self.open_at((trace, at, 0)),
             None => UNIT,
         };
         if f.is_async { self.coro_type(ret) } else { ret }

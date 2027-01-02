@@ -358,7 +358,7 @@ fn earlier(c: &mut ClassDef, m: &mut FuncDef, alias: &Name, of: &Ident, replaces
             Some(old) => {
                 let mut old = (**old).clone();
                 as_self(&mut old)?;
-                if scan::returns_value(&old.body) || has_return(&old.body) || !same_call(&m.body[at], &old.params) {
+                if old.body.returns_value() || has_return(&old.body) || !same_call(&m.body[at], &old.params) {
                     return None;
                 }
                 let names = |f: &FuncDef| scan::writes(&f.body).names.into_keys().collect::<HashSet<Name>>();

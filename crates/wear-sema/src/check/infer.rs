@@ -228,8 +228,8 @@ impl<'a> Checker<'a> {
             let t = self.lower_te(t, m, generics, depth);
             return self.t.mk(TyK::Step(t));
         }
-        let entry = self.d.lookup_path(m, path);
-        let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
+        let entry = self.d.lookup_path(m, path).map(|e| (e.ty, e.alias));
+        let own = entry.is_some_and(|(ty, alias)| ty.is_some() || alias.is_some());
         if path.len() == 1 && !own {
             let simple = match &**name {
                 "int" | "i64" | "bulat" => Some(INT),
@@ -293,10 +293,10 @@ impl<'a> Checker<'a> {
                 };
             }
         }
-        if let Some(e) = &entry {
+        if let Some((ty, alias)) = entry {
             // `Generator[int, None, None]` also names what is sent in and what is returned: nothing. It is
             // the only alias of the library with three parameters.
-            let is_gen = e.alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
+            let is_gen = alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
             let nothing = |a: &TypeExpr| matches!(&a.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
             let mut lower = |a: &TypeExpr| match nothing(a) {
                 true if is_gen => NONE_T,
@@ -305,7 +305,7 @@ impl<'a> Checker<'a> {
                 false => self.lower_te(a, m, generics, depth),
             };
             let mut ts: Vec<Ty> = args.iter().map(&mut lower).collect();
-            if let Some(a) = e.alias {
+            if let Some(a) = alias {
                 let al = &self.d.aliases[a.ix()];
                 let (params, body, module) = (al.generics.clone(), al.ty, al.module);
                 // `Generator[int]` is `Generator[int, None, None]`.
@@ -317,7 +317,7 @@ impl<'a> Checker<'a> {
                 let t = self.lower_te(body, module, &env, depth);
                 return self.with_default(t, te.span);
             }
-            if let Some(d) = e.ty {
+            if let Some(d) = ty {
                 let n = self.d.ty(d).generics.len();
                 let Some(ts) = self.type_args(te, name, ts, n) else { return ERROR };
                 return self.t.mk(TyK::Nom(d, ts.into()));
@@ -696,6 +696,11 @@ impl<'a> Checker<'a> {
 
     /// Converts `e` to type `to` where the language allows it, else reports an error.
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
+        // A known type that is the same one, and not that of values of any kind, needs no second look.
+        let from = self.t.shallow(e.ty);
+        if from == self.t.shallow(to) && !matches!(self.t.kind_ref(from), TyK::Var(_)) && !self.is_json(from) {
+            return e;
+        }
         if matches!(why, Why::Return(_) | Why::Assign(_) | Why::Field(_)) && self.is_inferred(to) {
             self.note_number(e.span, e.ty, to);
         }

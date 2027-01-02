@@ -4,7 +4,7 @@
 use crate::check::{Checker, InstKey, InstKind, LamState, Op, VarInfo};
 use crate::decls::{ExtId, GlobId, TypeKind};
 use crate::raising::{self, Kinds, Raising};
-use crate::scan::{self, Name};
+use crate::scan::Name;
 use crate::tir::*;
 use crate::ty::*;
 use crate::uses::{self, LamBodies, Uses};
@@ -511,7 +511,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             self.funcs[f.0 as usize].origin = Some(wear_ir::Origin { name: crate::check::origin_of(d), bound: false });
             self.funcs[f.0 as usize].called = Some(self.c.called(d));
             let def = self.c.d.func(d).def;
-            if def.is_async || scan::yields(&def.body) {
+            if def.is_async || def.body.yields() {
                 self.generators.push(f);
             }
             is_async = def.is_async;

@@ -101,7 +101,7 @@ impl<'a> Checker<'a> {
         }
         let ret = match (&src, &hint) {
             (LamSrc::Def(_), Some((_, r))) => *r,
-            (LamSrc::Def(d), None) if scan::yields(&d.body) => {
+            (LamSrc::Def(d), None) if d.body.yields() => {
                 let env = &self.cxr().env;
                 let (module, generics) = (env.module, env.generics.clone());
                 self.generator_ret(d, module, &generics, (self.trace(), span, u32::MAX))
@@ -120,7 +120,7 @@ impl<'a> Checker<'a> {
                         let (module, generics) = (env.module, env.generics.clone());
                         self.lower_ret_in(te, module, &generics)
                     }
-                    None if scan::returns_value(&d.body) => self.open(span, u32::MAX),
+                    None if d.body.returns_value() => self.open(span, u32::MAX),
                     None => UNIT,
                 };
                 if d.is_async { self.coro_type(ret) } else { ret }
@@ -350,7 +350,7 @@ impl<'a> Checker<'a> {
         }
         let flow = self.cxr().flow.clone();
         // The closure may run after the variable has changed.
-        let writes = self.cxr().writes.clone();
+        let writes = self.cxr().writes().clone();
         let now = std::mem::replace(self.flow(), flow);
         self.doubt_unless(|s, p| {
             p.is_own()
@@ -655,8 +655,8 @@ impl<'a> Checker<'a> {
         }
         let globals = HashSet::default();
         let gen = match &src {
-            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => self.yield_type(b, ret),
-            LamSrc::Def(d) => self.yield_type(&d.body, ret),
+            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => self.yield_type(scan::yields(b), ret),
+            LamSrc::Def(d) => self.yield_type(d.body.yields(), ret),
             LamSrc::Gen { .. } => self.iter_elem(ret),
             _ => None,
         };
@@ -729,7 +729,7 @@ impl<'a> Checker<'a> {
             }
             LamSrc::Def(d) => {
                 let mut ss = self.block(&d.body);
-                self.block_result(&mut ss, &name, d.name.span, scan::returns_value(&d.body));
+                self.block_result(&mut ss, &name, d.name.span, d.body.returns_value());
                 self.known_to_loop(ss, d)
             }
             LamSrc::Gen { elt, clauses, head } => self.gen_exp_body(elt, clauses, head, gen.unwrap_or(ERROR)),
