@@ -77,6 +77,7 @@ use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast;
 use wear_syntax::diag::{Diag, Severity};
+use wear_syntax::marks::Mark;
 use wear_syntax::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1342,8 +1343,8 @@ impl<'a> Checker<'a> {
         let is_init = &*def.name.name == "__init__" && decl.has_self();
         let types = self.insts[id.ix()].params.clone();
         let names: Vec<Name> = def.params.iter().map(|p| p.name.name.clone()).collect();
-        self.cx().writes = Rc::new(scan::writes(&def.body));
-        self.frame().plain = Rc::new(scan::plain_locals(&def.body, &names, false));
+        self.cx().writes = def.body.writes().clone();
+        self.frame().plain = Rc::new(scan::function_locals(&def.body, &names));
         let is_struct_init = is_init && !self.is_class(types[0]);
         let mut params = vec![];
         for (i, (p, ty)) in def.params.iter().zip(types).enumerate() {
@@ -1640,7 +1641,7 @@ impl<'a> Checker<'a> {
                     None => scan::changed_fields(&m.ast.body, false, &mut out),
                 }
             }
-            for f in self.unknown_fns() {
+            for f in self.unknown_fns().filter(|f| f.def.body.marks().has(Mark::ATTR)) {
                 let init = f.owner != FnOwner::None && &**f.name() == "__init__";
                 scan::changed_fields(&f.def.body, init, &mut out);
             }

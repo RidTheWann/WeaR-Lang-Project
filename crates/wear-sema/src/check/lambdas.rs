@@ -647,7 +647,7 @@ impl<'a> Checker<'a> {
         };
         self.lambdas[id.ix()].writes = match &src {
             LamSrc::Lambda { body: LambdaBody::Block(b), .. } => Some(Rc::new(scan::writes(b))),
-            LamSrc::Def(d) => Some(Rc::new(scan::writes(&d.body))),
+            LamSrc::Def(d) => Some(d.body.writes().clone()),
             _ => None,
         };
         if let LamSrc::Def(d) = &src {

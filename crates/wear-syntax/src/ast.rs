@@ -3,9 +3,10 @@
 //! The parser produces *canonical* names: every localized keyword is gone and
 //! `cetak x`, `print x` and `print(x)` all become a call to the name `print`.
 
-use crate::marks::Marks;
+use crate::marks::{Mark, Marks};
 use crate::name::Name;
 use crate::pack;
+use crate::scan::Writes;
 use crate::source::{FileId, Span};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
@@ -25,6 +26,7 @@ pub struct Code {
     packed: Option<pack::Place>,
     /// None: nobody has asked since the last change.
     marks: Cell<Option<Marks>>,
+    writes: OnceCell<Rc<Writes>>,
 }
 
 impl Code {
@@ -40,6 +42,11 @@ impl Code {
             found
         })
     }
+
+    /// What happens to names and paths in the code.
+    pub fn writes(&self) -> &Rc<Writes> {
+        self.writes.get_or_init(|| Rc::new(Writes::of(self, !self.marks().has(Mark::TESTS))))
+    }
 }
 
 impl Deref for Code {
@@ -54,6 +61,7 @@ impl DerefMut for Code {
     fn deref_mut(&mut self) -> &mut Block {
         let _ = Code::deref(self);
         self.marks.set(None);
+        self.writes.take();
         self.block.get_mut().expect("it has just been read")
     }
 }
