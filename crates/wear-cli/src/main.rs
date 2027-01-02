@@ -238,7 +238,7 @@ commands
       --target web         one self-contained .html page (--wasm: with wasm inside)
       --target c           C source
       --target windows|linux|linux-arm64|macos|macos-x64
-                           native program for another system; the first two need no C compiler either
+                           native program for another system; windows needs no C compiler either
       --lib                library: shared library + header, or .mjs + .d.ts
       --release            optimise: the fastest program, with a C compiler
       --debug              checks and debug info   --minimal     smallest size
@@ -289,7 +289,7 @@ perintah
       --target web         satu halaman .html mandiri (--wasm: dengan wasm di dalamnya)
       --target c           kode C
       --target windows|linux|linux-arm64|macos|macos-x64
-                           program native untuk sistem lain; dua yang pertama juga tanpa kompiler C
+                           program native untuk sistem lain; windows juga tanpa kompiler C
       --lib                pustaka: shared library + header, atau .mjs + .d.ts
       --release            optimalkan: program paling cepat, dengan kompiler C
       --debug              pemeriksaan dan info debug   --minimal  ukuran terkecil
