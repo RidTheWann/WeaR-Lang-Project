@@ -55,6 +55,7 @@ const STD: &[(&str, &str)] = &[
     ("getopt", include_str!("../../../std/getopt.wr")),
     ("getpass", include_str!("../../../std/getpass.wr")),
     ("glob", include_str!("../../../std/glob.wr")),
+    ("gpu", include_str!("../../../std/gpu.wr")),
     ("graphlib", include_str!("../../../std/graphlib.wr")),
     ("hashlib", include_str!("../../../std/hashlib.wr")),
     ("heapq", include_str!("../../../std/heapq.wr")),

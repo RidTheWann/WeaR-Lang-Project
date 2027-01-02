@@ -29,6 +29,14 @@ pub static MODULES: &[Support] = &[
         windows: &[],
     },
     Support {
+        module: "gpu",
+        c: None,
+        js: Some(include_str!("../../../runtime/js/gpu.js")),
+        linux: &[],
+        macos: &[],
+        windows: &[],
+    },
+    Support {
         module: "http",
         c: Some(include_str!("../../../runtime/c/http_native.c")),
         js: Some(include_str!("../../../runtime/js/http.js")),

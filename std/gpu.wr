@@ -1,0 +1,189 @@
+# Pictures drawn by the graphics processor of the computer, in web pages (js and wasm).
+#
+# A shader is an ordinary function that gives the colour of one pixel. The compiler translates it for the graphics
+# processor; there is no second language to learn. Inside a shader: numbers, tuples, structs, loops, `math`, other
+# functions, constants, and the functions of this module that say so. Ints have 32 bits there and floats 32.
+#
+#     import gpu
+#
+#     def sunset(x: float, y: float) -> gpu.Pixel:
+#         return gpu.Pixel(1.0, y / gpu.height(), 0.3, 1)
+#
+#     gpu.open(1280, 720)
+#     gpu.draw(gpu.shader(sunset))
+
+# A colour; 0 to 1 on the screen, any number in a texture.
+struct Pixel:
+    r: float
+    g: float
+    b: float
+    a: float
+
+# What a shader reads from a texture.
+struct Texel:
+    r: float
+    g: float
+    b: float
+    a: float
+
+# A corner of a triangle: the position (x, y and z from -w to w) and eight numbers for the pixels in between.
+struct Vertex:
+    x: float
+    y: float
+    z: float
+    w: float
+    a: float
+    b: float
+    c: float
+    d: float
+    e: float
+    f: float
+    g: float
+    h: float
+
+extern js def _open(w: int, h: int) -> bool = "wear_gpu.open"
+extern js def _canvas() -> jsval = "wear_gpu.canvas"
+extern js def _size(w: int, h: int) = "wear_gpu.size"
+extern js def _shader(vertex: str, pixel: str) -> jsval = "wear_gpu.shader"
+extern js def _ready(shader: jsval) -> bool = "wear_gpu.ready"
+extern js def _error(shader: jsval) -> str = "wear_gpu.error"
+extern js def _texture(w: int, h: int, depth: bool) -> jsval = "wear_gpu.texture"
+extern js def _fill(texture: jsval, data: str) = "wear_gpu.fill"
+extern js def _free(texture: jsval) = "wear_gpu.free"
+extern js def _value(i: int, x: float) = "wear_gpu.value"
+extern js def _slot(i: int, texture: jsval) = "wear_gpu.slot"
+extern js def _draw(shader: jsval, target: jsval, count: int, add: bool, clear: bool) = "wear_gpu.draw"
+extern js def _lost() -> bool = "wear_gpu.lost"
+extern js def _clear(target: jsval) = "wear_gpu.clear"
+extern js def _density() -> float = "wear_gpu.density"
+extern js def _screen() -> jsval = "wear_gpu.screen"
+
+# ------------------------------------------------------------------ inside a shader
+
+def __outside(): raise Error("this function of `gpu` only works inside a shader")
+def __gpu_value(i: int) -> float:
+    __outside()
+    return float(i)
+def __gpu_sample(slot: int, x: float, y: float) -> Texel:
+    __outside()
+    return Texel(x, y, slot, 0)
+def __gpu_fetch(slot: int, x: int, y: int) -> Texel:
+    __outside()
+    return Texel(x, y, slot, 0)
+def __gpu_width() -> float:
+    __outside()
+    return 0.0
+def __gpu_height() -> float:
+    __outside()
+    return 0.0
+def __gpu_slope_x(x: float) -> float:
+    __outside()
+    return x
+def __gpu_slope_y(x: float) -> float:
+    __outside()
+    return x
+
+# Shaders only: number `i` that `set` gave, 0 to 255.
+def value(i: int) -> float: return __gpu_value(i)
+# Shaders only: a texture at (x, y), both 0 to 1, smooth between its points. It repeats at its edges.
+def sample(slot: int, x: float, y: float) -> Texel: return __gpu_sample(slot, x, y)
+# Shaders only: one point of a texture.
+def fetch(slot: int, x: int, y: int) -> Texel: return __gpu_fetch(slot, x, y)
+# Shaders only: the size of the picture that is being drawn.
+def width() -> float: return __gpu_width()
+def height() -> float: return __gpu_height()
+# Shaders only: how much `x` changes from one pixel to the next.
+def slope_x(x: float) -> float: return __gpu_slope_x(x)
+def slope_y(x: float) -> float: return __gpu_slope_y(x)
+
+# ------------------------------------------------------------------ outside
+
+# Makes the canvas `#wear-gpu` with this many pixels. False: this browser cannot do it (no WebGL 2).
+def open(width: int, height: int) -> bool: return _open(width, height)
+
+# The canvas as an element, for `web.Element(gpu.canvas())`.
+def canvas() -> jsval: return _canvas()
+
+# True once the browser took the graphics processor away; then only `open` on a new page helps.
+def lost() -> bool: return _lost()
+
+# Pixels of the screen for each unit of the page: 2 or more on telephones and 4K screens.
+def density() -> float: return _density()
+
+def resize(width: int, height: int): _size(width, height)
+
+class Shader:
+    __it: jsval
+
+    def __init__(self, it: jsval):
+        self.__it = it
+
+    # False while the browser still prepares it. Drawing waits for it.
+    def ready(self) -> bool: return _ready(self.__it)
+    # What the browser says against it, "" if nothing.
+    def error(self) -> str: return _error(self.__it)
+
+# A shader for whole pictures; (x, y) is the middle of the pixel, from the lower left corner.
+def shader(pixel: fn(float, float) -> Pixel) -> Shader: return Shader(_shader("", __fn_name(pixel)))
+
+# A shader for triangles: `vertex` places corner 0, 1, 2, ..., `pixel` gets x, y, z of the pixel and a to h of the corners,
+# mixed. A pixel with a negative `a` is left out.
+def mesh_shader(vertex: fn(int) -> Vertex, pixel: fn(Vertex) -> Pixel) -> Shader:
+    return Shader(_shader(__fn_name(vertex), __fn_name(pixel)))
+
+# A picture of its own, with four numbers of 16 bits for each point. Shaders draw on it and read it.
+class Texture:
+    width: int
+    height: int
+    __it: jsval
+
+    # `depth`: triangles in front hide those behind them.
+    def __init__(self, width: int, height: int, depth: bool = false):
+        self.width = width
+        self.height = height
+        self.__it = _texture(width, height, depth)
+
+    # Four numbers for every point, row by row from below.
+    def fill(self, data: list[f32]):
+        if len(data) != self.width * self.height * 4: raise ValueError(f"expected {self.width * self.height * 4} numbers, got {len(data)}")
+        # The way from WeaR to the browser is a text: three characters with six bits each for a number.
+        out = bytearray(len(data) * 3)
+        var at = 0
+        for x in data:
+            v = __half(x)
+            out[at] = 48 + (v >> 12)
+            out[at + 1] = 48 + (v >> 6 & 63)
+            out[at + 2] = 48 + (v & 63)
+            at += 3
+        _fill(self.__it, out.decode("ascii"))
+
+    def free(self): _free(self.__it)
+
+# The bits of the closest number with 16 bits.
+def __half(x: f32) -> int:
+    var v = float(x)
+    sign = 0x8000 if v < 0.0 else 0
+    if v < 0.0: v = -v
+    if not v > 6.2e-5: return sign
+    if v > 65000.0: v = 65000.0
+    var e = 15
+    while v >= 2.0:
+        v *= 0.5
+        e += 1
+    while v < 1.0:
+        v *= 2.0
+        e -= 1
+    return sign | min(31743, (e << 10) + int((v - 1.0) * 1024.0 + 0.5))
+
+# A number for shaders, see `value`.
+def set(i: int, x: float): _value(i, x)
+# A texture for shaders, see `sample`. There are 8 places, 0 to 7.
+def bind(slot: int, texture: Texture): _slot(slot, texture.__it)
+
+# Fills a picture, or with `count` draws the triangles of that many corners; `target`: a texture, or none for the page.
+# `add`: adds to what is there, like light.
+def draw(shader: Shader, target: Texture? = none, count: int = 0, add: bool = false, clear: bool = true):
+    _draw(shader.__it, _screen() if target is none else target!.__it, count, add, clear)
+
+# Makes a texture black and transparent, and its depth far.
+def clear(target: Texture): _clear(target.__it)
