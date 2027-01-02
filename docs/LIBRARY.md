@@ -4,7 +4,7 @@ Written by `tools/library_docs.py` from the source of the library; `wear doc <na
 The rules of the language are in [LANGUAGE.md](spec/LANGUAGE.md). Modules with the name of a Python module behave like Python's,
 except where section 8 of that document says otherwise.
 
-[abc](#abc) · [argparse](#argparse) · [array](#array) · [asyncio](#asyncio) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [cmath](#cmath) · [collections](#collections) · [collections.abc](#collectionsabc) · [colorsys](#colorsys) · [concurrent](#concurrent) · [concurrent.futures](#concurrentfutures) · [concurrent.futures.process](#concurrentfuturesprocess) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [difflib](#difflib) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [getopt](#getopt) · [getpass](#getpass) · [glob](#glob) · [graphlib](#graphlib) · [hashlib](#hashlib) · [heapq](#heapq) · [hmac](#hmac) · [html](#html) · [http](#http) · [io](#io) · [ipaddress](#ipaddress) · [itertools](#itertools) · [json](#json) · [keyword](#keyword) · [logging](#logging) · [math](#math) · [multiprocessing](#multiprocessing) · [multiprocessing.connection](#multiprocessingconnection) · [multiprocessing.dummy](#multiprocessingdummy) · [multiprocessing.pool](#multiprocessingpool) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [queue](#queue) · [random](#random) · [re](#re) · [sched](#sched) · [secrets](#secrets) · [shlex](#shlex) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [struct](#struct) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [threading](#threading) · [time](#time) · [timeit](#timeit) · [tomllib](#tomllib) · [traceback](#traceback) · [types](#types) · [typing](#typing) · [unittest](#unittest) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [warnings](#warnings) · [web](#web) · [zlib](#zlib)
+[abc](#abc) · [argparse](#argparse) · [array](#array) · [asyncio](#asyncio) · [base64](#base64) · [binascii](#binascii) · [bisect](#bisect) · [calendar](#calendar) · [cmath](#cmath) · [collections](#collections) · [collections.abc](#collectionsabc) · [colorsys](#colorsys) · [concurrent](#concurrent) · [concurrent.futures](#concurrentfutures) · [concurrent.futures.process](#concurrentfuturesprocess) · [configparser](#configparser) · [contextlib](#contextlib) · [copy](#copy) · [csv](#csv) · [dataclasses](#dataclasses) · [datetime](#datetime) · [decimal](#decimal) · [difflib](#difflib) · [encoding](#encoding) · [enum](#enum) · [errno](#errno) · [fnmatch](#fnmatch) · [fractions](#fractions) · [functools](#functools) · [game](#game) · [getopt](#getopt) · [getpass](#getpass) · [glob](#glob) · [gpu](#gpu) · [graphlib](#graphlib) · [hashlib](#hashlib) · [heapq](#heapq) · [hmac](#hmac) · [html](#html) · [http](#http) · [io](#io) · [ipaddress](#ipaddress) · [itertools](#itertools) · [json](#json) · [keyword](#keyword) · [logging](#logging) · [math](#math) · [multiprocessing](#multiprocessing) · [multiprocessing.connection](#multiprocessingconnection) · [multiprocessing.dummy](#multiprocessingdummy) · [multiprocessing.pool](#multiprocessingpool) · [operator](#operator) · [os](#os) · [os.path](#ospath) · [pathlib](#pathlib) · [platform](#platform) · [pprint](#pprint) · [queue](#queue) · [random](#random) · [re](#re) · [sched](#sched) · [secrets](#secrets) · [shlex](#shlex) · [shutil](#shutil) · [statistics](#statistics) · [string](#string) · [struct](#struct) · [subprocess](#subprocess) · [sys](#sys) · [tempfile](#tempfile) · [testing](#testing) · [text](#text) · [textwrap](#textwrap) · [threading](#threading) · [time](#time) · [timeit](#timeit) · [tomllib](#tomllib) · [traceback](#traceback) · [types](#types) · [typing](#typing) · [unittest](#unittest) · [urllib](#urllib) · [urllib.parse](#urllibparse) · [uuid](#uuid) · [warnings](#warnings) · [web](#web) · [zlib](#zlib)
 
 ## Functions
 
@@ -1886,6 +1886,78 @@ def has_magic(text: str) -> bool
 def escape(pathname) -> str
 def glob(pathname, root_dir = "", recursive: bool = false, include_hidden: bool = false) -> list[str]
 def iglob(pathname, root_dir = "", recursive: bool = false, include_hidden: bool = false) -> iter[str]
+```
+
+### `gpu`
+
+Pictures drawn by the graphics processor of the computer, in web pages (js and wasm).
+
+A shader is an ordinary function that gives the colour of one pixel. The compiler translates it for the graphics
+processor; there is no second language to learn. Inside a shader: numbers, tuples, structs, loops, `math`, other
+functions, constants, and the functions of this module that say so. Ints have 32 bits there and floats 32.
+```
+import gpu
+
+def sunset(x: float, y: float) -> gpu.Pixel:
+    return gpu.Pixel(1.0, y / gpu.height(), 0.3, 1)
+
+gpu.open(1280, 720)
+gpu.draw(gpu.shader(sunset))
+```
+
+
+```
+struct Pixel
+    A colour; 0 to 1 on the screen, any number in a texture.
+struct Texel
+    What a shader reads from a texture.
+struct Vertex
+    A corner of a triangle: the position (x, y and z from -w to w) and eight numbers for the pixels in between.
+def value(i: int) -> float
+    Shaders only: number `i` that `set` gave, 0 to 255.
+def sample(slot: int, x: float, y: float) -> Texel
+    Shaders only: a texture at (x, y), both 0 to 1, smooth between its points. It repeats at its edges.
+def fetch(slot: int, x: int, y: int) -> Texel
+    Shaders only: one point of a texture.
+def width() -> float
+    Shaders only: the size of the picture that is being drawn.
+def height() -> float
+def slope_x(x: float) -> float
+    Shaders only: how much `x` changes from one pixel to the next.
+def slope_y(x: float) -> float
+def open(width: int, height: int) -> bool
+    Makes the canvas `#wear-gpu` with this many pixels. False: this browser cannot do it (no WebGL 2).
+def canvas() -> jsval
+    The canvas as an element, for `web.Element(gpu.canvas())`.
+def lost() -> bool
+    True once the browser took the graphics processor away; then only `open` on a new page helps.
+def density() -> float
+    Pixels of the screen for each unit of the page: 2 or more on telephones and 4K screens.
+def resize(width: int, height: int)
+class Shader
+    def ready(self) -> bool
+        False while the browser still prepares it. Drawing waits for it.
+    def error(self) -> str
+        What the browser says against it, "" if nothing.
+def shader(pixel: fn(float, float) -> Pixel) -> Shader
+    A shader for whole pictures; (x, y) is the middle of the pixel, from the lower left corner.
+def mesh_shader(vertex: fn(int) -> Vertex, pixel: fn(Vertex) -> Pixel) -> Shader
+    A shader for triangles: `vertex` places corner 0, 1, 2, ..., `pixel` gets x, y, z of the pixel and a to h of the corners,
+    mixed. A pixel with a negative `a` is left out.
+class Texture
+    A picture of its own, with four numbers of 16 bits for each point. Shaders draw on it and read it.
+    def fill(self, data: list[f32])
+        Four numbers for every point, row by row from below.
+    def free(self)
+def set(i: int, x: float)
+    A number for shaders, see `value`.
+def bind(slot: int, texture: Texture)
+    A texture for shaders, see `sample`. There are 8 places, 0 to 7.
+def draw(shader: Shader, target: Texture? = none, count: int = 0, add: bool = false, clear: bool = true)
+    Fills a picture, or with `count` draws the triangles of that many corners; `target`: a texture, or none for the page.
+    `add`: adds to what is there, like light.
+def clear(target: Texture)
+    Makes a texture black and transparent, and its depth far.
 ```
 
 ### `graphlib`
