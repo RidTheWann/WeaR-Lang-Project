@@ -856,6 +856,45 @@ fn shaders_are_translated_for_the_graphics_processor() {
 }
 
 #[test]
+fn gpu_run_waits_for_the_graphics_processor() {
+    if !has("node") {
+        return;
+    }
+    let dir = Dir::new("gpu-run");
+    dir.write(
+        "app.wr",
+        "import gpu\nvar n = 0\ndef frame(dt: float):\n    global n\n    n += 1\n    if n == 2: gpu.open(8, 8)\n    \
+         if n == 6: raise Error(\"end\")\n    print(n, dt, gpu.load())\nprint(gpu.calm())\ngpu.run(frame)\n",
+    );
+    // A page with a clock of our own: 100 ms for each picture of the screen, and a fence that is late once.
+    dir.write(
+        "page.mjs",
+        "let next = null, now = 0, asked = 0; const on = {};
+const gl = new Proxy({ TIMEOUT_EXPIRED: 1, clientWaitSync: () => (++asked === 1 ? 1 : 2), fenceSync: () => ({}) }, { get: (o, k) => o[k] ?? (() => ({})) });
+const canvas = { style: {}, getContext: () => gl, addEventListener: (n, f) => { on[n] = f; } };
+globalThis.document = { createElement: () => canvas, body: { append() {} }, addEventListener: (n, f) => { on[n] = f; } };
+globalThis.requestAnimationFrame = (f) => { next = f; };
+globalThis.matchMedia = () => ({ matches: true });
+await import('./app.mjs');
+const tick = (ms) => { const f = next; next = null; now += ms; f(now); };
+tick(100); tick(100); tick(100); tick(100);
+on.visibilitychange(); tick(60000);
+on.webglcontextlost(); tick(100);
+tick(100);
+",
+    );
+    dir.ok(&["build", "app.wr", "--target", "js", "-o", "app.mjs"]);
+    let got = Command::new("node").arg("page.mjs").current_dir(&dir.0).output().unwrap();
+    assert_eq!(text(&got.stdout), "true\n1 0.0 0.0\n2 0.1 0.0\n3 0.2 200.0\n4 0.25 200.0\n5 0.1 0.0\n", "{}", text(&got.stderr));
+    assert!(text(&got.stderr).contains("Error: end"), "{}", text(&got.stderr));
+    // Without a page nothing happens.
+    dir.write("bare.wr", "import gpu\ngpu.run(lambda dt: print(dt))\nprint(gpu.open(8, 8), gpu.load(), gpu.calm())\n");
+    dir.ok(&["build", "bare.wr", "--target", "js", "-o", "bare.mjs"]);
+    let got = Command::new("node").arg("bare.mjs").current_dir(&dir.0).output().unwrap();
+    assert_eq!(text(&got.stdout), "false 0.0 false\n", "{}", text(&got.stderr));
+}
+
+#[test]
 fn what_a_shader_cannot_do_is_an_error() {
     let dir = Dir::new("gpu-errors");
     for (body, message) in [

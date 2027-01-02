@@ -1958,6 +1958,14 @@ def draw(shader: Shader, target: Texture? = none, count: int = 0, add: bool = fa
     `add`: adds to what is there, like light.
 def clear(target: Texture)
     Makes a texture black and transparent, and its depth far.
+def run(frame: fn(float))
+    Calls `frame(seconds since the last one)` for every picture of the screen, from now on. It waits while the graphics
+    processor still works on the last picture, so that a page stays quick to scroll. Works without WebGL 2 too.
+    The seconds are 0 at first and never more than 0.25, even after the tab was hidden.
+def load() -> float
+    How long the graphics processor needed for the last picture, in milliseconds, rounded up to pictures of the screen.
+def calm() -> bool
+    True if the visitor asked the computer for less motion.
 ```
 
 ### `graphlib`

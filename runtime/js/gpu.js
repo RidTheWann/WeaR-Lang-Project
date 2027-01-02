@@ -1,7 +1,7 @@
 // Browser side of std/gpu.wr: WebGL 2. Used by the js and wasm targets. `code` holds the GLSL that the compiler made.
 const wear_gpu = (() => {
   const g = globalThis, code = new Map();
-  let canvas = null, gl = null, parallel = null, blank = null, lost = false;
+  let canvas = null, gl = null, parallel = null, blank = null, lost = false, work = 0;
   const values = new Float32Array(256), slots = new Array(8).fill(null);
   const screen = { screen: true };
   const WHOLE = `#version 300 es
@@ -47,7 +47,7 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
           blank = gl.createTexture();
           gl.bindTexture(gl.TEXTURE_2D, blank);
           gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
-          canvas.addEventListener("webglcontextlost", () => { lost = true; });
+          canvas.addEventListener("webglcontextlost", () => { lost = true; canvas.style.display = "none"; });
           document.body.append(canvas);
         }
       }
@@ -117,6 +117,33 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
     value(i, x) { values[Number(i) & 255] = x; },
     slot(i, t) { slots[Number(i) & 7] = t; },
     screen: () => screen,
+    loop(frame) {
+      if (!g.requestAnimationFrame) return; // no page, see `open`
+      let last = 0, sent = 0, fence = null;
+      // The pause of a hidden tab is not work.
+      document.addEventListener("visibilitychange", () => { sent = 0; });
+      const step = (now) => {
+        if (lost) { fence = null; work = 0; }
+        if (fence) {
+          if (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) { requestAnimationFrame(step); return; }
+          gl.deleteSync(fence);
+          fence = null;
+          if (sent) work = now - sent;
+        }
+        const seconds = last ? Math.min(0.25, (now - last) / 1000) : 0;
+        last = now;
+        frame(seconds); // an error ends the loop, as in std/game.wr
+        if (gl && !lost) {
+          fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          gl.flush();
+          sent = now;
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    },
+    load: () => work,
+    calm: () => !!g.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
     clear(t) {
       if (!gl || lost) return;
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.frame);

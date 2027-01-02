@@ -56,6 +56,9 @@ extern js def _draw(shader: jsval, target: jsval, count: int, add: bool, clear: 
 extern js def _lost() -> bool = "wear_gpu.lost"
 extern js def _clear(target: jsval) = "wear_gpu.clear"
 extern js def _density() -> float = "wear_gpu.density"
+extern js def _loop(frame: fn(float)) = "wear_gpu.loop"
+extern js def _load() -> float = "wear_gpu.load"
+extern js def _calm() -> bool = "wear_gpu.calm"
 extern js def _screen() -> jsval = "wear_gpu.screen"
 
 # ------------------------------------------------------------------ inside a shader
@@ -187,3 +190,14 @@ def draw(shader: Shader, target: Texture? = none, count: int = 0, add: bool = fa
 
 # Makes a texture black and transparent, and its depth far.
 def clear(target: Texture): _clear(target.__it)
+
+# Calls `frame(seconds since the last one)` for every picture of the screen, from now on. It waits while the graphics
+# processor still works on the last picture, so that a page stays quick to scroll. Works without WebGL 2 too.
+# The seconds are 0 at first and never more than 0.25, even after the tab was hidden.
+def run(frame: fn(float)): _loop(frame)
+
+# How long the graphics processor needed for the last picture, in milliseconds, rounded up to pictures of the screen.
+def load() -> float: return _load()
+
+# True if the visitor asked the computer for less motion.
+def calm() -> bool: return _calm()
