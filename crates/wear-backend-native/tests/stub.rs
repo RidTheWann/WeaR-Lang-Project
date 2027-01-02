@@ -217,9 +217,10 @@ fn check(end: End, code: i32, stdout: &str, stderr: &str) {
     assert_eq!(end, End { code: Some(code), stdout: stdout.to_string(), stderr: stderr.to_string() });
 }
 
-/// Whether Linux has to load libraries for it. For Windows it is a program of the smaller runtime, too.
-fn is_dynamic(file: &[u8]) -> bool {
-    file.windows(7).any(|w| w == b"/ld-lin")
+/// Whether the system has to load the library for C with the program: only the bigger runtime uses it.
+fn loads_libc(file: &[u8], system: System) -> bool {
+    let name: &[u8] = if system == System::Windows { b"ucrtbase.dll" } else { b"/ld-linux" };
+    file.windows(name.len()).any(|w| w == name)
 }
 
 #[test]
@@ -227,7 +228,7 @@ fn says_hello() {
     let mut p = Program::new();
     p.code[0] = p.say(Asm::new(), 1, "Halo dunia\n").ret();
     check(p.run(), 0, "Halo dunia\n", "");
-    assert!(!is_dynamic(&p.link(stub())));
+    systems().iter().for_each(|s| assert!(!loads_libc(&p.link(stub_for(*s)), *s)));
 }
 
 #[test]
@@ -239,7 +240,7 @@ fn uses_libm_when_it_is_needed() {
     let asm = asm.rt(Rt::wr_pow, &[]).rt(Rt::wr_write_f64, &[Number(1)]);
     p.code[0] = asm.ret();
     check(p.run(), 0, "1.4142135623730951", "");
-    assert!(is_dynamic(&p.link(stub())));
+    systems().iter().for_each(|s| assert!(loads_libc(&p.link(stub_for(*s)), *s)));
 }
 
 #[test]
@@ -339,14 +340,14 @@ fn finds_native_functions() {
         p.code[0] = asm.call(external("wr_os_leave"), &[Number(3)]).ret();
         let small = p.link(stub_for(system));
         check(start(system, &small, &[]), 3, "left", "");
-        assert!(!is_dynamic(&small));
+        assert!(!loads_libc(&small, system));
 
         // Never called, but only the bigger runtime has it.
         let local_time = Asm::new().call(external("wr_time_offset"), &[]).ret();
         p.fun("offset", local_time);
         let big = p.link(stub_for(system));
         check(start(system, &big, &[]), 3, "left", "");
-        assert!(system == System::Windows || is_dynamic(&big));
+        assert!(loads_libc(&big, system));
         assert_eq!(stub_for(system).external("wr_no_such_function"), None);
     }
 }
