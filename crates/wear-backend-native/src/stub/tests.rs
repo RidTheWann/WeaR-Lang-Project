@@ -1,7 +1,8 @@
 //! A very small runtime for Windows, compiled with every C compiler that there is. The real one goes through the first
 //! of them only.
 //!
-//! Without a C compiler these tests do nothing. They run the programs if `WINEPREFIX` says where Wine has its files.
+//! Without a C compiler these tests do nothing. They run the programs on Windows, and elsewhere if `WINEPREFIX` says
+//! where Wine has its files.
 
 use super::*;
 use crate::mir::Fun;
@@ -139,21 +140,24 @@ fn imports(file: &[u8], sections: &[Section]) -> Vec<(String, String)> {
 }
 
 /// Exit code and output of a program for Windows. `None` if we do not know how to run it.
-fn run(file: &[u8], dir: &Path) -> Option<(Option<i32>, String)> {
-    env::var_os("WINEPREFIX")?;
-    let (path, output) = (dir.join("program.exe"), dir.join("output"));
-    fs::write(&path, file).expect("the folder is writable");
+fn run(file: &[u8], path: &Path) -> Option<(Option<i32>, String)> {
+    let mut command = Command::new(if cfg!(windows) { path.as_os_str() } else { "wine".as_ref() });
+    if !cfg!(windows) {
+        env::var_os("WINEPREFIX")?;
+        command.arg(path).env("WINEDEBUG", "-all");
+    }
+    let output = path.with_extension("out");
+    fs::write(path, file).expect("the folder is writable");
     // Not a pipe: the services that Wine starts with its first program would keep it open.
     let to = fs::File::create(&output).expect("the folder is writable");
-    let status = Command::new("wine").arg(path).env("WINEDEBUG", "-all").stdout(to).stderr(Stdio::null()).status();
-    let code = status.expect("there is a folder for Wine, but no Wine").code();
-    Some((code, fs::read_to_string(output).expect("it is a text")))
+    let status = command.stdout(to).stderr(Stdio::null()).status().expect("there is a Wine if it has a folder");
+    Some((status.code(), fs::read_to_string(output).expect("it is a text")))
 }
 
 #[test]
 fn programs_for_windows() {
     let dir = folder("windows");
-    for cc in compilers(&dir) {
+    for (i, cc) in compilers(&dir).into_iter().enumerate() {
         let stub = small_stub(&cc, &dir);
         let mut last = vec![];
         for size in [0, 479, 10_000, 480] {
@@ -172,11 +176,12 @@ fn programs_for_windows() {
             assert_eq!(imports(&file, &all), expected.map(|(a, b)| (a.to_string(), b.to_string())));
             last = file;
         }
-        if let Some(result) = run(&last, &dir) {
+        if let Some(result) = run(&last, &dir.join(format!("program{i}.exe"))) {
             assert_eq!(result, (Some(42), "Halo dari Kilat\n".to_string()), "{cc:?}");
         }
     }
-    fs::remove_dir_all(dir).expect("it is our folder");
+    // A scanner for viruses may still look at a program.
+    let _ = fs::remove_dir_all(dir);
 }
 
 #[test]

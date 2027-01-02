@@ -183,8 +183,10 @@ impl Runtime {
     }
 }
 
+/// A text, whatever ends its lines.
 fn read(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(text.replace("\r\n", "\n"))
 }
 
 /// The names in `names! { ... }`.

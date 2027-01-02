@@ -202,12 +202,13 @@ fn start(system: System, file: &[u8], env: &[(&str, &str)]) -> End {
             result => break result.expect("it starts"),
         }
     };
+    drop(command);
     let [stdout, stderr] = outputs.each_ref().map(|path| {
         let bytes = fs::read(path).expect("it is there");
-        fs::remove_file(path).expect("it is ours");
         String::from_utf8_lossy(&bytes).into_owned()
     });
-    fs::remove_file(path).expect("it is ours");
+    // A scanner for viruses may still look at them.
+    outputs.iter().chain([&path]).for_each(|path| drop(fs::remove_file(path)));
     End { code: status.code(), stdout, stderr }
 }
 
