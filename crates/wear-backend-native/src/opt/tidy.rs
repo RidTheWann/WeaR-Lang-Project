@@ -19,11 +19,21 @@ pub fn tidy(mut blocks: Vec<Block>, order: &[B]) -> Vec<Block> {
             at
         })
         .collect();
+    let nowhere: Vec<bool> = blocks.iter().map(|b| b.insts.is_empty() && b.term == Term::Never).collect();
     let mut entries = vec![0u32; n];
     let mut todo = vec![0u32];
     entries[0] = 1;
     while let Some(b) = todo.pop() {
         let block = &mut blocks[b as usize];
+        // Conditions that only decide whether the program gets somewhere where it cannot get.
+        block.insts.retain(|i| !matches!(i, Inst::Exit { to, .. } if nowhere[goal[to.0 as usize] as usize]));
+        if let Term::If { yes, no, .. } = block.term {
+            if nowhere[goal[no.0 as usize] as usize] {
+                block.term = Term::Jump(yes);
+            } else if nowhere[goal[yes.0 as usize] as usize] {
+                block.term = Term::Jump(no);
+            }
+        }
         let mut reach = |t: &mut B| {
             t.0 = goal[t.0 as usize];
             entries[t.0 as usize] += 1;

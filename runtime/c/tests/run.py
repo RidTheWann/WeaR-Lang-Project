@@ -5,7 +5,7 @@ usage: run.py [--quick] [--zig "zig" ] [--keep DIR]
 --zig: command of a zig compiler; cross-compiles for Windows, macOS and arm64 and runs the Windows
 program with wine when that is installed.
 """
-import argparse, os, pty, re, shutil, subprocess, sys, tempfile, time
+import argparse, itertools, os, platform, pty, re, shutil, subprocess, sys, tempfile, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
@@ -139,6 +139,50 @@ for cc in compilers:
         exe = os.path.join(tmp, f"test_{cc}_{label.split(',')[0].replace(' ', '_')}")
         if compile(f"{cc} {label}", [cc, *WARN, *flags, src, "-o", exe, "-lm"]):
             check_program(f"{cc} {label}", [exe], "posix", debug, asan)
+
+# Programs made without a C compiler run on kilat_sys.h instead of libc.
+LAYER = ["-O2", "-fwrapv", "-msse4.1", "-fno-pie", "-fno-stack-protector", "-fcf-protection=none", "-U_FORTIFY_SOURCE",
+         "-static", "-nostdlib", "-include", os.path.join(here, "..", "kilat_sys.h")]
+has_layer = sys.platform == "linux" and platform.machine() == "x86_64"
+for cc in compilers if has_layer else []:
+    name = f"{cc} without libc"
+    exe = os.path.join(tmp, f"test_{cc}_layer")
+    if compile(name, [cc, *WARN, *LAYER, src, "-o", exe]):
+        check_program(name, [exe], "posix")
+    # The same calls have to give the same results as with libc.
+    name = f"{cc} functions of libc"
+    outputs = []
+    for label, flags in [("libc", ["-O1"]), ("own", LAYER)]:
+        exe = os.path.join(tmp, f"sys_{cc}_{label}")
+        d = os.path.join(tmp, "sys", label)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        if compile(name, [cc, "-std=gnu11", "-w", *flags, os.path.join(here, "test_sys.c"), "-o", exe]):
+            r = run([exe, "one", "two words"], cwd=d)
+            outputs.append((r.returncode, (r.stdout + r.stderr).decode(errors="replace").splitlines()))
+    if len(outputs) == 2:
+        (code, libc), (own_code, own) = outputs
+        differ = [f"{x!r}, but {y!r}" for x, y in itertools.zip_longest(libc, own) if x != y]
+        if code != 5 or own_code != 5 or differ or any("WRONG" in line for line in own):
+            bad(name, f"exit {code}, {own_code}\n" + "\n".join(differ[:20]))
+        else:
+            print(f"ok     {name}: {len(own)} results")
+
+# The containers of programs made without a C compiler against those of generated C code. (wear_obj.h compares
+# unsigned numbers with 0 for some types, which -Wextra does not like.)
+CHECKS = ["-O1", "-DWRK_CHECKED", "-DWR_DEBUG", "-DWR_LIBC_MALLOC", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"]
+for cc in compilers:
+    for label, flags in [("asan", SAN + ["-DWR_LIBC_MALLOC", "-DWR_DEBUG"]), ("O2", ["-O2"]), ("O3 fwrapv", ["-O3", "-fwrapv"]),
+                         ("ubsan debug", UB + ["-O1", "-DWR_DEBUG"])] + [("checked", CHECKS), ("without libc", LAYER)] * has_layer:
+        t0 = time.time()
+        name = f"{cc} kilat {label}"
+        exe = os.path.join(tmp, f"kilat_{cc}_{label.replace(' ', '_')}")
+        if compile(name, [cc, *WARN, "-Wno-type-limits", *flags, os.path.join(here, "test_kilat.c"), "-o", exe, "-lm"]):
+            r = run([exe], env={"WR_TEST_TMP": tmp})
+            if r.returncode or not r.stdout.endswith(b" 0 failed\n") or r.stderr:
+                bad(name, f"exit {r.returncode}\n{r.stdout.decode(errors='replace')}\n{r.stderr.decode(errors='replace')[:3000]}")
+            else:
+                print(f"ok     {name}: {r.stdout.decode().strip()} ({time.time() - t0:.1f} s)")
 
 WASM = ["clang", "--target=wasm32", "-DWR_WASM", "-nostdlib", "-ffreestanding", *WARN, "-Wl,--no-entry",
         "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-Wl,--export-memory", "-Wl,--export=__stack_pointer"]
