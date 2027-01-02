@@ -11,9 +11,11 @@ on:
 permissions:
   contents: read
 
+# A run that has started is finished: with several pushes in a row Windows and macOS would never get to the end.
+# Of the pushes that wait for it only the last one is tested.
 concurrency:
   group: wear2-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # Compile one distributable binary per platform. The language tests can start
