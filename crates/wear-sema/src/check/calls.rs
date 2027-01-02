@@ -1992,9 +1992,7 @@ impl<'a> Checker<'a> {
         });
         let made: Vec<GlobId> = names.collect();
         for g in made {
-            if !self.cxr().flow.globs.contains(&g) {
-                self.flow().globs.push(g);
-            }
+            self.flow().globs.insert(g.ix());
         }
     }
 

@@ -67,6 +67,7 @@ use hopes::Use;
 pub use calls::is_super;
 pub use infer::{Op, Why};
 
+use crate::bits::Bits;
 use crate::decls::*;
 use crate::modules::{Loaded, ModId};
 use crate::scan::{self, Name, Writes};
@@ -206,8 +207,9 @@ struct Item {
 pub struct Flow {
     /// The point cannot be reached.
     pub dead: bool,
-    assigned: Vec<u64>,
-    globs: Vec<GlobId>,
+    /// The variables of the function and those of the modules that have a value.
+    assigned: Bits,
+    globs: Bits,
     /// Fields of `self` assigned so far in `__init__`.
     fields: Vec<u32>,
     narrow: Vec<(Path, Ty)>,
@@ -217,36 +219,29 @@ pub struct Flow {
 
 impl Flow {
     pub fn set_var(&mut self, v: VarId) {
-        let i = v.ix() / 64;
-        if self.assigned.len() <= i {
-            self.assigned.resize(i + 1, 0);
-        }
-        self.assigned[i] |= 1 << (v.ix() % 64);
+        self.assigned.insert(v.ix());
     }
     pub fn unset_var(&mut self, v: VarId) {
-        if let Some(w) = self.assigned.get_mut(v.ix() / 64) {
-            *w &= !(1 << (v.ix() % 64));
-        }
+        self.assigned.remove(v.ix());
     }
     pub fn unset_glob(&mut self, g: GlobId) {
-        self.globs.retain(|x| *x != g);
+        self.globs.remove(g.ix());
     }
     pub fn has_var(&self, v: VarId) -> bool {
-        self.dead || self.assigned.get(v.ix() / 64).is_some_and(|w| w >> (v.ix() % 64) & 1 == 1)
+        self.dead || self.assigned.contains(v.ix())
     }
     /// Everything that has a value in `o`, which was reached from here.
     pub fn gain(&mut self, o: Flow) {
         if o.dead {
             // Never reached, but the generated code has to end here all the same.
-            self.assigned = vec![u64::MAX; o.assigned.len()];
+            self.assigned = o.assigned.filled();
             return;
         }
-        self.assigned.resize(self.assigned.len().max(o.assigned.len()), 0);
-        self.assigned.iter_mut().zip(&o.assigned).for_each(|(a, b)| *a |= b);
+        self.assigned.extend(&o.assigned);
         self.globs = o.globs;
         self.fields = o.fields;
     }
-    pub fn join(self, o: Flow) -> Flow {
+    pub fn join(mut self, o: Flow) -> Flow {
         if self.dead {
             return o;
         }
@@ -260,14 +255,11 @@ impl Flow {
                 doubts.push(n.clone());
             }
         }
-        Flow {
-            dead: false,
-            doubts,
-            assigned: self.assigned.iter().zip(&o.assigned).map(|(a, b)| a & b).collect(),
-            globs: self.globs.into_iter().filter(|g| o.globs.contains(g)).collect(),
-            fields: self.fields.into_iter().filter(|g| o.fields.contains(g)).collect(),
-            narrow: self.narrow.into_iter().filter(|n| o.narrow.contains(n)).collect(),
-        }
+        self.assigned.retain(&o.assigned);
+        self.globs.retain(&o.globs);
+        self.fields.retain(|g| o.fields.contains(g));
+        self.narrow.retain(|n| o.narrow.contains(n));
+        Flow { doubts, ..self }
     }
 }
 

@@ -1123,9 +1123,7 @@ impl<'a> Checker<'a> {
                     TK::Global(g) => {
                         self.share_literals(place.ty);
                         let g = *g;
-                        if !self.cxr().flow.globs.contains(&g) {
-                            self.flow().globs.push(g);
-                        }
+                        self.flow().globs.insert(g.ix());
                     }
                     TK::Field(..) => self.share_literals(place.ty),
                     _ => {}
@@ -1176,7 +1174,7 @@ impl<'a> Checker<'a> {
     fn first_global(&mut self, g: GlobId, place: TExpr, value: TExpr) -> (TExpr, TExpr) {
         let at = self.d.globals[g.ix()].span;
         let site = (0, at, 0);
-        let first = at == place.span && self.d.globals[g.ix()].ty.is_none() && !self.cxr().flow.globs.contains(&g);
+        let first = at == place.span && self.d.globals[g.ix()].ty.is_none() && !self.cxr().flow.globs.contains(g.ix());
         if !first || self.pass > super::widen::MAX_PASSES || !self.hints.contains_key(&site) || !self.became_any(value.ty, place.ty) {
             return (place, value);
         }
@@ -2567,22 +2565,18 @@ impl<'a> Checker<'a> {
             }
             self.cx().flow = middle;
             self.enter_loop(&w);
-            let start = self.cxr().flow.assigned.clone();
+            let before = self.cxr().flow.assigned.clone();
             let loops = std::mem::take(&mut self.cx().loops);
             let outer = std::mem::replace(&mut self.cx().in_finally, true);
             let b = self.block(f);
             self.cx().in_finally = outer;
             self.cx().loops = loops;
-            let end = std::mem::take(self.flow());
+            let mut end = std::mem::take(self.flow());
             let mut flow = normal;
             flow.dead |= end.dead;
-            if flow.assigned.len() < end.assigned.len() {
-                flow.assigned.resize(end.assigned.len(), 0);
-            }
-            for (i, bits) in end.assigned.iter().enumerate() {
-                flow.assigned[i] |= bits & !start.get(i).copied().unwrap_or(0);
-            }
-            flow.globs.extend(end.globs);
+            end.assigned.subtract(&before);
+            flow.assigned.extend(&end.assigned);
+            flow.globs.extend(&end.globs);
             flow.fields.extend(end.fields);
             self.cx().flow = flow;
             let w = self.cxr().writes_in(f);

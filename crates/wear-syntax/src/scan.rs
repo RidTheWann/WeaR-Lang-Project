@@ -188,27 +188,27 @@ pub fn mentions_name(s: &Stmt, name: &str) -> bool {
         || matches!(&s.kind, StmtKind::Func(f) if f.body.iter().any(|s| mentions_name(s, name)))
 }
 
-/// Some expression in the function is one of these names, also in functions and lambdas inside it. Much quicker than
+/// Some expression in the function is such a name, also in functions and lambdas inside it. Much quicker than
 /// [`free_names`] and [`unbound_names`], which find none of them otherwise.
-pub fn mentions_any(params: &[Param], body: &Block, names: &[Name]) -> bool {
-    fn block(b: &Block, names: &[Name]) -> bool {
+pub fn mentions_any(params: &[Param], body: &Block, is: &dyn Fn(Name) -> bool) -> bool {
+    fn block(b: &Block, is: &dyn Fn(Name) -> bool) -> bool {
         b.iter().any(|s| match &s.kind {
-            StmtKind::Func(f) => mentions_any(&f.params, &f.body, names),
-            _ => stmt_exprs(s).any(|e| expr(e, names)) || child_blocks(s).any(|b| block(b, names)),
+            StmtKind::Func(f) => mentions_any(&f.params, &f.body, is),
+            _ => stmt_exprs(s).any(|e| expr(e, is)) || child_blocks(s).any(|b| block(b, is)),
         })
     }
-    fn expr(e: &Expr, names: &[Name]) -> bool {
+    fn expr(e: &Expr, is: &dyn Fn(Name) -> bool) -> bool {
         match &e.kind {
-            ExprKind::Name(n) => names.contains(n),
-            ExprKind::Lambda { body: LambdaBody::Block(b), .. } if block(b, names) => true,
+            ExprKind::Name(n) => is(*n),
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } if block(b, is) => true,
             _ => {
                 let mut found = false;
-                each_child(e, &mut |c| found = found || expr(c, names));
+                each_child(e, &mut |c| found = found || expr(c, is));
                 found
             }
         }
     }
-    params.iter().filter_map(|p| p.default.as_ref()).any(|d| expr(d, names)) || block(body, names)
+    params.iter().filter_map(|p| p.default.as_ref()).any(|d| expr(d, is)) || block(body, is)
 }
 
 /// Direct child blocks of a statement (not those of nested functions).

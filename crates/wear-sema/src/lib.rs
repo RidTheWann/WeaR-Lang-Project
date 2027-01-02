@@ -7,6 +7,7 @@ mod argparse;
 mod asked_none;
 mod attr_hooks;
 mod attr_props;
+mod bits;
 mod branch_defs;
 mod callables;
 mod check;

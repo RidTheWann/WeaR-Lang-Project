@@ -794,8 +794,8 @@ impl<'a> Checker<'a> {
         let decl = &self.d.globals[g.ix()];
         let (name, at, in_funcs) = (decl.name.clone(), decl.span, decl.assigned_in_funcs);
         let flow = &self.cxr().flow;
-        if self.at_top_level(g) && !in_funcs && !flow.dead && !flow.globs.contains(&g) {
-            self.flow().globs.push(g);
+        if self.at_top_level(g) && !in_funcs && !flow.dead && !flow.globs.contains(g.ix()) {
+            self.flow().globs.insert(g.ix());
             let ty = self.globals[g.ix()].ty;
             let set = self.may_be_unset_global(g, span);
             let e = self.unassigned(&name, span, Some(at), Some(ty), set.is_some());
