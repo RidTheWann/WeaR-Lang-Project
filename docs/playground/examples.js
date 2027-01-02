@@ -207,6 +207,29 @@ def click():
 
 button.on("click", click)
 `],
+["en", "GPU: sunset at sea", `# The GPU calls this function once per pixel. Try moving the sun.
+import gpu
+import math
+
+def sunset(x: float, y: float) -> gpu.Pixel:
+    u = (x - 0.6 * gpu.width()) / gpu.height()
+    v = y / gpu.height() - 0.35
+    if v < 0:
+        wave = math.sin(380 * v + 3 * math.sin(18 * u))
+        shine = math.exp(-14 * abs(u)) * (0.55 + 0.45 * wave)
+        return gpu.Pixel(0.1 + shine, 0.2 + 0.5 * shine + 0.3 * v, 0.4 + 0.5 * v, 1)
+
+    if v < 0.05 + 0.03 * math.sin(9 * u) + 0.02 * math.sin(22 * u):
+        return gpu.Pixel(0.22, 0.14, 0.35, 1)
+    if u * u + (v - 0.14) ** 2 < 0.012:
+        return gpu.Pixel(1, 0.98, 0.7, 1)
+    return gpu.Pixel(1.15 - 1.5 * v, 0.18 + 0.55 * math.exp(-6 * v), 0.33 + 0.45 * v, 1)
+
+if gpu.open(320, 200, require_hdr=false):
+    gpu.draw(gpu.shader(sunset))
+else:
+    print("This example needs WebGL 2.")
+`],
 ["id", "Halo", `# Tipe ditebak otomatis, blok memakai indentasi atau kurung kurawal.
 fungsi sapa(nama, semangat=salah):
     teksnya = f"Halo, {nama}"

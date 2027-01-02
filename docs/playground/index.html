@@ -654,7 +654,7 @@ async function run() {
   }
   $("js").textContent = result.js;
   const id = ++runId;
-  const page = result.modules.some((m) => m === "game" || m === "web");
+  const page = result.modules.some((m) => m === "game" || m === "web" || m === "gpu");
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.title = t("page");

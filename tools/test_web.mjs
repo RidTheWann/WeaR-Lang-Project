@@ -399,6 +399,20 @@ pages.close();
 
 if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
   const docs = await serve(join(root, "docs"));
+  await test("playground GPU", async (page) => {
+    // A GPU program needs the page's canvas even without importing web or game.
+    await page.goto(docs.url + "/playground/");
+    await page.locator("#examples").selectOption({ label: "GPU: sunset at sea" });
+    await page.locator("#run").click();
+    const canvas = page.frameLocator("#page-view iframe").locator("#wear-gpu");
+    await canvas.waitFor({ state: "visible", timeout: 10000 });
+    equal(await canvas.evaluate((el) => {
+      const gl = el.getContext("webgl2");
+      return !!gl.getParameter(gl.CURRENT_PROGRAM) && gl.getError() === gl.NO_ERROR;
+    }), true, "sunset shader linked and active");
+    await page.locator("#run").click();
+    equal(await page.locator("#page-view iframe").count(), 0, "stop removes the graphics page");
+  });
   await test("playground", async (page) => {
     await page.goto(docs.url + "/playground/");
     const run = page.locator("#run");

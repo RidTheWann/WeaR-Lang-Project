@@ -41,7 +41,7 @@ const run = (title, code) => {
     fail(title, result.diagnostics.map((d) => `  ${d.line}:${d.col}: ${d.message}`).join("\n"));
     if (!result.ok) return null;
   }
-  if (result.modules.some((m) => m === "game" || m === "web")) return "needs a page\n";
+  if (result.modules.some((m) => m === "game" || m === "web" || m === "gpu")) return "needs a page\n";
   const file = join(dir, "main.mjs");
   writeFileSync(file, result.js);
   const got = spawnSync(process.execPath, [file], { input: "Budi\n30\n", encoding: "utf8", timeout: 20000 });
