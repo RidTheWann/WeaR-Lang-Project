@@ -467,6 +467,8 @@ Brown, Jumps, Lazy, Over, Quick
 33 %
 ```
 
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-pipes "Pipes")
+
 ## 14. Tests
 
 Tests stand beside the code they are for. `wear run` and `wear build` leave them out of the program.
@@ -486,6 +488,8 @@ print(slug("My first page"))
 ```output
 my-first-page
 ```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-tests "Tests beside the code")
 
 `wear test` builds and runs the tests of all files below the current folder, each in a process of its own, on all cores at once:
 

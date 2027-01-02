@@ -513,6 +513,8 @@ MINUM, TUBRUK
 33 %
 ```
 
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-pipa "Pipa")
+
 ## 18. Uji
 
 Uji ditulis di sebelah kode yang diuji. `wear run` dan `wear build` tidak memasukkannya ke dalam program.
@@ -532,6 +534,8 @@ cetak(slug("Halaman Pertama Saya"))
 ```output
 halaman-pertama-saya
 ```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-uji "Uji di sebelah kode")
 
 `wear test` membangun dan menjalankan uji di semua berkas mulai dari folder ini, masing-masing dalam proses sendiri, di semua core sekaligus:
 
