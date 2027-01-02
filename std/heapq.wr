@@ -65,8 +65,14 @@ def heapreplace[T](heap: list[T], item: T) -> T:
     _down(heap, 0)
     return top
 
-def nsmallest(n: int, iterable, key = none): return sorted(iterable, key=key)[:max(n, 0)]
-def nlargest(n: int, iterable, key = none): return sorted(iterable, key=key, reverse=true)[:max(n, 0)]
+# An empty selection must leave iterators untouched.
+def nsmallest(n: int, iterable, key = none):
+    if n <= 0: return []
+    return sorted(iterable, key=key)[:n]
+
+def nlargest(n: int, iterable, key = none):
+    if n <= 0: return []
+    return sorted(iterable, key=key, reverse=true)[:n]
 
 # One sorted sequence out of several, element by element.
 def merge(*, key = none, reverse: bool = false): return iter([0][:0])
