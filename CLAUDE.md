@@ -89,3 +89,40 @@ test "parses demo.py": assert False
 ```
 
 `wear test -v names.wr "parses demo.wr"` berhenti dengan `there is no file parses demo.wr` dan status 2. Menurut aturan filter di spesifikasi, mestinya hanya uji pertama yang dipilih dan statusnya 0. Jika akhiran ini memang khusus nama berkas, dokumentasikan cara memilih uji tersebut tanpa kehilangan pemeriksaan jalur yang salah ketik.
+
+## Poin 3 pada `53f5c0e`
+
+Saya membandingkan 14 program kecil dengan `dff6b2c`, termasuk variabel kelas, pewarisan, 145 variabel global, loop bersarang, generator, dan urutan efek samping. Keluaran serta status keluar semuanya cocok. Ada satu regresi saat mengganti berkas dan beberapa catatan tentang cara mengulang pengukuran.
+
+### Berkas lama hilang jika penggantian gagal
+
+Di Linux, jalankan ini di direktori kosong dengan `wear` dan `strace` di PATH. Opsi `inject` menyimulasikan galat saat mengganti nama berkas tanpa memenuhi disk.
+
+```sh
+printf 'print(2)\n' > check.wr
+cp /usr/bin/true result
+strace -f -e trace=unlink,rename -e inject=rename:error=ENOSPC wear build check.wr -o result
+test -x result
+```
+
+Sesudah `2552d1e`, `unlink("result")` berhasil, lalu `rename` gagal. Kompiler keluar dengan status 1 sebagaimana mestinya, tetapi `test -x result` juga keluar dengan status 1. Seharusnya program lama tetap tersedia bila penggantian gagal. Bahkan saat berhasil, inotify menerima `DELETE app` disusul `MOVED_TO app` saat membangun ulang, sementara sebelumnya hanya ada `MOVED_TO app`.
+
+### Keluaran pengulangan pertama tidak dibandingkan
+
+Dalam direktori sementara, salin `bench/run.py` sebagai `run.py`. Buat `demo/demo.py` berisi `print(2)` dan `demo/demo.js` sebagai berikut.
+
+```js
+const fs = require("fs")
+if (fs.existsSync("second")) {
+    setTimeout(() => console.log(2), 300)
+} else {
+    fs.writeFileSync("second", "")
+    console.log(1)
+}
+```
+
+Jalankan `python3 run.py --langs python,js --runs 2 demo` sekali. Keluaran JS pertama berbeda, tetapi tidak ada tanda `output differs`. Fungsi `run` mengembalikan waktu terpendek dan teks pengulangan terakhir. Harap periksa keluaran setiap pengulangan. Contoh ini menguji alat ukurnya saja. Saya tidak menemukan bukti bahwa hasil tabel yang ada salah.
+
+- Tabel Performance menyebut tujuh pengulangan. Perintah untuk mengulangnya ialah `python3 bench/run.py --runs 7` karena nilai bawaan lima. Python tetap sekali.
+- `bench/dict/dict.wr` memakai `dict[str, int]` dengan kunci teks dan nilai bulat. Label di README menyebut dua jenis kunci.
+- `python3 bench/compile.py --keep hasil` keluar dengan status 2 meski kepala berkas mencantumkan opsi itu. Sesuaikan contoh pemanggilannya.
