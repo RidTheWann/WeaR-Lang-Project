@@ -8,7 +8,7 @@ use crate::ty::*;
 use crate::walk::{walk_expr, walk_stmt, Visit};
 use std::collections::BTreeMap;
 use wear_ir::errors::Errors;
-use wear_ir::uses::{Use, Uses};
+use wear_ir::uses::{methods, Use, Uses};
 use wear_ir::verify::is_subclass;
 use wear_ir::walk::{each_expr, each_stmt, Node};
 use wear_ir::*;
@@ -69,6 +69,7 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Draft, Vec<Di
     let mut vtable: HashMap<(usize, ClassId), FuncId> = HashMap::default();
     let mut key_ops: BTreeMap<TypeId, KeyOps> = BTreeMap::new();
     let mut dels: HashMap<ClassId, FuncId> = HashMap::default();
+    let (mut slots, mut texts) = (ByClass::default(), ByClass::default());
     loop {
         l.drain();
         let before = (l.funcs.len(), l.made.len(), l.slots.len(), l.types.len());
@@ -83,20 +84,20 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Draft, Vec<Di
             if l.c.unused_class(ty) {
                 continue;
             }
-            for s in 0..l.slots.len() {
-                let base = l.slots[s].class;
-                if vtable.contains_key(&(s, c)) || !l.c.is_subtype(ty, base) {
+            let above = l.c.types_above(ty);
+            slots.extend(l.slots[slots.known..].iter().map(|s| l.c.t.zonk(s.class)));
+            for s in slots.of(&above) {
+                if vtable.contains_key(&(s, c)) {
                     continue;
                 }
                 if let Some(f) = l.implementation(s, ty) {
                     vtable.insert((s, c), f);
                 }
             }
-            for (syn, t, _) in l.class_texts.clone() {
-                if l.c.is_subtype(ty, t) {
-                    if let Some(i) = l.op_inst(text_op(syn), ty) {
-                        l.func(i);
-                    }
+            texts.extend(l.class_texts[texts.known..].iter().map(|t| l.c.t.zonk(t.1)));
+            for t in texts.of(&above) {
+                if let Some(i) = l.op_inst(text_op(l.class_texts[t].0), ty) {
+                    l.func(i);
                 }
             }
         }
@@ -128,8 +129,17 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Draft, Vec<Di
     for (t, what, f) in std::mem::take(&mut l.views.made) {
         l.funcs[f.0 as usize].body = l.answer(t, what, f);
     }
+    let (mut below, mut known): (HashMap<Ty, Vec<ClassId>>, usize) = (HashMap::default(), 0);
     for (syn, t, f) in std::mem::take(&mut l.class_texts) {
-        let body = class_text(&mut l, syn, t, f);
+        while let Some(c) = l.made.get(known).copied() {
+            let ty = l.class_ty[c.0 as usize];
+            if !l.c.unused_class(ty) {
+                l.c.types_above(ty).into_iter().for_each(|t| below.entry(t).or_default().push(c));
+            }
+            known += 1;
+        }
+        let t = l.c.t.zonk(t);
+        let body = class_text(&mut l, syn, t, below.get(&t).map_or(&[], |c| &c[..]), f);
         l.funcs[f.0 as usize].body = body;
     }
     if !l.diags.is_empty() {
@@ -241,19 +251,40 @@ fn text_op(s: Syn) -> Op {
     if s == Syn::Str { Op::Str } else { Op::Repr }
 }
 
-/// `str(x)` of an object: the most derived class with an own text method decides.
-fn class_text(l: &mut Lower, syn: Syn, t: Ty, f: FuncId) -> Block {
+/// The places of a table that grows, by the class that they are for.
+#[derive(Default)]
+struct ByClass {
+    known: usize,
+    places: HashMap<Ty, Vec<usize>>,
+}
+
+impl ByClass {
+    /// `new`: the classes of the places after those that are known.
+    fn extend(&mut self, new: impl Iterator<Item = Ty>) {
+        for class in new {
+            self.places.entry(class).or_default().push(self.known);
+            self.known += 1;
+        }
+    }
+
+    /// The places for these classes, in order.
+    fn of(&self, classes: &[Ty]) -> Vec<usize> {
+        let mut all: Vec<usize> = classes.iter().filter_map(|c| self.places.get(c)).flatten().copied().collect();
+        all.sort_unstable();
+        all
+    }
+}
+
+/// `str(x)` of an object: the most derived class with an own text method decides. `below`: the classes with objects that
+/// are `t` or below it.
+fn class_text(l: &mut Lower, syn: Syn, t: Ty, below: &[ClassId], f: FuncId) -> Block {
     let op = text_op(syn);
     let ty = l.ty(t);
     let span = l.funcs[f.0 as usize].span;
     let a = ex(ExprKind::Local(LocalId(0)), ty, span);
     let mut found: Vec<(usize, ClassId, crate::tir::InstId)> = vec![];
-    for c in l.made.clone() {
-        let sub = l.class_ty[c.0 as usize];
-        if !l.c.is_subtype(sub, t) || l.c.unused_class(sub) {
-            continue;
-        }
-        if let Some(i) = l.op_inst(op, sub) {
+    for &c in below {
+        if let Some(i) = l.op_inst(op, l.class_ty[c.0 as usize]) {
             let mut depth = 0;
             let mut at = l.classes[c.0 as usize].base;
             while let Some(b) = at {
@@ -307,6 +338,7 @@ fn text_call(l: &mut Lower, i: crate::tir::InstId, x: Expr, span: Span) -> Expr 
 fn direct_calls(p: &mut Program, uses: &mut Uses, defaults: &[FuncId]) {
     struct Direct<'a> {
         p: &'a Program,
+        methods: &'a [Vec<(ClassId, FuncId)>],
         defaults: &'a [FuncId],
     }
     impl Visit for Direct<'_> {
@@ -315,15 +347,11 @@ fn direct_calls(p: &mut Program, uses: &mut Uses, defaults: &[FuncId]) {
             let ExprKind::CallVirtual(slot, args) = &mut e.kind else { return };
             let Type::Class(class) = *self.p.types.get(args[0].ty) else { return };
             let mut found: Option<FuncId> = None;
-            for (i, c) in self.p.classes.iter().enumerate() {
-                let Some(f) = c.vtable[slot.0 as usize] else { continue };
-                if !is_subclass(self.p, ClassId(i as u32), class) {
-                    continue;
-                }
-                if found.is_some_and(|g| g != f) {
+            for (_, f) in self.methods[slot.0 as usize].iter().filter(|(c, _)| is_subclass(self.p, *c, class)) {
+                if found.is_some_and(|g| g != *f) {
                     return;
                 }
-                found = Some(f);
+                found = Some(*f);
             }
             // Without any object the call never happens, but it still needs a target.
             let f = found.unwrap_or(self.defaults[slot.0 as usize]);
@@ -346,10 +374,11 @@ fn direct_calls(p: &mut Program, uses: &mut Uses, defaults: &[FuncId]) {
             }
         }
     }
+    let methods = methods(p);
     for f in 0..p.funcs.len() {
         if uses.of(f).iter().any(|u| matches!(u, Use::Virtual(_))) {
             let mut body = std::mem::take(&mut p.funcs[f].body);
-            Direct { p, defaults }.block(&mut body);
+            Direct { p, methods: &methods, defaults }.block(&mut body);
             p.funcs[f].body = body;
             uses.update(p, f);
         }
@@ -608,22 +637,21 @@ fn checked_globals(p: &mut Program, uses: &Uses) {
     let mut values: HashSet<FuncId> = values.collect();
     values.extend(p.funcs.iter().enumerate().filter(|(_, f)| f.export.is_some()).map(|(i, _)| FuncId(i as u32)));
     // Functions the runtime may call at any time. Objects may be released, which runs `__del__`.
-    let hidden: Vec<FuncId> = p.classes.iter().filter_map(|c| c.del).chain(p.key_ops.values().flat_map(|k| [k.hash, k.eq])).collect();
+    let mut todo: Vec<FuncId> = p.classes.iter().filter_map(|c| c.del).chain(p.key_ops.values().flat_map(|k| [k.hash, k.eq])).collect();
+    let mut methods = methods(p);
     let mut reached: HashSet<FuncId> = HashSet::default();
     let mut early: HashSet<GlobalId> = HashSet::default();
     let mut safe: HashSet<GlobalId> = HashSet::default();
     let mut reach = |start: &[Use], safe: &HashSet<GlobalId>, early: &mut HashSet<GlobalId>| {
-        let mut todo: Vec<FuncId> = hidden.clone();
-        let add = |found: &[Use], todo: &mut Vec<FuncId>| {
+        // What was reached once says nothing new later.
+        let mut add = |found: &[Use], todo: &mut Vec<FuncId>| {
             for u in found {
                 match u {
                     Use::Call(f) => todo.push(*f),
-                    Use::Virtual(s) => todo.extend(p.classes.iter().filter_map(|c| c.vtable[s.0 as usize])),
+                    Use::Virtual(s) => todo.extend(std::mem::take(&mut methods[s.0 as usize]).into_iter().map(|m| m.1)),
+                    Use::Closure | Use::Extern(_) => todo.extend(values.drain()),
                     _ => {}
                 }
-            }
-            if found.iter().any(|u| matches!(u, Use::Closure | Use::Extern(_))) {
-                todo.extend(&values);
             }
         };
         let globals = |found: &[Use]| -> Vec<GlobalId> { found.iter().filter_map(|u| if let Use::Global(g) = u { Some(*g) } else { None }).collect() };

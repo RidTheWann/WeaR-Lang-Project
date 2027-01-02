@@ -7,7 +7,7 @@
 
 use crate::draft::Draft;
 use crate::walk::{walk_expr, Visit};
-use wear_ir::uses::{Use, Uses};
+use wear_ir::uses::{methods, Use, Uses};
 use wear_ir::*;
 use wear_syntax::source::{FileId, SourceMap, Span};
 
@@ -19,9 +19,7 @@ pub fn sites(d: &mut Draft, map: &SourceMap) {
     let Draft { program: p, uses, .. } = d;
     let std: Vec<bool> = p.funcs.iter().map(|f| is_std(map, f.span.file)).collect();
     let fails = failing(p, uses, &std);
-    let virtuals: Vec<bool> = (0..p.slots.len())
-        .map(|s| p.classes.iter().any(|c| c.vtable[s].is_some_and(|f| std[f.0 as usize] && fails[f.0 as usize])))
-        .collect();
+    let virtuals: Vec<bool> = methods(p).iter().map(|ms| ms.iter().any(|(_, f)| std[f.0 as usize] && fails[f.0 as usize])).collect();
     let inout: Vec<bool> = p.funcs.iter().map(|f| f.self_inout).collect();
     let risky = |u: &Use| match u {
         Use::Call(f) => fails[f.0 as usize],

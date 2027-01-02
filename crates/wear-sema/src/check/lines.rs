@@ -23,6 +23,19 @@ impl<'a> Checker<'a> {
         self.t.mk(TyK::Nom(l.of, args[..own].to_vec().into()))
     }
 
+    /// Everything that the class is a subtype of: itself, the classes above it, and those that links among them stand for.
+    pub fn types_above(&mut self, class: Ty) -> Vec<Ty> {
+        let mut all = vec![];
+        let mut at = Some(class);
+        while let Some(c) = at {
+            let c = self.t.zonk(c);
+            all.push(c);
+            all.extend(Some(self.real_type(c)).filter(|real| *real != c));
+            at = self.base_type(c);
+        }
+        all
+    }
+
     /// The type that `d`, or the link that stands for it, has in the line of `class`.
     pub fn in_line(&mut self, class: Ty, d: DeclId) -> Option<Ty> {
         let mut at = class;

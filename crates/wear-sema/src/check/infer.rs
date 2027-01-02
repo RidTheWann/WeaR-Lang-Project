@@ -1527,6 +1527,9 @@ impl<'a> Checker<'a> {
         // Registered before looking inside, so that recursive types end.
         if !known {
             self.ops.insert((op, ty), None);
+            if matches!(op, Op::Str | Op::Repr) && self.is_class(ty) {
+                self.text_places.add(self.op_log.len(), self.d_of(ty));
+            }
             self.op_log.push((op, ty));
         }
         // Something inside the type cannot do it, which was reported already.
@@ -1684,7 +1687,7 @@ impl<'a> Checker<'a> {
         if !matches!(op, Op::Str | Op::Repr) {
             return;
         }
-        for c in self.constructed.clone() {
+        for c in self.made_below(ty) {
             if self.t.shallow(c) != self.t.shallow(ty) && self.is_subtype(c, ty) {
                 self.need(op, c, span);
             }
@@ -1692,6 +1695,9 @@ impl<'a> Checker<'a> {
     }
 
     pub fn is_subtype(&mut self, sub: Ty, base: Ty) -> bool {
+        if self.is_unrelated(sub, base) {
+            return false;
+        }
         let base = self.t.zonk(base);
         let mut at = Some(self.t.zonk(sub));
         while let Some(c) = at {

@@ -7,7 +7,7 @@
 
 use crate::hir::*;
 use crate::types::{ClassId, Type, TypeId};
-use crate::uses::{Use, Uses};
+use crate::uses::{methods, Use, Uses};
 use crate::verify::is_subclass;
 use crate::walk::{self, Node};
 use std::cell::RefCell;
@@ -121,6 +121,8 @@ pub struct Errors<'a> {
     classes: Vec<ClassId>,
     /// The bit of every class of the program, 0 for those that are no errors.
     bits: Vec<Set>,
+    /// The same with the bits of all classes below it.
+    below: Vec<Set>,
     /// Errors that the program makes.
     made: Set,
     /// What the functions return, as far as somebody asked.
@@ -143,7 +145,12 @@ impl<'a> Errors<'a> {
     pub fn new(p: &'a Program, uses: &Uses) -> Self {
         let classes: Vec<ClassId> = (0..p.classes.len()).map(|c| ClassId(c as u32)).filter(|c| is_subclass(p, *c, p.error_class)).collect();
         let mut bits = vec![0; p.classes.len()];
-        classes.iter().enumerate().for_each(|(i, c)| bits[c.0 as usize] = 1 << i.min(REST));
+        let mut below = bits.clone();
+        for (i, c) in classes.iter().enumerate() {
+            let bit = 1 << i.min(REST);
+            bits[c.0 as usize] = bit;
+            std::iter::successors(Some(*c), |c| p.classes[c.0 as usize].base).for_each(|c| below[c.0 as usize] |= bit);
+        }
         let mut made = 0;
         let mut values: HashSet<FuncId> = HashSet::default();
         // The functions that can raise something.
@@ -166,7 +173,7 @@ impl<'a> Errors<'a> {
                 busy.push((f, Way::Calls));
             }
         }
-        let mut e = Errors { p, classes, bits, made, results: RefCell::default(), funcs: vec![0; p.funcs.len()], slots: vec![0; p.slots.len()], closures: 0 };
+        let mut e = Errors { p, classes, bits, below, made, results: RefCell::default(), funcs: vec![0; p.funcs.len()], slots: vec![0; p.slots.len()], closures: 0 };
         let mut w = e.walk();
         for (f, way) in &mut busy {
             if let Way::Steps { steps, raises } = way {
@@ -187,6 +194,7 @@ impl<'a> Errors<'a> {
             end = *first;
         }
         raised.reverse();
+        let methods = methods(p);
         // From the last function to the first, as most of them stand in front of those that they call.
         loop {
             let (mut done, mut held) = (true, vec![]);
@@ -202,8 +210,8 @@ impl<'a> Errors<'a> {
             if done {
                 return e;
             }
-            for (s, slot) in e.slots.iter_mut().enumerate() {
-                *slot = p.classes.iter().filter_map(|c| c.vtable[s]).fold(0, |all, f| all | e.funcs[f.0 as usize]);
+            for (slot, methods) in e.slots.iter_mut().zip(&methods) {
+                *slot = methods.iter().fold(0, |all, (_, f)| all | e.funcs[f.0 as usize]);
             }
             e.closures = values.iter().fold(0, |all, f| all | e.funcs[f.0 as usize]);
         }
@@ -231,8 +239,7 @@ impl<'a> Errors<'a> {
 
     /// The class and everything below it.
     pub fn raised(&self, c: ClassId) -> Set {
-        let below = self.classes.iter().enumerate().filter(|(_, x)| is_subclass(self.p, **x, c));
-        below.fold(0, |all, (i, _)| all | 1 << i.min(REST))
+        self.below[c.0 as usize]
     }
 
     /// What `except c` takes for sure.

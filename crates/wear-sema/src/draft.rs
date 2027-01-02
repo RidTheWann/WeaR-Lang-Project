@@ -4,7 +4,7 @@
 //! numbered anew several times.
 
 use crate::walk::{walk_expr, Visit};
-use wear_ir::uses::{Use, Uses};
+use wear_ir::uses::{methods, Use, Uses};
 use wear_ir::*;
 
 /// A program that can still have things without a use.
@@ -91,6 +91,7 @@ impl Live {
 
 struct Reach<'a> {
     p: &'a Program,
+    methods: Vec<Vec<(ClassId, FuncId)>>,
     live: Live,
     todo: Vec<FuncId>,
 }
@@ -104,7 +105,7 @@ impl<'a> Reach<'a> {
             externs: vec![false; p.externs.len()],
             made: vec![false; p.classes.len()],
         };
-        let mut r = Reach { p, live, todo: vec![] };
+        let mut r = Reach { p, methods: methods(p), live, todo: vec![] };
         r.func(p.main);
         p.uncaught.into_iter().for_each(|f| r.func(f));
         for (i, f) in p.funcs.iter().enumerate() {
@@ -141,8 +142,8 @@ impl<'a> Reach<'a> {
         if std::mem::replace(&mut self.live.slots[s.0 as usize], true) {
             return;
         }
-        for (i, c) in self.p.classes.iter().enumerate() {
-            if let (true, Some(f)) = (self.live.made[i], c.vtable[s.0 as usize]) {
+        for (c, f) in std::mem::take(&mut self.methods[s.0 as usize]) {
+            if self.live.made[c.0 as usize] {
                 self.func(f);
             }
         }

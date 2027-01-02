@@ -37,6 +37,7 @@ mod infer;
 mod iter;
 mod lambdas;
 mod lines;
+mod made;
 pub use lambdas::origin_of;
 mod late;
 mod lazy;
@@ -587,8 +588,11 @@ pub struct Checker<'a> {
     /// What written types mean, by the places of their trees, if they always mean the same.
     written: HashMap<*const ast::TypeExpr, Ty>,
     /// Classes of which objects are created.
-    pub constructed: Vec<Ty>,
+    pub constructed: made::Made,
     pub virt: Vec<VirtReq>,
+    virt_known: HashSet<(InstId, Ty)>,
+    /// By the class in the request.
+    virt_places: made::Places,
     /// Operations on types that were not known yet. Only `drain` takes some out, when no function is being checked.
     needs: Vec<(Op, Ty, Span)>,
     /// Type-directed operations that are possible, with the method that implements them (if any).
@@ -600,6 +604,8 @@ pub struct Checker<'a> {
     /// Literals of sets and dicts whose type is known from elsewhere: a mistake in it may have been reported there.
     told_keys: HashSet<Span>,
     op_log: Vec<(Op, Ty)>,
+    /// Texts of classes in it.
+    text_places: made::Places,
     promo_cache: HashMap<Rc<InstKey>, Promos>,
     pub global_promos: HashSet<Span>,
     /// Where a variable gets `d.keys()`: `&` and the like take it as a set.
@@ -679,6 +685,8 @@ pub struct Checker<'a> {
     /// Annotations `dict[K, V]` that get a `defaultdict`, see `default_dicts.rs`.
     defaults_at: Vec<Span>,
     default_dict: Option<DeclId>,
+    /// Classes of the program directly below `BaseException`.
+    own_exits: Vec<DeclId>,
     other_keys: Vec<crate::ways::Key>,
     /// Places where such a copy would make a difference. `share_placed`: they can be shared without errors.
     pub placed: HashSet<Span>,
@@ -873,6 +881,8 @@ impl<'a> Checker<'a> {
         t.decl_names = d.types.iter().map(|x| x.name.clone()).collect();
         let noms = d.types.iter().map(|_| vec![]).collect();
         let default_dict = default_dicts::class_of(loaded, &d);
+        let is_exit = |t: &TypeDecl| !loaded.mods[t.module.0 as usize].is_std && t.generics.is_empty() && t.base.is_some_and(stmts::is_base_exception);
+        let own_exits = (0..).map(DeclId).zip(&d.types).filter(|(_, t)| is_exit(t)).map(|(d, _)| d).collect();
         Checker {
             d,
             loaded,
@@ -890,14 +900,17 @@ impl<'a> Checker<'a> {
             nom_log: vec![],
             lowered: (0, Span::default()),
             written: HashMap::default(),
-            constructed: vec![],
+            constructed: made::Made::default(),
             virt: vec![],
+            virt_known: HashSet::default(),
+            virt_places: made::Places::default(),
             needs: vec![],
             texts: None,
             ops: HashMap::default(),
             failed_ops: HashSet::default(),
             told_keys: HashSet::default(),
             op_log: vec![],
+            text_places: made::Places::default(),
             promo_cache: HashMap::default(),
             global_promos: HashSet::default(),
             view_vars: HashMap::default(),
@@ -944,6 +957,7 @@ impl<'a> Checker<'a> {
             empties: vec![],
             defaults_at: vec![],
             default_dict,
+            own_exits,
             other_keys: vec![],
             placed: HashSet::default(),
             share_placed: true,
@@ -1137,12 +1151,16 @@ impl<'a> Checker<'a> {
         self.lambdas.truncate(s.lambdas);
         self.pending = s.pending.clone();
         self.constructed.truncate(s.constructed);
-        self.virt.truncate(s.virt);
+        for v in self.virt.drain(s.virt..) {
+            self.virt_known.remove(&(v.inst, v.class));
+        }
+        self.virt_places.truncate(s.virt);
         self.needs.truncate(s.needs);
         for k in self.op_log.drain(s.op_log..) {
             self.ops.remove(&k);
             self.failed_ops.remove(&k);
         }
+        self.text_places.truncate(s.op_log);
         for d in self.nom_log.drain(s.nom_log..) {
             self.noms[d.0 as usize].pop();
         }

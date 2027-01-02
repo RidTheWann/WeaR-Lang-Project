@@ -814,10 +814,11 @@ impl<'a> Checker<'a> {
             return;
         }
         let class = self.t.zonk(class);
-        if self.virt.iter().any(|v| v.inst == inst && v.class == class) {
+        if !self.virt_known.insert((inst, class)) {
             return;
         }
         let req = VirtReq { class, method: method.into(), inst };
+        self.virt_places.add(self.virt.len(), Some(d).filter(|_| self.t.is_plain(class)));
         self.virt.push(req.clone());
         // Annotated overrides tell the return type even before an object exists.
         let ret = self.insts[inst.ix()].ret;
@@ -826,7 +827,7 @@ impl<'a> Checker<'a> {
                 self.t.unify(ret, t);
             }
         }
-        for c in self.constructed.clone() {
+        for c in self.made_below(class) {
             self.match_virtual(&req, c);
         }
     }
@@ -930,18 +931,11 @@ impl<'a> Checker<'a> {
     /// Objects of this class exist, so its overrides can be reached.
     pub fn mark_constructed(&mut self, class: Ty, at: Span) {
         let class = self.settle(class);
-        if self.constructed.contains(&class) {
+        if self.constructed.contains(class, &mut self.t) {
             return;
         }
-        let decl = |s: &Self, t: Ty| if let TyK::Nom(d, _) = s.t.kind_ref(t) { Some(*d) } else { None };
-        let of = decl(self, class);
-        for i in 0..self.constructed.len() {
-            let c = self.constructed[i];
-            if decl(self, c) == of && self.t.zonk(c) == class {
-                return;
-            }
-        }
-        self.constructed.push(class);
+        let (of, line) = (self.d_of(class), self.line_of(class));
+        self.constructed.push(class, line.as_deref(), &self.t);
         if of.is_some_and(|d| self.unmade.remove(&d)) {
             // Tests may have relied on it.
             self.start_again = true;
@@ -949,25 +943,75 @@ impl<'a> Checker<'a> {
         if let Some(d) = of.filter(|d| self.left_out.remove(d)) {
             self.start_again |= self.made_before.insert(d);
         }
-        let mut i = 0;
-        while i < self.virt.len() {
-            let req = self.virt[i].clone();
-            self.match_virtual(&req, class);
-            i += 1;
+        let meets = |places: &made::Places| line.as_ref().map_or_else(|| places.all(), |l| places.find(l));
+        let (mut requests, mut known) = (meets(&self.virt_places), self.virt.len());
+        while !requests.is_empty() {
+            for i in requests {
+                let req = self.virt[i].clone();
+                self.match_virtual(&req, class);
+            }
+            // Those that came meanwhile.
+            requests = (known..self.virt.len()).collect();
+            known = self.virt.len();
         }
-        let ops: Vec<(Op, Ty)> = self.op_log.iter().copied().filter(|o| matches!(o.0, Op::Str | Op::Repr)).collect();
-        for (op, base) in ops {
-            if base != class && self.is_class(base) && self.is_subtype(class, base) {
+        let texts: Vec<(Op, Ty)> = meets(&self.text_places).into_iter().map(|i| self.op_log[i]).collect();
+        for (op, base) in texts {
+            if base != class && self.is_subtype(class, base) {
                 self.need(op, class, at);
             }
         }
         self.need(Op::Del, class, at);
     }
 
+    /// The declarations of everything that the class is a subtype of. None where type arguments are in play: then only
+    /// `is_subtype` knows it, which looks at the types.
+    pub(super) fn line_of(&self, class: Ty) -> Option<Vec<DeclId>> {
+        let &TyK::Nom(first, _) = self.t.kind_ref(class) else { return None };
+        let (mut line, mut at) = (vec![], first);
+        loop {
+            line.push(at);
+            line.extend(Some(self.d.real(at)).filter(|real| *real != at));
+            let t = self.d.ty(at);
+            match t.base_decl {
+                Some(next) if t.generics.is_empty() => at = next,
+                Some(_) => return None,
+                None => break,
+            }
+        }
+        let known = at == first || !self.noms[first.0 as usize].is_empty();
+        (known && self.t.is_plain(class)).then_some(line)
+    }
+
     /// The program has nowhere made an object of this class.
     pub fn unused_class(&mut self, class: Ty) -> bool {
         let class = self.t.zonk(class);
-        !(0..self.constructed.len()).any(|i| self.t.zonk(self.constructed[i]) == class)
+        !self.constructed.contains(class, &mut self.t)
+    }
+
+    /// The declarations alone tell that `sub` is no subtype of `base`, as for nearly all pairs of classes in a program.
+    /// Where type arguments are in play, `is_subtype` has to look at the types.
+    pub(super) fn is_unrelated(&self, sub: Ty, base: Ty) -> bool {
+        let (TyK::Nom(first, _), TyK::Nom(b, _)) = (self.t.kind_ref(sub), self.t.kind_ref(base)) else { return false };
+        let mut at = *first;
+        loop {
+            if at == *b || self.d.real(at) == *b {
+                return false;
+            }
+            let t = self.d.ty(at);
+            match t.base_decl {
+                Some(next) if t.generics.is_empty() => at = next,
+                Some(_) => return false,
+                None => return self.t.is_plain(base) && (at == *first || !self.noms[first.0 as usize].is_empty()),
+            }
+        }
+    }
+
+    /// The classes with objects that may be below this one.
+    pub(super) fn made_below(&self, base: Ty) -> Vec<Ty> {
+        match self.d_of(base).filter(|_| self.t.is_plain(base)) {
+            Some(d) => self.constructed.below(d),
+            None => self.constructed.all().to_vec(),
+        }
     }
 
     /// Static checks of overriding methods.

@@ -76,6 +76,7 @@ pub struct Lower<'c, 'a> {
     pub class_ty: Vec<Ty>,
     /// Classes of which objects are created.
     pub made: Vec<ClassId>,
+    is_made: HashSet<ClassId>,
     /// The same as types of the checker; all of them are known before anything is translated.
     constructed: HashSet<Ty>,
     pub glob_ids: HashMap<GlobId, GlobalId>,
@@ -254,7 +255,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let changes = uses::self_changes(c, &lams);
         let raising = raising::analyse(c, &lams, &canon);
         let views = Views::new(&c.d);
-        let constructed = c.constructed.iter().map(|t| c.t.zonk(*t)).collect();
+        let constructed = c.constructed.all().iter().map(|t| c.t.zonk(*t)).collect();
         Lower {
             c,
             types: TypeTable::new(),
@@ -267,6 +268,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             slots: vec![],
             class_ty: vec![],
             made: vec![],
+            is_made: HashSet::default(),
             constructed,
             glob_ids: HashMap::default(),
             synth: HashMap::default(),
@@ -402,6 +404,13 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn fields(&mut self, t: Ty) -> Vec<Field> {
         let fields = self.c.fields(t);
         fields.into_iter().map(|(n, t)| Field { name: n.to_string(), ty: self.ty(t) }).collect()
+    }
+
+    /// The program makes objects of the class.
+    fn makes(&mut self, c: ClassId) {
+        if self.is_made.insert(c) {
+            self.made.push(c);
+        }
     }
 
     pub fn class(&mut self, t: Ty) -> ClassId {
@@ -548,9 +557,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             if self.c.is_class(class) {
                 let class = self.c.t.zonk(class);
                 let c = self.class(class);
-                if !self.made.contains(&c) {
-                    self.made.push(c);
-                }
+                self.makes(c);
             }
         }
         self.queue.push_back((i, f));
@@ -1475,9 +1482,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     return self.with(vec![st(StmtKind::Expr(stop), span)], ex(value, ty, span));
                 }
                 let c = self.class(class);
-                if !self.made.contains(&c) {
-                    self.made.push(c);
-                }
+                self.makes(c);
                 let class = self.types.intern(Type::Class(c));
                 return self.upcast(ex(ExprKind::New(c), class, span), ty);
             }

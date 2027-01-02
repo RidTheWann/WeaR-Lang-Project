@@ -87,6 +87,18 @@ impl Uses {
     }
 }
 
+/// The methods in every slot and the classes that have them, class by class. The tables of the classes have a place for
+/// every slot, so to go through all of them for one slot is a lot of work in a program with many classes.
+pub fn methods(p: &Program) -> Vec<Vec<(ClassId, FuncId)>> {
+    let mut all = vec![vec![]; p.slots.len()];
+    for (i, c) in p.classes.iter().enumerate() {
+        for (methods, f) in all.iter_mut().zip(&c.vtable) {
+            methods.extend(f.map(|f| (ClassId(i as u32), f)));
+        }
+    }
+    all
+}
+
 struct Walk<'a> {
     p: &'a Program,
     out: Vec<Use>,

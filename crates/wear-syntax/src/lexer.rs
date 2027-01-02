@@ -401,8 +401,8 @@ impl<'a> Lexer<'a> {
     /// `x = 5 // apples` divides by `apples`. If that name stands nowhere else it was meant as a comment.
     fn lonely_names(&mut self) {
         for (at, name) in std::mem::take(&mut self.lonely) {
-            let uses = self.tokens.iter().filter(|t| matches!(&t.kind, Tok::Word { text, .. } if *text == name)).count();
-            if uses <= 1 {
+            let place = self.seen.place(&name, of_bytes(name.as_bytes()));
+            if self.seen.slots[place].is_none_or(|w| w.times <= 1) {
                 let d = Diag::warning(self.span(at, at + 2), "`//` divides here, as in Python", "`//` di sini berarti pembagian, seperti di Python")
                     .help("write comments with `#`", "tulis komentar dengan `#`");
                 self.diags.push(d);

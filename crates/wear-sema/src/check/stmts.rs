@@ -61,7 +61,7 @@ fn takes_all(h: &Handler) -> bool {
     h.types.is_empty() || h.types.iter().any(is_base_exception)
 }
 
-fn is_base_exception(t: &ast::TypeExpr) -> bool {
+pub(super) fn is_base_exception(t: &ast::TypeExpr) -> bool {
     matches!(&t.kind, ast::TypeExprKind::Name { path, .. } if path.last().is_some_and(|n| &*n.name == "BaseException"))
 }
 
@@ -2219,11 +2219,7 @@ impl<'a> Checker<'a> {
             names.push("GeneratorExit");
         }
         let known = names.iter().filter_map(|n| self.d.scopes[0].get(*n).and_then(|e| e.ty));
-        let own = (0..self.d.types.len() as u32).map(DeclId).filter(|d| {
-            let t = self.d.ty(*d);
-            !self.is_std_mod(t.module) && t.generics.is_empty() && t.base.is_some_and(is_base_exception)
-        });
-        known.chain(own).collect::<Vec<_>>().into_iter().map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
+        known.chain(self.own_exits.iter().copied()).map(|c| self.t.mk(TyK::Nom(c, Rc::from([])))).collect()
     }
 
     fn raise_stmt(&mut self, e: Option<&'a Expr>, cause: Option<&'a Expr>, span: Span) -> TBlock {
