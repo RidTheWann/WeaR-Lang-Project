@@ -5,6 +5,7 @@
 use crate::scan::{self, Name};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::source::Span;
 
 /// `map(f, *rows)` takes as many lists as `rows` has: `[f(*c) for c in zip(*rows)]`.
@@ -37,7 +38,7 @@ pub fn block(b: &mut Block) {
 }
 
 fn has_star(f: &FuncDef) -> bool {
-    f.params.iter().any(|p| p.star) || f.body.iter().any(inner)
+    f.params.iter().any(|p| p.star) || f.body.marks().own.has(Mark::FUNC) && f.body.iter().any(inner)
 }
 
 fn inner(s: &Stmt) -> bool {

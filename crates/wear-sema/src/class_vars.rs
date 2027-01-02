@@ -20,6 +20,7 @@ use crate::scan::{self, Name};
 use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::{Mark, Marks};
 use wear_syntax::source::Span;
 
 /// Behind the name of a variable: an assignment has made it the own one of this class.
@@ -40,8 +41,12 @@ pub fn of_type(e: &Expr) -> Option<(&Expr, &Ident)> {
 }
 
 pub fn run(l: &mut Loaded) {
-    new_attrs(l);
-    let attrs = ClassAttrs::collect(l);
+    // All of this is about code that gives a value to an attribute of something else than `self`.
+    let sets_any = l.mods.iter().any(|m| !m.is_std && Marks::of(&m.ast.body).has(Mark::ATTR_SET));
+    if !sets_any && l.class_sets.is_empty() {
+        return;
+    }
+    let attrs = new_attrs(l).unwrap_or_else(|| ClassAttrs::collect(l));
     if !attrs.has_any() {
         return;
     }
@@ -51,7 +56,9 @@ pub fn run(l: &mut Loaded) {
         setters.block(&mut m.ast.body);
     }
     let made = setters.made;
-    if !made.is_empty() {
+    if made.is_empty() {
+        followers(l, attrs);
+    } else {
         for s in l.mods.iter_mut().filter(|m| !m.is_std).flat_map(|m| &mut m.ast.body) {
             let StmtKind::Class(c) = &mut s.kind else { continue };
             let own = made.iter().filter(|(attr, _)| attrs.is_first(&c.name.name, attr)).map(|m| m.1.clone());
@@ -60,12 +67,13 @@ pub fn run(l: &mut Loaded) {
                 Rc::make_mut(c).methods.extend(own);
             }
         }
+        followers(l, ClassAttrs::collect(l));
     }
-    followers(l);
 }
 
-/// The class gets an attribute that its body does not have: it is none before.
-fn new_attrs(l: &mut Loaded) {
+/// The class gets an attribute that its body does not have: it is none before. Gives back what is known about the
+/// attributes if nothing has changed.
+fn new_attrs(l: &mut Loaded) -> Option<ClassAttrs> {
     let attrs = ClassAttrs::collect(l);
     let mut new = attrs.undeclared();
     // `hasattr(cls, "_one")` asks for the value from now on. Another class may not have the attribute at all.
@@ -76,7 +84,7 @@ fn new_attrs(l: &mut Loaded) {
         new.extend(v[1..].iter().map(|c| (c.clone(), v[0].clone())));
     }
     if new.is_empty() {
-        return;
+        return Some(attrs);
     }
     new.sort();
     new.dedup();
@@ -103,7 +111,7 @@ fn new_attrs(l: &mut Loaded) {
         }
     }
     if tests.is_empty() {
-        return;
+        return None;
     }
     let mut ask = |e: &mut Expr| {
         let ExprKind::Call { args, .. } = &e.kind else { return };
@@ -116,11 +124,11 @@ fn new_attrs(l: &mut Loaded) {
     for m in l.mods.iter_mut().filter(|m| !m.is_std) {
         crate::decorate::rewrite_all(&mut m.ast.body, &mut ask);
     }
+    None
 }
 
 /// Classes whose variable is the one of the class above until it is set.
-fn followers(l: &mut Loaded) {
-    let mut attrs = ClassAttrs::collect(l);
+fn followers(l: &mut Loaded, mut attrs: ClassAttrs) {
     let mut names: Vec<Name> = attrs.assigned_names().into_iter().collect();
     names.sort();
     if names.is_empty() {

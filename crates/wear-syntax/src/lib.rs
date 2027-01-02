@@ -9,6 +9,7 @@ pub mod dialect;
 pub mod fmt;
 pub mod lexer;
 pub mod map;
+pub mod marks;
 pub mod name;
 pub mod pack;
 pub mod parser;

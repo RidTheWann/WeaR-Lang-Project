@@ -5,7 +5,7 @@
 
 use crate::class_vars::{of_type, SET};
 use crate::modules::Loaded;
-use crate::scan::{child_blocks, each_child, mentions, pattern_names, stmt_exprs, sure_fields, target_names, Name};
+use crate::scan::{child_blocks, children, each_target, mentions, pattern_names, stmt_exprs, sure_fields, Name};
 use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
@@ -46,6 +46,8 @@ pub struct ClassAttrs {
     by_self: HashSet<(Name, Name)>,
     /// `dog = Dog()`: the class, unless the program uses the name for something else too.
     vars: HashMap<Name, Option<Name>>,
+    /// `dog.count = 1`: who has the attribute turns out when all variables are known.
+    open: Vec<(Name, Name)>,
     /// `items = []`, `table = {}` without a type
     places: HashSet<(Name, Name)>,
     /// `cls.title = name`, where `cls` is a class that is a value
@@ -59,10 +61,11 @@ pub struct ClassAttrs {
 /// `log = []` where a subclass has another `log`, or some method gives its object a list of its own: every
 /// object starts with the list of its class, which the class keeps.
 pub fn keep_places(l: &mut Loaded) {
-    let attrs = ClassAttrs::collect(l);
+    let mut attrs = ClassAttrs::of_classes(l);
     if attrs.places.is_empty() {
         return;
     }
+    attrs.uses(l);
     for m in l.mods.iter_mut().filter(|m| !m.is_std) {
         for s in &mut m.ast.body {
             let StmtKind::Class(c) = &mut s.kind else { continue };
@@ -78,11 +81,31 @@ pub fn keep_places(l: &mut Loaded) {
     }
 }
 
+/// Where a piece of code stands.
+#[derive(Clone, Copy, Default)]
+struct Around {
+    /// The class around it, and its name there.
+    class: Option<Name>,
+    cls: Option<Name>,
+    /// What gets a value here may be an object of a class.
+    vars: bool,
+}
+
+fn user(l: &Loaded) -> impl Iterator<Item = &Stmt> {
+    l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body)
+}
+
 impl ClassAttrs {
     pub fn collect(l: &Loaded) -> Self {
+        let mut c = ClassAttrs::of_classes(l);
+        c.uses(l);
+        c
+    }
+
+    /// Only what the bodies of the classes say.
+    fn of_classes(l: &Loaded) -> Self {
         let mut c = ClassAttrs { sets: l.class_sets.clone(), ..ClassAttrs::default() };
-        let user = || l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body);
-        for s in user() {
+        for s in user(l) {
             if let StmtKind::Class(d) = &s.kind {
                 let last = |b: &TypeExpr| match &b.kind {
                     TypeExprKind::Name { path, .. } => path.last().map(|p| p.name.clone()),
@@ -98,16 +121,23 @@ impl ClassAttrs {
                 c.places.extend(places.map(|f| (d.name.name.clone(), f.name.name.clone())));
             }
         }
-        if c.bases.is_empty() {
-            return c;
-        }
-        for s in user() {
-            c.names(s);
-        }
-        for s in user() {
-            c.stmt(s, None, None);
-        }
         c
+    }
+
+    /// What the rest of the program does with the attributes.
+    fn uses(&mut self, l: &Loaded) {
+        if self.bases.is_empty() {
+            return;
+        }
+        for s in user(l) {
+            self.stmt(s, Around { vars: true, ..Around::default() });
+        }
+        for (obj, attr) in std::mem::take(&mut self.open) {
+            match self.vars.get(&obj) {
+                Some(Some(c)) => _ = self.by_self.insert((*c, attr)),
+                _ => _ = self.by_object.insert(attr),
+            }
+        }
     }
 
     pub fn has_any(&self) -> bool {
@@ -216,65 +246,44 @@ impl ClassAttrs {
         false
     }
 
-    fn names(&mut self, s: &Stmt) {
-        let mut others = vec![];
-        let func = |f: &FuncDef, out: &mut Vec<Name>| out.extend(f.params.iter().map(|p| p.name.name.clone()));
-        match &s.kind {
-            StmtKind::Func(f) => {
-                func(f, &mut others);
-                f.body.iter().for_each(|s| self.names(s));
-            }
-            StmtKind::Class(c) => {
-                for m in &c.methods {
-                    func(m, &mut others);
-                    m.body.iter().for_each(|s| self.names(s));
-                }
-            }
-            StmtKind::Assign { targets, value } => {
-                for t in targets {
-                    match (&t.kind, &value.kind) {
-                        (ExprKind::Name(n), ExprKind::Call { callee, .. }) if matches!(&callee.kind, ExprKind::Name(c) if self.bases.contains_key(c)) => {
-                            let ExprKind::Name(c) = &callee.kind else { continue };
-                            let known = self.vars.entry(n.clone()).or_insert_with(|| Some(c.clone()));
-                            if known.as_ref() != Some(c) {
-                                *known = None;
-                            }
-                        }
-                        _ => {
-                            let mut ns = vec![];
-                            target_names(t, &mut ns);
-                            others.extend(ns.into_iter().map(|n| n.0));
-                        }
-                    }
-                }
-            }
-            StmtKind::Decl { target, .. } | StmtKind::For { target, .. } | StmtKind::AugAssign { target, .. } => {
-                let mut ns = vec![];
-                target_names(target, &mut ns);
-                others.extend(ns.into_iter().map(|n| n.0));
-            }
-            StmtKind::Match { arms, .. } => arms.iter().flat_map(|a| &a.patterns).for_each(|p| pattern_names(p, &mut others)),
-            _ => {}
-        }
-        others.into_iter().for_each(|n| {
-            self.vars.insert(n, None);
-        });
-        child_blocks(s).for_each(|b| b.iter().for_each(|s| self.names(s)));
+    /// The name stands for something else than an object that was made for it.
+    fn other(&mut self, n: Name) {
+        self.vars.insert(n, None);
     }
 
-    /// The class an expression stands for. `class`: the one around it; `cls`: its name there.
-    fn class_of(&self, e: &Expr, class: Option<&Name>, cls: Option<&Name>) -> Option<Name> {
+    fn others(&mut self, target: &Expr) {
+        each_target(target, &mut |n, _| self.other(n));
+    }
+
+    /// `target = value`
+    fn given(&mut self, target: &Expr, value: &Expr) {
+        if let (ExprKind::Name(n), ExprKind::Call { callee, .. }) = (&target.kind, &value.kind) {
+            if let ExprKind::Name(c) = &callee.kind {
+                if self.bases.contains_key(c) {
+                    let known = self.vars.entry(*n).or_insert(Some(*c));
+                    if *known != Some(*c) {
+                        *known = None;
+                    }
+                    return;
+                }
+            }
+        }
+        self.others(target);
+    }
+
+    /// The class an expression stands for.
+    fn class_of(&self, e: &Expr, at: Around) -> Option<Name> {
         match &e.kind {
-            ExprKind::Name(n) if Some(n) == cls => class.cloned(),
-            ExprKind::Name(n) => self.bases.contains_key(n).then(|| n.clone()),
+            ExprKind::Name(n) if Some(*n) == at.cls => at.class,
+            ExprKind::Name(n) => self.bases.contains_key(n).then_some(*n),
             ExprKind::Attr { obj, name, .. } => match &*name.name {
-                "__class__" => matches!(&obj.kind, ExprKind::Name(n) if &**n == "self").then(|| class.cloned())?,
+                "__class__" => matches!(&obj.kind, ExprKind::Name(n) if &**n == "self").then_some(at.class)?,
                 // `shapes.Circle.LIMIT`
-                _ => (matches!(obj.kind, ExprKind::Name(_)) && self.bases.contains_key(&name.name)).then(|| name.name.clone()),
+                _ => (matches!(obj.kind, ExprKind::Name(_)) && self.bases.contains_key(&name.name)).then_some(name.name),
             },
             ExprKind::Call { callee, args } => match (&callee.kind, &args[..]) {
                 (ExprKind::Name(f), [Arg { value: Expr { kind: ExprKind::Name(x), .. }, .. }]) => {
-                    (&**f == "type" && &**x == "self").then(|| class.cloned())?
+                    (&**f == "type" && &**x == "self").then_some(at.class)?
                 }
                 _ => None,
             },
@@ -282,83 +291,103 @@ impl ClassAttrs {
         }
     }
 
-    fn stmt(&mut self, s: &Stmt, class: Option<&Name>, cls: Option<&Name>) {
+    fn stmt(&mut self, s: &Stmt, at: Around) {
         match &s.kind {
-            StmtKind::Func(f) => return self.block(&f.body, class, cls),
-            StmtKind::Class(c) => return c.methods.iter().for_each(|m| self.method(m, Some(&c.name.name))),
-            StmtKind::Enum(e) => return e.methods.iter().for_each(|m| self.method(m, None)),
-            StmtKind::Extend(e) => return e.methods.iter().for_each(|m| self.method(m, None)),
-            StmtKind::Assign { targets, .. } => targets.iter().for_each(|t| self.target(t, class, cls)),
-            StmtKind::AugAssign { target, .. } | StmtKind::Decl { target, .. } => self.target(target, class, cls),
-            StmtKind::For { target, .. } => self.target(target, class, cls),
+            StmtKind::Func(f) => return self.function(f, at),
+            StmtKind::Class(c) => return c.methods.iter().for_each(|m| self.method(m, Some(c.name.name), at)),
+            StmtKind::Enum(e) => return e.methods.iter().for_each(|m| self.method(m, None, Around::default())),
+            StmtKind::Extend(e) => return e.methods.iter().for_each(|m| self.method(m, None, Around::default())),
+            StmtKind::Assign { targets, value } => {
+                for t in targets {
+                    self.target(t, at);
+                    if at.vars {
+                        self.given(t, value);
+                    }
+                }
+            }
+            StmtKind::AugAssign { target, .. } | StmtKind::Decl { target, .. } | StmtKind::For { target, .. } => {
+                self.target(target, at);
+                if at.vars {
+                    self.others(target);
+                }
+            }
+            StmtKind::Match { arms, .. } if at.vars => {
+                let mut names = vec![];
+                arms.iter().flat_map(|a| &a.patterns).for_each(|p| pattern_names(p, &mut names));
+                names.into_iter().for_each(|n| self.other(n));
+            }
             _ => {}
         }
-        stmt_exprs(s).for_each(|e| self.expr(e, class, cls));
-        child_blocks(s).for_each(|b| self.block(b, class, cls));
+        stmt_exprs(s).for_each(|e| self.expr(e, at));
+        child_blocks(s).for_each(|b| self.block(b, at));
     }
 
-    fn method(&mut self, m: &FuncDef, class: Option<&Name>) {
-        self.block(&m.body, class, m.cls.as_ref().map(|c| &c.name));
+    fn method(&mut self, m: &FuncDef, class: Option<Name>, at: Around) {
+        self.function(m, Around { class, cls: m.cls.as_ref().map(|c| c.name), ..at });
     }
 
-    fn block(&mut self, b: &Block, class: Option<&Name>, cls: Option<&Name>) {
-        b.iter().for_each(|s| self.stmt(s, class, cls));
+    fn function(&mut self, f: &FuncDef, at: Around) {
+        if at.vars {
+            f.params.iter().for_each(|p| self.other(p.name.name));
+        }
+        self.block(&f.body, at);
     }
 
-    fn target(&mut self, t: &Expr, class: Option<&Name>, cls: Option<&Name>) {
+    fn block(&mut self, b: &Block, at: Around) {
+        b.iter().for_each(|s| self.stmt(s, at));
+    }
+
+    fn target(&mut self, t: &Expr, at: Around) {
         match &t.kind {
-            ExprKind::Attr { obj, name, .. } => match self.class_of(obj, class, cls) {
+            ExprKind::Attr { obj, name, .. } => match self.class_of(obj, at) {
                 Some(c) => {
                     if !matches!(&obj.kind, ExprKind::Name(n) if *n == c) {
-                        self.by_cls.insert((c.clone(), name.name.clone()));
+                        self.by_cls.insert((c, name.name));
                     }
-                    self.assigned.insert((c, name.name.clone()));
+                    self.assigned.insert((c, name.name));
                 }
                 None if of_type(t).is_some() || self.sets.contains_key(&t.span) => {
-                    self.of_types.insert(name.name.clone());
+                    self.of_types.insert(name.name);
                 }
-                None => {
-                    let of = match &obj.kind {
-                        ExprKind::Name(n) if &**n == "self" => class.cloned(),
-                        ExprKind::Name(n) => self.vars.get(n).cloned().flatten(),
-                        _ => None,
-                    };
-                    match of {
-                        Some(c) => self.by_self.insert((c, name.name.clone())),
-                        None => self.by_object.insert(name.name.clone()),
-                    };
-                }
+                None => match &obj.kind {
+                    ExprKind::Name(n) if &**n == "self" => match at.class {
+                        Some(c) => _ = self.by_self.insert((c, name.name)),
+                        None => _ = self.by_object.insert(name.name),
+                    },
+                    ExprKind::Name(n) => self.open.push((*n, name.name)),
+                    _ => _ = self.by_object.insert(name.name),
+                },
             },
-            ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| self.target(t, class, cls)),
-            ExprKind::Star(t) => self.target(t, class, cls),
+            ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| self.target(t, at)),
+            ExprKind::Star(t) => self.target(t, at),
             _ => {}
         }
     }
 
-    fn expr(&mut self, e: &Expr, class: Option<&Name>, cls: Option<&Name>) {
-        if let ExprKind::Call { callee, args } = &e.kind {
-            match (&callee.kind, &args[..]) {
+    fn expr(&mut self, e: &Expr, at: Around) {
+        match &e.kind {
+            ExprKind::Call { callee, args } => match (&callee.kind, &args[..]) {
                 (ExprKind::Name(f), [x, Arg { value: Expr { kind: ExprKind::Str(n), .. }, .. }]) if &**f == crate::reflect::HAS => {
                     let of = match &x.value.kind {
-                        ExprKind::Name(n) if &**n == "self" => class.cloned(),
-                        _ => self.class_of(&x.value, class, cls),
+                        ExprKind::Name(n) if &**n == "self" => at.class,
+                        _ => self.class_of(&x.value, at),
                     };
                     self.asked.push((Name::new(n), of, e.span));
                 }
                 (ExprKind::Name(f), _) => self.asks_any |= &**f == "hasattr",
                 _ => {}
+            },
+            ExprKind::Attr { obj, name, .. } => {
+                if let Some(c) = self.class_of(obj, at) {
+                    self.used.insert((c, name.name));
+                } else if of_type(e).is_some() {
+                    self.of_types.insert(name.name);
+                }
             }
+            // Its variables are none of those that `vars` is about.
+            ExprKind::Lambda { body: LambdaBody::Block(b), .. } => self.block(b, Around { vars: false, ..at }),
+            _ => {}
         }
-        if let ExprKind::Attr { obj, name, .. } = &e.kind {
-            if let Some(c) = self.class_of(obj, class, cls) {
-                self.used.insert((c, name.name.clone()));
-            } else if of_type(e).is_some() {
-                self.of_types.insert(name.name.clone());
-            }
-        }
-        if let ExprKind::Lambda { body: LambdaBody::Block(b), .. } = &e.kind {
-            self.block(b, class, cls);
-        }
-        each_child(e, &mut |x| self.expr(x, class, cls));
+        children(e, |x| self.expr(x, at));
     }
 }

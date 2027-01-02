@@ -22,6 +22,7 @@ use std::cell::RefCell;
 use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::{Mark, Marks};
 use wear_syntax::source::Span;
 
 /// Methods that change a list, set, dict or deque.
@@ -40,6 +41,10 @@ const PLAIN: &[&str] = &["float", "int", "str", "bool", "abs", "len", "min", "ma
 const OF: &str = ".of.";
 
 pub fn module(b: &mut Block) {
+    // Nothing else has a value to keep.
+    if !Marks::of(b).has(Mark::DEFAULT) {
+        return;
+    }
     let mut defs = Defs::default();
     defs.block(b, false);
     let top = RefCell::new(vec![]);

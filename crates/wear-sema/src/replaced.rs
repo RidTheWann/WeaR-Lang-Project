@@ -6,6 +6,7 @@ use crate::rebind::MARK;
 use crate::scan::Name;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 
 /// True: there are new decorators.
 pub fn module(b: &mut Block) -> bool {
@@ -17,8 +18,8 @@ pub fn module(b: &mut Block) -> bool {
 fn block(b: &mut Block, count: &mut usize) {
     for s in b.iter_mut() {
         match &mut s.kind {
-            StmtKind::Func(f) => block(&mut Rc::make_mut(f).body, count),
-            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| block(&mut Rc::make_mut(m).body, count)),
+            StmtKind::Func(f) => function(f, count),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| function(m, count)),
             _ => blocks_mut(s, &mut |b| block(b, count)),
         }
     }
@@ -51,6 +52,12 @@ fn block(b: &mut Block, count: &mut usize) {
             }
         }
         at += 1;
+    }
+}
+
+fn function(f: &mut Rc<FuncDef>, count: &mut usize) {
+    if f.body.marks().has(Mark::FUNC) {
+        block(&mut Rc::make_mut(f).body, count);
     }
 }
 

@@ -40,6 +40,7 @@ mod lower;
 mod logging;
 mod lasting;
 mod late_fields;
+mod letters;
 mod modules;
 mod named_lambdas;
 mod namespaces;

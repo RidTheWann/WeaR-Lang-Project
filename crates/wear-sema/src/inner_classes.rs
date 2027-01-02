@@ -18,6 +18,7 @@ use crate::scan::Name;
 use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::diag::Diag;
 
 /// The last part of the name: `__name__` in Python.
@@ -98,7 +99,7 @@ fn collect(b: &mut Block, out: &mut Classes) {
                 (c.name.name.clone(), c.bases().map(|b| path(b).into()).collect())
             }
             StmtKind::Enum(e) => (e.name.name.clone(), vec![]),
-            StmtKind::Func(f) if f.body.iter().any(has_class) => {
+            StmtKind::Func(f) if has_class(&f.body) => {
                 collect(&mut Rc::make_mut(f).body, out);
                 continue;
             }
@@ -109,7 +110,7 @@ fn collect(b: &mut Block, out: &mut Classes) {
         };
         if let StmtKind::Class(c) = &mut s.kind {
             for i in 0..c.methods.len() {
-                if c.methods[i].body.iter().any(has_class) {
+                if has_class(&c.methods[i].body) {
                     collect(&mut Rc::make_mut(&mut Rc::make_mut(c).methods[i]).body, out);
                 }
             }
@@ -121,8 +122,12 @@ fn collect(b: &mut Block, out: &mut Classes) {
     }
 }
 
-fn has_class(s: &Stmt) -> bool {
-    matches!(s.kind, StmtKind::Class(_) | StmtKind::Enum(_)) || crate::scan::child_blocks(s).flatten().any(has_class)
+/// Classes in functions inside do not count.
+fn has_class(c: &Code) -> bool {
+    fn has(s: &Stmt) -> bool {
+        matches!(s.kind, StmtKind::Class(_) | StmtKind::Enum(_)) || crate::scan::child_blocks(s).flatten().any(has)
+    }
+    c.marks().own.has(Mark::TYPE) && c.iter().any(has)
 }
 
 impl Classes {

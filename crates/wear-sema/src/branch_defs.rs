@@ -21,6 +21,7 @@ use crate::scan::{self, Name};
 use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 
 pub fn module(body: &mut Block) {
     let mut count = 0;
@@ -61,10 +62,16 @@ fn first(b: &mut Block, count: &mut usize) {
     }
     for s in b {
         match &mut s.kind {
-            StmtKind::Func(f) => first(&mut Rc::make_mut(f).body, count),
-            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| first(&mut Rc::make_mut(m).body, count)),
+            StmtKind::Func(f) => first_in(f, count),
+            StmtKind::Class(c) => Rc::make_mut(c).methods.iter_mut().for_each(|m| first_in(m, count)),
             _ => {}
         }
+    }
+}
+
+fn first_in(f: &mut Rc<FuncDef>, count: &mut usize) {
+    if f.body.marks().own.has(Mark::FUNC | Mark::TYPE) {
+        first(&mut Rc::make_mut(f).body, count);
     }
 }
 
@@ -191,20 +198,20 @@ fn functions(b: &mut Block, count: &mut usize) {
     for s in b {
         match &mut s.kind {
             StmtKind::Func(f) => {
-                if has_inner(&f.body) {
+                if has_inner(f) {
                     scope(&mut Rc::make_mut(f).body, false, count);
                 }
             }
-            StmtKind::Class(c) if c.methods.iter().any(|m| has_inner(&m.body)) => {
-                Rc::make_mut(c).methods.iter_mut().filter(|m| has_inner(&m.body)).for_each(|m| scope(&mut Rc::make_mut(m).body, false, count));
+            StmtKind::Class(c) if c.methods.iter().any(|m| has_inner(m)) => {
+                Rc::make_mut(c).methods.iter_mut().filter(|m| has_inner(m)).for_each(|m| scope(&mut Rc::make_mut(m).body, false, count));
             }
             _ => blocks_mut(s, &mut |b| functions(b, count)),
         }
     }
 }
 
-fn has_inner(b: &Block) -> bool {
-    b.iter().any(|s| matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || scan::child_blocks(s).any(has_inner))
+fn has_inner(f: &FuncDef) -> bool {
+    f.body.marks().own.has(Mark::FUNC | Mark::TYPE)
 }
 
 /// The names of the functions in a block and the blocks in it.

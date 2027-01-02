@@ -3,6 +3,7 @@
 
 use crate::ast::*;
 use crate::map::{HashMap, HashSet};
+use crate::marks::Mark;
 use crate::source::Span;
 use std::rc::Rc;
 
@@ -63,6 +64,12 @@ fn methods(s: &Stmt) -> &[Rc<FuncDef>] {
 
 /// Calls `f` on every direct sub-expression of `e`. Bodies of block lambdas are not entered.
 pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
+    children(e, f)
+}
+
+/// The same as [`each_child`], made for `f`: for what looks at every expression of a program.
+#[inline]
+pub fn children<'a>(e: &'a Expr, mut f: impl FnMut(&'a Expr)) {
     match &e.kind {
         ExprKind::Int(_)
         | ExprKind::Float(_)
@@ -83,16 +90,24 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             }
         }
         ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Set(xs) => xs.iter().for_each(f),
-        ExprKind::Dict(kvs) => kvs.iter().for_each(|(k, v)| {
-            k.iter().for_each(&mut *f);
-            f(v);
-        }),
+        ExprKind::Dict(kvs) => {
+            for (k, v) in kvs {
+                if let Some(k) = k {
+                    f(k);
+                }
+                f(v);
+            }
+        }
         ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } | ExprKind::GenExp { elt, clauses } => {
-            clause_children(clauses, f);
+            for c in clauses {
+                f(clause_child(c));
+            }
             f(elt);
         }
         ExprKind::DictComp { key, value, clauses } => {
-            clause_children(clauses, f);
+            for c in clauses {
+                f(clause_child(c));
+            }
             f(key);
             f(value);
         }
@@ -125,7 +140,7 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             [lo, hi, step].into_iter().flatten().for_each(|e| f(e));
         }
         ExprKind::Lambda { params, body } => {
-            params.iter().filter_map(|p| p.default.as_ref()).for_each(&mut *f);
+            params.iter().filter_map(|p| p.default.as_ref()).for_each(&mut f);
             if let LambdaBody::Expr(b) = body {
                 f(b)
             }
@@ -133,12 +148,10 @@ pub fn each_child<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
     }
 }
 
-fn clause_children<'a>(clauses: &'a [CompClause], f: &mut dyn FnMut(&'a Expr)) {
-    for c in clauses {
-        match c {
-            CompClause::For { iter, .. } => f(iter),
-            CompClause::If(e) => f(e),
-        }
+fn clause_child(c: &CompClause) -> &Expr {
+    match c {
+        CompClause::For { iter, .. } => iter,
+        CompClause::If(e) => e,
     }
 }
 
@@ -972,14 +985,16 @@ impl Free<'_> {
 
 /// All `global` declarations in nested functions of a block, and in the methods of its classes.
 pub fn declared_globals(b: &[Stmt], out: &mut Vec<Ident>) {
+    let func = |f: &FuncDef, out: &mut Vec<Ident>| {
+        if f.body.marks().has(Mark::GLOBAL) {
+            declared_globals(&f.body, out);
+        }
+    };
     for s in b {
         match &s.kind {
             StmtKind::Global(names) => out.extend(names.iter().cloned()),
-            StmtKind::Func(f) => declared_globals(&f.body, out),
-            StmtKind::Class(c) => c.methods.iter().for_each(|m| declared_globals(&m.body, out)),
-            StmtKind::Enum(c) => c.methods.iter().for_each(|m| declared_globals(&m.body, out)),
-            StmtKind::Extend(c) => c.methods.iter().for_each(|m| declared_globals(&m.body, out)),
-            _ => {}
+            StmtKind::Func(f) => func(f, out),
+            _ => methods(s).iter().for_each(|m| func(m, out)),
         }
         stmt_exprs(s).for_each(|e| globals_in_expr(e, out));
         child_blocks(s).for_each(|b| declared_globals(b, out));

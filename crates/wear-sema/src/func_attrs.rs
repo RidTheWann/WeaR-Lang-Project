@@ -22,12 +22,16 @@ use crate::scan::{self, Name};
 use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::{Mark, Marks};
 
 /// The variable for each function and attribute.
 pub type Attrs = HashMap<(Name, Name), Name>;
 
 pub fn module(body: &mut Block) {
     block(body, true);
+    if !Marks::of(body).has(Mark::NAMED_ITEMS) {
+        return;
+    }
     let update = body.iter().any(|s| match &s.kind {
         StmtKind::Class(c) => c.methods.iter().any(|m| &*m.name.name == "update"),
         _ => false,

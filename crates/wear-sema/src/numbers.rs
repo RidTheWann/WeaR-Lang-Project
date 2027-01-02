@@ -13,6 +13,7 @@
 use crate::scan::{self, Name};
 use wear_syntax::map::{HashMap, HashSet};
 use wear_syntax::ast::*;
+use wear_syntax::marks::{Mark, Marks};
 use wear_syntax::source::Span;
 
 #[derive(Default)]
@@ -90,6 +91,9 @@ pub fn variables(b: &Block) -> Vec<(Name, Span)> {
 
 /// A function that says `-> int | float` and means it.
 pub fn returns_both(f: &FuncDef) -> bool {
+    if !f.body.marks().has(Mark::TO_INT) {
+        return false;
+    }
     let mut w = Finder::default();
     w.block(&f.body);
     let group = w.known.get(&(0, "return".into())).map(|i| &w.groups[*i]);
@@ -97,6 +101,9 @@ pub fn returns_both(f: &FuncDef) -> bool {
 }
 
 fn finder(b: &Block) -> Finder {
+    if !Marks::of(b).has(Mark::TO_INT) {
+        return Finder::default();
+    }
     let classes = b.iter().filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some(c.name.name.clone()) } else { None });
     let mut w = Finder { classes: classes.collect(), ..Finder::default() };
     w.block(b);
@@ -133,6 +140,10 @@ impl Finder {
     }
 
     fn function(&mut self, f: &FuncDef) {
+        // A group that matters has an int made on purpose.
+        if !f.body.marks().has(Mark::TO_INT) {
+            return;
+        }
         self.inner(|w| {
             w.block(&f.body);
             if f.ret.is_some() {

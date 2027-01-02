@@ -8,6 +8,7 @@ use crate::scan::{self, Name};
 use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::source::Span;
 
 /// Marks a class whose values are computed by a call of [`BODY`].
@@ -41,7 +42,7 @@ pub fn module(body: &mut Block) {
 fn inside(s: &mut Stmt, vars: &HashSet<Name>, taken: &mut HashSet<Name>, out: &mut Block) {
     effect(s);
     let mut func = |f: &mut Rc<FuncDef>| {
-        if !f.body.iter().any(wanted) {
+        if !f.body.marks().has(Mark::TYPE | Mark::IMPORT | Mark::EFFECT) || !f.body.iter().any(wanted) {
             return;
         }
         let f = Rc::make_mut(f);

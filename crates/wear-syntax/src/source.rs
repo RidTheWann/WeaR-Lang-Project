@@ -49,9 +49,22 @@ pub struct LineStarts {
 
 impl LineStarts {
     fn find(text: &str) -> Vec<u32> {
+        /// A byte in every place.
+        const EACH: u64 = 0x0101_0101_0101_0101;
         let mut all = Vec::with_capacity(text.len() / 32 + 1);
         all.push(0);
-        all.extend(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i as u32 + 1));
+        let (words, rest) = text.as_bytes().as_chunks::<8>();
+        for (i, w) in words.iter().enumerate() {
+            let w = u64::from_le_bytes(*w) ^ (b'\n' as u64 * EACH);
+            // The top bit of every byte that is 0 now.
+            let mut found = !((w & 0x7f * EACH) + 0x7f * EACH | w | 0x7f * EACH);
+            while found != 0 {
+                all.push((i * 8) as u32 + found.trailing_zeros() / 8 + 1);
+                found &= found - 1;
+            }
+        }
+        let before = words.len() * 8;
+        all.extend((0..rest.len()).filter(|i| rest[*i] == b'\n').map(|i| (before + i) as u32 + 1));
         all
     }
 }
@@ -128,5 +141,23 @@ impl SourceMap {
         let start = f.line_starts[line - 1] as usize;
         let end = f.line_starts.get(line).map_or(f.text.len(), |&e| e as usize);
         f.text[start..end].trim_end_matches(['\n', '\r'])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_line_start_is_found() {
+        let text = "a = 1\r\n\n\n  # \u{a}\u{8a}\u{10a}é\n\"\"\"\n\n0123456789\n\x0b\x0c\x09\n\u{8f}\n".repeat(3);
+        for lo in (0..40).filter(|i| text.is_char_boundary(*i)) {
+            for hi in (lo..=text.len()).filter(|i| text.is_char_boundary(*i)) {
+                let text = &text[lo..hi];
+                let mut all = vec![0];
+                all.extend(text.match_indices('\n').map(|(i, _)| i as u32 + 1));
+                assert_eq!(LineStarts::find(text), all, "{text:?}");
+            }
+        }
     }
 }

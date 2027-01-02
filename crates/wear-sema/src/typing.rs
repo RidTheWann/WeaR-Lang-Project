@@ -12,6 +12,7 @@ use crate::scan::{self, Name};
 use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::source::Span;
 
 /// Modules that export these names.
@@ -68,7 +69,7 @@ pub fn run(body: &mut Block, mods: &[Parsed], imports: &HashMap<Span, ModId>, is
     let mut t = Typing { is_std, ..Typing::default() };
     if !is_std {
         let own: HashSet<Name> = body.iter().filter_map(defined).collect();
-        t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n)).map(|n| (n.to_string(), n)));
+        t.names.extend(PLAIN.into_iter().filter(|n| !own.contains(*n)).map(|n| (n.into(), n)));
     }
     for s in body.iter() {
         if let StmtKind::Import(i) = &s.kind {
@@ -104,7 +105,7 @@ pub fn open_checks(body: &mut Block) {
 struct Typing {
     is_std: bool,
     /// How the program writes a name of `typing`, and that name.
-    names: HashMap<String, &'static str>,
+    names: HashMap<Name, &'static str>,
     /// `T = TypeVar("T")`
     vars: HashSet<Name>,
     /// Aliases of types that say nothing.
@@ -244,17 +245,17 @@ impl Typing {
                         self.names.insert(n.into(), n);
                     }
                     for (_, alias) in names.iter().filter(|x| &*x.0.name == n) {
-                        self.names.insert(alias.as_ref().map_or(n.into(), |a| a.name.to_string()), n);
+                        self.names.insert(alias.as_ref().map_or(n.into(), |a| a.name), n);
                     }
                 }
                 for (n, alias) in names.iter().filter(|n| &*n.0.name == "Set" && &*path[0].name == "collections") {
-                    self.names.insert(alias.as_ref().unwrap_or(n).name.to_string(), "AbstractSet");
+                    self.names.insert(alias.as_ref().unwrap_or(n).name, "AbstractSet");
                 }
             }
             Import::Module { path, alias } if known(path) => {
                 let at = alias.as_ref().map_or_else(|| joined(path), |a| a.name.to_string());
                 all().chain(["Iterator", "Generator"]).for_each(|n| {
-                    self.names.insert(format!("{at}.{n}"), n);
+                    self.names.insert(format!("{at}.{n}").into(), n);
                 });
             }
             _ => {}
@@ -262,7 +263,18 @@ impl Typing {
     }
 
     fn real(&self, e: &Expr) -> Option<&'static str> {
-        self.names.get(&dotted(e)?).copied()
+        match &e.kind {
+            ExprKind::Name(n) => self.names.get(n).copied(),
+            _ => self.names.get(&*dotted(e)?).copied(),
+        }
+    }
+
+    /// The name of `typing` that the path stands for.
+    fn said(&self, path: &[Ident]) -> Option<&'static str> {
+        match path {
+            [n] => self.names.get(&n.name).copied(),
+            _ => self.names.get(&*joined(path)).copied(),
+        }
     }
 
     /// Takes out what defines names for types.
@@ -283,7 +295,7 @@ impl Typing {
             };
             let name = Ident { name: n.clone(), span: target.span };
             let is_alias = matches!(declared, Some(TypeExpr { kind: TypeExprKind::Name { path, .. }, .. })
-                if self.names.get(&joined(path)) == Some(&"TypeAlias"));
+                if self.said(path) == Some("TypeAlias"));
             let mut ty = None;
             match &value.kind {
                 ExprKind::Call { callee, args } => match self.real(callee) {
@@ -328,7 +340,7 @@ impl Typing {
                 body.push(s);
             }
         }
-        self.wrappers.extend(self.names.iter().filter(|n| *n.1 == "cast").map(|n| n.0.clone()));
+        self.wrappers.extend(self.names.iter().filter(|n| *n.1 == "cast").map(|n| n.0.to_string()));
     }
 
     fn call(&self, e: &mut Expr) {
@@ -338,6 +350,27 @@ impl Typing {
                     *e = a.value;
                 }
             }
+        }
+    }
+
+    /// Surely `normal` gives the type back as it is, wherever it stands: `str`, `dict[str, list[int]]`.
+    fn is_plain(&self, t: &TypeExpr) -> bool {
+        match &t.kind {
+            TypeExprKind::Name { path, args } => {
+                let [Ident { name: n, .. }] = &path[..] else { return false };
+                let special = match &**n {
+                    "Generator" | "Final" => true,
+                    "tuple" | "Tuple" => args.is_empty(),
+                    "type" => !args.is_empty(),
+                    _ => false,
+                };
+                !special
+                    && !self.names.contains_key(n)
+                    && ![&self.vars, &self.open, &self.loose, &self.numbers].iter().any(|names| names.contains(n))
+                    && args.iter().all(|a| self.is_plain(a))
+            }
+            TypeExprKind::Tuple(ts) => ts.iter().all(|t| self.is_plain(t)),
+            _ => false,
         }
     }
 
@@ -367,7 +400,7 @@ impl Typing {
                     return None;
                 }
                 let count = args.len();
-                let said = self.names.get(&joined(&path)).copied();
+                let said = self.said(&path);
                 if !self.is_std && CONTAINERS.contains(&&*path[path.len() - 1].name) && args.last().is_some_and(|a| self.is_any(a)) {
                     self.mixes.set(true);
                 }
@@ -448,7 +481,7 @@ impl Typing {
     fn class_of(&self, t: &TypeExpr) -> Option<Name> {
         let TypeExprKind::Name { path, args } = &t.kind else { return None };
         let TypeExprKind::Name { path: of, args: none } = &args.first()?.kind else { return None };
-        let class = self.names.get(&joined(path)) == Some(&"Type") || path.len() == 1 && &*path[0].name == "type";
+        let class = self.said(path) == Some("Type") || path.len() == 1 && &*path[0].name == "type";
         (class && of.len() == 1 && none.is_empty()).then(|| of[0].name.clone())
     }
 
@@ -465,8 +498,8 @@ impl Typing {
         match &t.kind {
             TypeExprKind::Optional(t) => self.is_number(t),
             TypeExprKind::Name { path, .. } if path.len() == 1 && self.numbers.contains(&path[0].name) => true,
-            TypeExprKind::Name { path, args } if args.len() == 1 && self.names.get(&joined(path)) == Some(&"Optional") => self.is_number(&args[0]),
-            TypeExprKind::Name { path, args } if self.names.get(&joined(path)) == Some(&"Union") => {
+            TypeExprKind::Name { path, args } if args.len() == 1 && self.said(path) == Some("Optional") => self.is_number(&args[0]),
+            TypeExprKind::Name { path, args } if self.said(path) == Some("Union") => {
                 let has = |n: &str| args.iter().any(|a| is(a, n));
                 has("int") && has("float") && args.iter().all(|a| is(a, "int") || is(a, "float") || is(a, "none"))
             }
@@ -532,7 +565,7 @@ impl Typing {
     }
 
     fn is_any(&self, t: &TypeExpr) -> bool {
-        matches!(&t.kind, TypeExprKind::Name { path, .. } if matches!(self.names.get(&joined(path)), Some(&("Any" | "object"))))
+        matches!(&t.kind, TypeExprKind::Name { path, .. } if matches!(self.said(path), Some("Any" | "object")))
     }
 
     /// Values that a `Json` holds as they are.
@@ -555,7 +588,7 @@ impl Typing {
         let union = match &t.kind {
             TypeExprKind::Optional(t) => self.is_mixed(t),
             TypeExprKind::Name { path, .. } => {
-                let said = self.names.get(&joined(path)).copied();
+                let said = self.said(path);
                 said == Some("Union") || said == Some("Optional") || path.len() == 1 && self.data.contains(&path[0].name)
             }
             _ => false,
@@ -565,7 +598,7 @@ impl Typing {
 
     /// Removes an annotation that says nothing. If the type must be known, it stays and is reported.
     fn annotation(&self, ty: &mut Option<TypeExpr>, param: bool, needed: bool) {
-        let Some(mut t) = ty.take() else { return };
+        let Some(mut t) = ty.take_if(|t| !self.is_plain(t)) else { return };
         // `MAX: Final = 3`, `MAX: Final[int] = 3`
         if let TypeExprKind::Name { path, args } = &mut t.kind {
             if &*path[path.len() - 1].name == "Final" && args.len() < 2 && !needed {
@@ -588,9 +621,14 @@ impl Typing {
     /// `note: str = None` is a `str?`.
     fn or_none(&self, ty: &mut Option<TypeExpr>, value: Option<&Expr>) {
         let none = |e: &Expr| matches!(e.kind, ExprKind::None);
+        let is_field = |e: &Expr| match &e.kind {
+            ExprKind::Name(n) => &**n == "field",
+            ExprKind::Attr { obj, name, optional: false } => &*name.name == "field" && matches!(&obj.kind, ExprKind::Name(n) if &**n == "dataclasses"),
+            _ => false,
+        };
         let given = match value {
             // `field(default=None)`
-            Some(Expr { kind: ExprKind::Call { callee, args }, .. }) if dotted(callee).is_some_and(|n| n == "field" || n == "dataclasses.field") => {
+            Some(Expr { kind: ExprKind::Call { callee, args }, .. }) if is_field(callee) => {
                 args.iter().any(|a| a.name.as_ref().is_some_and(|n| &*n.name == "default") && none(&a.value))
             }
             e => e.is_some_and(none),
@@ -697,7 +735,8 @@ impl Typing {
                 t.annotation(&mut p.ty, true, false);
                 t.or_none(&mut p.ty, p.default.as_ref());
             }
-            if scan::yields(&f.body) || !method && !scan::returns_value(&f.body) {
+            let does = f.body.marks().own;
+            if does.has(Mark::YIELD) || !method && !does.has(Mark::RESULT) {
                 f.ret.iter_mut().for_each(|r| t.stream(r));
             }
             // `-> int | float` is `float`, but not if the function makes ints on purpose.
@@ -705,7 +744,9 @@ impl Typing {
                 f.ret = None;
             }
             t.annotation(&mut f.ret, false, false);
-            t.block(&mut f.body, &inner, false);
+            if does.has(Mark::TYPED | Mark::FUNC | Mark::TYPE) {
+                t.block(&mut f.body, &inner, false);
+            }
         });
     }
 
@@ -713,7 +754,7 @@ impl Typing {
     /// tells what this one yields.
     fn stream(&self, t: &mut TypeExpr) {
         if let TypeExprKind::Name { path, args } = &mut t.kind {
-            if self.names.get(&joined(path)) == Some(&"Iterable") || gets_values(path, args) {
+            if self.said(path) == Some("Iterable") || gets_values(path, args) {
                 *path = vec![Ident { name: "iter".into(), span: t.span }];
                 args.truncate(1);
             }
@@ -737,7 +778,7 @@ impl Typing {
     }
 
     fn is_overload(&self, f: &FuncDef) -> bool {
-        f.decorators.iter().any(|d| self.names.get(&d.path()) == Some(&"overload"))
+        f.decorators.iter().any(|d| self.names.get(&*d.path()) == Some(&"overload"))
     }
 
     /// `@overload def f(x: int) -> int: ...` only describes the function that follows.

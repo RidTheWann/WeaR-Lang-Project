@@ -3,11 +3,12 @@
 //! The parser produces *canonical* names: every localized keyword is gone and
 //! `cetak x`, `print x` and `print(x)` all become a call to the name `print`.
 
+use crate::marks::Marks;
 use crate::name::Name;
 use crate::pack;
 use crate::source::{FileId, Span};
 use std::borrow::Cow;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -22,11 +23,22 @@ pub type Doc = Cow<'static, str>;
 pub struct Code {
     block: OnceCell<Block>,
     packed: Option<pack::Place>,
+    /// None: nobody has asked since the last change.
+    marks: Cell<Option<Marks>>,
 }
 
 impl Code {
     pub(crate) fn packed(place: pack::Place) -> Code {
-        Code { block: OnceCell::new(), packed: Some(place) }
+        Code { packed: Some(place), ..Code::default() }
+    }
+
+    /// What occurs in the code.
+    pub fn marks(&self) -> Marks {
+        self.marks.get().unwrap_or_else(|| {
+            let found = Marks::of(self);
+            self.marks.set(Some(found));
+            found
+        })
     }
 }
 
@@ -41,13 +53,14 @@ impl Deref for Code {
 impl DerefMut for Code {
     fn deref_mut(&mut self) -> &mut Block {
         let _ = Code::deref(self);
+        self.marks.set(None);
         self.block.get_mut().expect("it has just been read")
     }
 }
 
 impl From<Block> for Code {
     fn from(b: Block) -> Code {
-        Code { block: b.into(), packed: None }
+        Code { block: b.into(), ..Code::default() }
     }
 }
 

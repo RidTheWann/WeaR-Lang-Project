@@ -11,6 +11,7 @@ use crate::scan::{self, Name};
 use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::source::Span;
 
 /// The library function that gives a name its value in front of a guard.
@@ -25,7 +26,10 @@ pub fn module(body: &mut Block) {
         let mut globals = vec![];
         scan::declared_globals(body, &mut globals);
         used.extend(globals.into_iter().map(|g| g.name));
-        function(body, names, &used);
+        let found = outliving(body, names, &used);
+        if !found.is_empty() {
+            rewrite(body, &found);
+        }
     }
     inside(body);
 }
@@ -50,20 +54,33 @@ fn of_functions(b: &Block, names: &[Name], used: &mut HashSet<Name>) {
 /// The functions of a block, wherever they are.
 fn inside(b: &mut Block) {
     let func = |f: &mut Rc<FuncDef>| {
-        if !binds_in_blocks(&f.body) {
+        let has = f.body.marks();
+        if !has.has(Mark::BINDS) {
             return;
         }
-        let f = Rc::make_mut(f);
-        let names = loop_names(&f.body);
-        if !names.is_empty() {
-            let mut globals = vec![];
-            scan::declared_globals(&f.body, &mut globals);
-            let mut kept = globals.into_iter().map(|g| g.name).collect();
-            nonlocals(&f.body, &mut kept);
-            read_inside(&f.body, &names, &mut vec![], &mut kept);
-            function(&mut f.body, names, &kept);
+        let mut names = loop_names(&f.body);
+        // Only the code itself can read them.
+        let alone = !has.has(Mark::FUNC | Mark::TYPE | Mark::LAMBDA | Mark::GLOBAL);
+        if alone {
+            names = Mentions::outside(&f.body, names);
         }
-        inside(&mut f.body);
+        if !names.is_empty() {
+            let mut kept = HashSet::default();
+            if !alone {
+                let mut globals = vec![];
+                scan::declared_globals(&f.body, &mut globals);
+                kept.extend(globals.into_iter().map(|g| g.name));
+                nonlocals(&f.body, &mut kept);
+                read_inside(&f.body, &names, &mut vec![], &mut kept);
+            }
+            let found = outliving(&f.body, names, &kept);
+            if !found.is_empty() {
+                rewrite(&mut Rc::make_mut(f).body, &found);
+            }
+        }
+        if !alone {
+            inside(&mut Rc::make_mut(f).body);
+        }
     };
     for s in b {
         match &mut s.kind {
@@ -125,15 +142,6 @@ fn lambdas(e: &Expr, loops: &[Name], out: &mut HashSet<Name>) {
     scan::each_child(e, &mut |c| lambdas(c, loops, out));
 }
 
-/// The block has a `for` or a `match`.
-fn binds_in_blocks(b: &Block) -> bool {
-    b.iter().any(|s| match &s.kind {
-        StmtKind::For { .. } | StmtKind::Match { .. } => true,
-        StmtKind::Func(f) => binds_in_blocks(&f.body),
-        _ => scan::child_blocks(s).any(binds_in_blocks),
-    })
-}
-
 /// The names that a `case` gives values to. One with a capital letter may be a variant, as in `case Empty:`.
 fn captures(a: &MatchArm) -> Vec<Name> {
     let mut names = vec![];
@@ -142,8 +150,117 @@ fn captures(a: &MatchArm) -> Vec<Name> {
     names
 }
 
-/// `names`: what the loops and cases in the block give values to, `kept`: names that others may read at any time.
-fn function(b: &mut Block, names: Vec<Name>, kept: &HashSet<Name>) {
+/// The names of loops and cases that the code mentions outside of these. Only they can be read behind a loop, which is
+/// so rare that this question comes before the one where exactly that is.
+struct Mentions {
+    /// The names, and whether they were found.
+    names: Vec<(Name, bool)>,
+    /// Those that belong to the loops, cases and comprehensions around this place.
+    around: Vec<Name>,
+}
+
+impl Mentions {
+    fn outside(b: &Block, names: Vec<Name>) -> Vec<Name> {
+        let mut m = Mentions { names: names.into_iter().map(|n| (n, false)).collect(), around: vec![] };
+        m.block(b);
+        m.names.into_iter().filter(|n| n.1).map(|n| n.0).collect()
+    }
+
+    fn name(&mut self, n: Name) {
+        if !self.around.contains(&n) {
+            self.names.iter_mut().filter(|m| m.0 == n).for_each(|m| m.1 = true);
+        }
+    }
+
+    /// The name belongs to a loop from here on. The value of a loop inside one of the same name can be read in the outer one.
+    fn bind(&mut self, n: Name) {
+        if self.around.contains(&n) {
+            self.names.iter_mut().filter(|m| m.0 == n).for_each(|m| m.1 = true);
+        }
+        self.around.push(n);
+    }
+
+    fn block(&mut self, b: &Block) {
+        for s in b {
+            let outer = self.around.len();
+            match &s.kind {
+                StmtKind::For { target, iter, body, orelse } => {
+                    self.expr(iter);
+                    scan::each_target(target, &mut |n, _| self.bind(n));
+                    self.block(body);
+                    self.around.truncate(outer);
+                    orelse.iter().for_each(|b| self.block(b));
+                }
+                StmtKind::Match { subject, arms } => {
+                    self.expr(subject);
+                    for a in arms {
+                        let mut values = vec![];
+                        a.patterns.iter().for_each(|p| scan::pattern_values(p, &mut values));
+                        values.into_iter().for_each(|e| self.expr(e));
+                        captures(a).into_iter().for_each(|n| self.bind(n));
+                        a.guard.iter().for_each(|g| self.expr(g));
+                        self.block(&a.body);
+                        self.around.truncate(outer);
+                    }
+                }
+                StmtKind::Assign { targets, value } => {
+                    targets.iter().for_each(|t| self.target(t));
+                    self.expr(value);
+                }
+                StmtKind::Decl { target, value, .. } => {
+                    self.target(target);
+                    value.iter().for_each(|v| self.expr(v));
+                }
+                _ => {
+                    scan::stmt_exprs(s).for_each(|e| self.expr(e));
+                    scan::child_blocks(s).for_each(|b| self.block(b));
+                }
+            }
+        }
+    }
+
+    /// A name that gets a value is not read.
+    fn target(&mut self, t: &Expr) {
+        match &t.kind {
+            ExprKind::Name(_) => {}
+            ExprKind::Tuple(ts) | ExprKind::List(ts) => ts.iter().for_each(|t| self.target(t)),
+            ExprKind::Star(t) => self.target(t),
+            _ => self.expr(t),
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Name(n) => self.name(*n),
+            ExprKind::Walrus { name, value } => {
+                self.name(name.name);
+                self.expr(value);
+            }
+            ExprKind::ListComp { elt, clauses } | ExprKind::SetComp { elt, clauses } | ExprKind::GenExp { elt, clauses } => self.comprehension(clauses, &[elt]),
+            ExprKind::DictComp { key, value, clauses } => self.comprehension(clauses, &[key, value]),
+            _ => scan::children(e, |c| self.expr(c)),
+        }
+    }
+
+    fn comprehension(&mut self, clauses: &[CompClause], parts: &[&Expr]) {
+        let outer = self.around.len();
+        for c in clauses {
+            match c {
+                CompClause::For { target, iter } => {
+                    self.expr(iter);
+                    scan::each_target(target, &mut |n, _| self.around.push(n));
+                }
+                CompClause::If(c) => self.expr(c),
+            }
+        }
+        parts.iter().for_each(|p| self.expr(p));
+        self.around.truncate(outer);
+    }
+}
+
+/// The loops and cases after which one of their names may be read. `names`: what the loops and cases in the block give
+/// values to, `kept`: names that others may read at any time.
+fn outliving(b: &Block, names: Vec<Name>, kept: &HashSet<Name>) -> HashSet<(Span, Name)> {
     let mut found = HashSet::default();
     for name in names {
         let out = kept.contains(&name);
@@ -151,9 +268,7 @@ fn function(b: &mut Block, names: Vec<Name>, kept: &HashSet<Name>) {
         l.block(b, out);
         found.extend(l.found.into_iter().map(|at| (at, name)));
     }
-    if !found.is_empty() {
-        rewrite(b, &found);
-    }
+    found
 }
 
 /// The names that loops and cases in this block give values to.

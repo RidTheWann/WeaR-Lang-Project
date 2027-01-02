@@ -20,6 +20,7 @@ use std::collections::BTreeSet;
 use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
 
@@ -63,9 +64,7 @@ pub fn own_variables(b: &mut Block, diags: &mut Vec<Diag>) {
 }
 
 fn own(f: &mut FuncDef, outer: &HashSet<Name>, count: &mut usize, diags: &mut Vec<Diag>) {
-    let mut inside = false;
-    each_function(&mut f.body, &mut |_| inside = true);
-    if outer.is_empty() && !inside {
+    if outer.is_empty() && !f.body.marks().own.has(Mark::FUNC | Mark::TYPE) {
         return;
     }
     let mut made = Made::default();

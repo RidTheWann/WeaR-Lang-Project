@@ -1,5 +1,6 @@
 //! Loading of source files: imports, search paths, cycles, the embedded standard library.
 
+use crate::letters::Letters;
 use crate::{decorate, Home, Loader, Options};
 use wear_syntax::map::HashMap;
 use std::rc::Rc;
@@ -121,6 +122,7 @@ pub fn load(
         entry: None,
         root: String::new(),
         hooks: vec![],
+        letters: HashMap::default(),
         out: Loaded { class_sets: sets.clone(), ..Loaded::empty() },
     };
     l.std_module("prelude");
@@ -128,10 +130,10 @@ pub fn load(
     l.root = path.rfind('/').map_or(String::new(), |i| path[..=i].to_string());
     let main = l.module(main, path);
     l.out.main = main;
-    if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && ["cache_info", "cache_clear", "cache_parameters"].iter().any(|n| f.text.contains(n))) {
+    if l.says(&["cache_info", "cache_clear", "cache_parameters"]) {
         l.out.mods.iter_mut().filter(|m| !m.is_std).for_each(|m| decorate::count_all(&mut m.ast.body));
     }
-    if l.map.files.iter().any(|f| !f.path.starts_with("<std>") && f.text.contains(CAUSE)) {
+    if l.says(&[CAUSE]) {
         causes(&mut l.out);
     }
     let hooks = std::mem::take(&mut l.hooks);
@@ -204,6 +206,7 @@ pub fn mix(l: &mut Loaded, which: &[ModId], map: &mut SourceMap, loader: &dyn Lo
         entry: None,
         root: String::new(),
         hooks: vec![],
+        letters: HashMap::default(),
         out: Loaded::empty(),
     };
     own.std_module("json")?;
@@ -234,10 +237,20 @@ struct ModuleLoader<'a> {
     entry: Option<Span>,
     /// Folder of the main file with the final slash.
     root: String,
+    /// Of the files that are modules now.
+    letters: HashMap<FileId, Letters>,
     out: Loaded,
 }
 
 impl ModuleLoader<'_> {
+    /// One of the words stands in a file that does not belong to the library.
+    fn says(&self, words: &[&str]) -> bool {
+        self.map.files.iter().enumerate().filter(|f| !f.1.path.starts_with("<std>")).any(|(i, f)| {
+            let letters = self.letters.get(&FileId(i as u32));
+            words.iter().any(|w| letters.map_or_else(|| f.text.contains(w), |l| l.say(&f.text, w)))
+        })
+    }
+
     fn std_module(&mut self, name: &str) -> Option<ModId> {
         let key = format!("<std>/{name}.wr");
         if let Some(&m) = self.done.get(&key) {
@@ -316,29 +329,31 @@ impl ModuleLoader<'_> {
         if ast.body.iter().any(|s| matches!(&s.kind, StmtKind::Class(c) if !c.decorators.is_empty())) {
             crate::added_methods::module(&mut ast.body);
         }
+        let letters = Letters::of(&self.map.file(file).text);
+        let has = |words: &[&str]| words.iter().any(|w| letters.say(&self.map.file(file).text, w));
         let inner_uses = crate::inner_classes::module(&mut ast.body, self.diags);
-        if ["yield", "hasilkan"].iter().any(|w| self.map.file(file).text.contains(w)) {
+        if has(&["yield", "hasilkan"]) {
             crate::sends::module(&mut ast.body, self.diags);
         }
-        if ["= lambda", "=lambda"].iter().any(|w| self.map.file(file).text.contains(w)) {
+        if has(&["= lambda", "=lambda"]) {
             crate::named_lambdas::module(&mut ast.body);
         }
-        if self.map.file(file).text.contains('*') {
+        if has(&["*"]) {
             crate::star_lambdas::module(&mut ast.body);
         }
-        if ["(dict", "(list", "(Dict", "(List", "(kamus", "(daftar"].iter().any(|w| self.map.file(file).text.contains(w)) {
+        if has(&["(dict", "(list", "(Dict", "(List", "(kamus", "(daftar"]) {
             crate::containers::module(&mut ast.body);
         }
-        if ["except", "isinstance", "tangkap", "issubclass", "type("].iter().any(|w| self.map.file(file).text.contains(w)) {
+        if has(&["except", "isinstance", "tangkap", "issubclass", "type("]) {
             crate::kinds::module(&mut ast.body);
         }
-        if self.map.file(file).text.contains("map(") && !crate::kinds::defines(&ast.body, "map") {
+        if has(&["map("]) && !crate::kinds::defines(&ast.body, "map") {
             crate::star_args::map_rows(&mut ast.body);
         }
-        if [".format,", ".format)", ".format\n", ".format\r"].iter().any(|w| self.map.file(file).text.contains(w)) {
+        if has(&[".format,", ".format)", ".format\n", ".format\r"]) {
             crate::star_args::formats(&mut ast.body);
         }
-        if self.map.file(file).text.contains("next(") {
+        if has(&["next("]) {
             crate::kept_steps::module(&mut ast.body);
         }
         crate::lasting::module(&mut ast.body);
@@ -353,9 +368,8 @@ impl ModuleLoader<'_> {
         crate::func_attrs::module(&mut ast.body);
         crate::regex::module(&mut ast.body);
         self.out.syntax_ok &= !diags.iter().any(Diag::is_error);
-        let text = &self.map.file(file).text;
-        self.out.says_exception |= has_word(text, "Exception");
-        let exits = EXITS.map(|e| text.contains(e));
+        self.out.says_exception |= has(&["Exception"]) && has_word(&self.map.file(file).text, "Exception");
+        let exits = EXITS.map(|e| has(&[e]));
         self.exits(EXITS.into_iter().zip(exits).filter(|e| e.1).map(|e| e.0));
         self.diags.extend(diags);
         for s in &ast.body {
@@ -374,8 +388,8 @@ impl ModuleLoader<'_> {
             }
         }
         self.stack.pop();
-        self.out.drops_names |= !self.keep_names && [", **", ",**"].iter().any(|s| self.map.file(file).text.contains(s));
-        let has = |words: &[&str]| words.iter().any(|w| self.map.file(file).text.contains(w));
+        let has = |words: &[&str]| words.iter().any(|w| letters.say(&self.map.file(file).text, w));
+        self.out.drops_names |= !self.keep_names && has(&[", **", ",**"]);
         if has(&["__gt__", "__le__", "__ge__"]) {
             decorate::order(&mut ast.body);
         }
@@ -441,6 +455,7 @@ impl ModuleLoader<'_> {
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
         let id = self.add(Parsed { ast, name, is_std: false, facts: None, unions, mixes: false, says_mixed, inner_uses });
         self.hooks.extend(hooks.into_iter().map(|h| h.of(id)));
+        self.letters.insert(file, letters);
         self.done.insert(path, id);
         id
     }
