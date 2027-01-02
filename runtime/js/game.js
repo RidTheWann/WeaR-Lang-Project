@@ -44,6 +44,11 @@ const wear_game = (() => {
     return name.length === 1 && shifted.includes(name) ? plain[shifted.indexOf(name)] : name;
   };
 
+  function clearPresses() {
+    pressed.clear(); released.clear();
+    mouse[5] = mouse[6] = mouse[7] = 0;
+  }
+
   function listen() {
     const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName ?? "") || e.target?.isContentEditable;
     g.addEventListener("keydown", (e) => {
@@ -53,6 +58,7 @@ const wear_game = (() => {
       if (!down.has(n)) pressed.add(n);
       down.add(n);
       if (running && /^(left|right|up|down|space|tab|backspace)$/.test(n)) e.preventDefault();
+      if (e.target === canvas && /^(left|right|up|down|space)$/.test(n)) e.preventDefault();
     });
     g.addEventListener("keyup", (e) => {
       const n = places.get(e.code);
@@ -158,12 +164,14 @@ const wear_game = (() => {
         last = now;
         running = !closed && callback(dt) === true && !closed;
         if (!running) return;
-        pressed.clear(); released.clear();
-        mouse[5] = mouse[6] = mouse[7] = 0;
+        clearPresses();
         g.requestAnimationFrame(tick);
       };
       g.requestAnimationFrame(tick);
     },
+    // gpu.run can drive input for a game without a second animation loop.
+    beginGpuFrame(seconds) { if (!running) dt = seconds; },
+    endGpuFrame() { if (!running) clearPresses(); },
     begin: () => false,
     end() {},
     quit() { closed = true; },

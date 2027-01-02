@@ -20,6 +20,7 @@ const FILE: &str = "main.wr";
 /// JavaScript that standard modules need in front of the program, like in `wear-cli`'s support table.
 const SUPPORT: &[(&str, &str)] = &[
     ("game", include_str!("../../../runtime/js/game.js")),
+    ("gpu", include_str!("../../../runtime/js/gpu.js")),
     // Only reports that a page cannot be a server.
     ("http", include_str!("../../../runtime/js/http.js")),
     ("asyncio", include_str!("../../../runtime/js/asyncio.js")),
@@ -143,9 +144,15 @@ fn compile_json(text: &str, lang: Lang) -> String {
     let main = map.add(FILE, text);
     let options = Options { target: Target::Js, dialect: None, strict: false };
     match wear_sema::compile(&mut map, main, &NoFiles, &options) {
-        Ok(output) => {
+        Ok(mut output) => {
+            let problems = wear_backend_js::gpu::check(&mut output.program);
+            if !problems.is_empty() {
+                let diagnostics = diagnostics_json(&map, &problems, lang);
+                return format!("{{\"ok\":false,\"js\":\"\",\"modules\":[],\"diagnostics\":{diagnostics}}}");
+            }
             let used = SUPPORT.iter().filter(|(name, _)| output.program.std_modules.iter().any(|m| m == name));
             let mut js: String = used.map(|(_, code)| format!("{code}\n")).collect();
+            js += &wear_backend_js::gpu::table(&output.program);
             js += &wear_backend_js::emit(&output.program, &map, &JsOptions { lib: false }).code;
             let modules = array(output.program.std_modules.iter().map(|m| quote(m)));
             let diagnostics = diagnostics_json(&map, &output.warnings, lang);

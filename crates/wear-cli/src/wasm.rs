@@ -50,5 +50,5 @@ pub fn module(glue: Option<&str>, source: &Source, program: &Program, lib: bool)
         }
     }
     // `extern js` functions of standard modules use their support code.
-    support::prepend_js(out, &program.std_modules)
+    support::prepend_js(wear_backend_js::gpu::table(program) + &out, &program.std_modules)
 }

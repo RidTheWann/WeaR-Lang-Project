@@ -51,6 +51,8 @@ Selamat pagi, Siti
 - **Errors before running.** Every value has a type, found by the compiler if you do not write it. What Python would only notice while running, such as a value that
   may be missing or a list that mixes types, gives a warning and is tested by the running program; `--strict` makes most of it errors.
 - **Everywhere.** Native for Linux, macOS and Windows; JavaScript modules for Node, Deno, Bun and browsers; WebAssembly; single-file web pages.
+- **GPU graphics in the browser.** Write pixel and vertex shaders as WeaR functions. The [gpu module](docs/LIBRARY.md#gpu) uses
+  WebGL 2 on JavaScript and WebAssembly pages. Try the [aurora example](examples/v2/web/aurora.wr) with the compiler built from source.
 - **Several things at once.** `asyncio` with tasks, queues and timeouts, and `multiprocessing` and `concurrent.futures` with real processes on Linux and macOS.
 - **Batteries.** Over 70 [library modules](docs/LIBRARY.md): the everyday ones of Python (`math json csv re datetime random itertools functools
   collections pathlib argparse logging unittest` ...), `http` (web server), `game` (2D games on the desktop and in the browser) and `web` (DOM).
@@ -148,6 +150,9 @@ cargo build --release -p wear-cli
 ```
 
 Mulai dari [Belajar WeaR](docs/BELAJAR.md). Pesan kesalahan juga tersedia dalam bahasa Indonesia: atur `WEAR_LANG=id` atau pakai `--msg id`.
+
+Untuk menggambar di browser dengan WebGL 2, ikuti [panduan GPU](docs/BELAJAR.md#16-menggambar-dengan-gpu).
+Modul ini memerlukan kompiler dari kode sumber terbaru dan belum tersedia di rilis 2.0.0.
 
 ## WeaR 1
 

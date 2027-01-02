@@ -169,6 +169,12 @@ pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>,
             panic!("invalid program after semantic analysis:\n{}", problems.join("\n"));
         }
     }
+    if let (Ok(output), true) = (&mut result, target != Target::Native) {
+        let problems = wear_backend_js::gpu::check(&mut output.program);
+        if !problems.is_empty() {
+            return Unit { map, diags: problems, program: None, inputs };
+        }
+    }
     match result {
         Ok(output) => Unit { map, diags: output.warnings, program: Some(output.program), inputs },
         // Never let a program fail without a reason.

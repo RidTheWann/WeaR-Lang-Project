@@ -813,3 +813,122 @@ fn programs_for_a_page_say_so() {
         assert!(shown.contains(needle), "{shown}");
     }
 }
+
+const SHADER: &str = "import gpu
+import math
+
+struct V:
+    x: float
+    y: float
+    def __add__(self, o: V) -> V: return V(self.x + o.x, self.y + o.y)
+
+const SHIFT = V(0.25, 0.5)
+
+def wave(x: float) -> float:
+    var s = 0.0
+    for i in range(1, 9):
+        if i == 3: continue
+        s += math.sin(x * i) / i
+    return s
+
+def picture(x: float, y: float) -> gpu.Pixel:
+    p = V(x / gpu.width(), y / gpu.height()) + SHIFT
+    t = gpu.sample(0, p.x, p.y)
+    return gpu.Pixel(wave(p.x) ** 2, min(t.g, gpu.value(3)), -7 // 2, 1)
+
+if gpu.open(64, 64): gpu.draw(gpu.shader(picture))
+";
+
+#[test]
+fn shaders_are_translated_for_the_graphics_processor() {
+    let dir = Dir::new("gpu");
+    dir.write("app.wr", SHADER);
+    dir.ok(&["build", "app.wr", "--target", "web", "-o", "page.html"]);
+    let page = dir.read("page.html");
+    for part in ["#version 300 es", "wr_sample(v", "wr_value(", "sin((", "gl_FragCoord.x, gl_FragCoord.y", "continue;"] {
+        assert!(page.contains(part), "{part}");
+    }
+    // The same name in two modules stands for two shaders.
+    dir.write("other.wr", "import gpu\ndef picture(x: float, y: float) -> gpu.Pixel: return gpu.Pixel(0.125, 0, 0, 1)\n");
+    dir.write("two.wr", &format!("import other\n{SHADER}\ngpu.draw(gpu.shader(other.picture))\n"));
+    dir.ok(&["build", "two.wr", "--target", "web", "-o", "two.html"]);
+    assert_eq!(dir.read("two.html").matches("wear_gpu.code.set(\"picture").count(), 2);
+}
+
+#[test]
+fn gpu_run_waits_for_the_graphics_processor() {
+    if !has("node") {
+        return;
+    }
+    let dir = Dir::new("gpu-run");
+    dir.write(
+        "app.wr",
+        "import gpu\nvar n = 0\ndef frame(dt: float):\n    global n\n    n += 1\n    if n == 2: gpu.open(8, 8)\n    \
+         if n == 6: raise Error(\"end\")\n    print(n, dt, gpu.load())\nprint(gpu.calm())\ngpu.run(frame)\n",
+    );
+    // A page with a clock of our own: 100 ms for each picture of the screen, and a fence that is late once.
+    dir.write(
+        "page.mjs",
+        "let next = null, now = 0, asked = 0; const on = {};
+const gl = new Proxy({ TIMEOUT_EXPIRED: 1, clientWaitSync: () => (++asked === 1 ? 1 : 2), fenceSync: () => ({}) }, { get: (o, k) => o[k] ?? (() => ({})) });
+const canvas = { style: {}, getContext: () => gl, addEventListener: (n, f) => { on[n] = f; } };
+globalThis.document = { createElement: () => canvas, body: { append() {} }, addEventListener: (n, f) => { on[n] = f; } };
+globalThis.requestAnimationFrame = (f) => { next = f; };
+globalThis.matchMedia = () => ({ matches: true });
+await import('./app.mjs');
+const tick = (ms) => { const f = next; next = null; now += ms; f(now); };
+tick(100); tick(100); tick(100); tick(100);
+on.visibilitychange(); tick(60000);
+on.webglcontextlost(); tick(100);
+tick(100);
+",
+    );
+    dir.ok(&["build", "app.wr", "--target", "js", "-o", "app.mjs"]);
+    let got = Command::new("node").arg("page.mjs").current_dir(&dir.0).output().unwrap();
+    assert_eq!(text(&got.stdout), "true\n1 0.0 0.0\n2 0.1 0.0\n3 0.2 200.0\n4 0.25 200.0\n5 0.1 0.0\n", "{}", text(&got.stderr));
+    assert!(text(&got.stderr).contains("Error: end"), "{}", text(&got.stderr));
+    // Without a page nothing happens.
+    dir.write("bare.wr", "import gpu\ngpu.run(lambda dt: print(dt))\nprint(gpu.open(8, 8), gpu.load(), gpu.calm())\n");
+    dir.ok(&["build", "bare.wr", "--target", "js", "-o", "bare.mjs"]);
+    let got = Command::new("node").arg("bare.mjs").current_dir(&dir.0).output().unwrap();
+    assert_eq!(text(&got.stdout), "false 0.0 false\n", "{}", text(&got.stderr));
+}
+
+#[test]
+fn what_a_shader_cannot_do_is_an_error() {
+    let dir = Dir::new("gpu-errors");
+    for (body, message) in [
+        ("    xs = [x, y]\n    return gpu.Pixel(xs[0], 0, 0, 1)", "the graphics processor only knows numbers"),
+        ("    print(x)\n    return gpu.Pixel(x, 0, 0, 1)", "the graphics processor cannot print"),
+        ("    return gpu.Pixel(down(x), 0, 0, 1)", "a function for the graphics processor cannot call itself"),
+        ("    return gpu.Pixel(count, 0, 0, 1)", "`count` is a variable"),
+    ] {
+        let text = format!(
+            "import gpu\nvar count = 1.0\ndef down(x: float) -> float: return x if x < 1 else down(x - 1)\n\
+             def f(x: float, y: float) -> gpu.Pixel:\n{body}\ndef more():\n    global count\n    count += 1\n\
+             more()\nif gpu.open(9, 9): gpu.draw(gpu.shader(f))\n"
+        );
+        dir.write("app.wr", &text);
+        let got = dir.run(&["check", "app.wr", "--target", "web", "--msg", "en"]);
+        let shown = String::from_utf8_lossy(&got.stderr).into_owned() + &String::from_utf8_lossy(&got.stdout);
+        assert!(!got.status.success() && shown.contains(message), "{message}\n{shown}");
+    }
+}
+
+#[test]
+fn gpu_derivatives_need_neighbouring_pixels() {
+    let dir = Dir::new("gpu-vertex");
+    dir.write(
+        "app.wr",
+        "import gpu
+def derivative(x: float) -> float: return gpu.slope_x(x)
+def corner(index: int) -> gpu.Vertex:
+    return gpu.Vertex(derivative(float(index)), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+def color(v: gpu.Vertex) -> gpu.Pixel: return gpu.Pixel(v.x, 0, 0, 1)
+if gpu.open(4, 4): gpu.draw(gpu.mesh_shader(corner, color), count=3)
+",
+    );
+    let got = dir.run(&["check", "app.wr", "--target", "web", "--msg", "en"]);
+    let shown = text(&got.stderr);
+    assert!(!got.status.success() && shown.contains("require a pixel shader") && shown.contains("app.wr:2:"), "{shown}");
+}

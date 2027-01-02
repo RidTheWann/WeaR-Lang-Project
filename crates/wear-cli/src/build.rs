@@ -83,7 +83,7 @@ fn emit_c_for(program: &Program, map: &SourceMap, options: COptions) -> Result<C
 
 pub fn emit_js(program: &Program, map: &SourceMap, lib: bool) -> JsOutput {
     let mut output = wear_backend_js::emit(program, map, &JsOptions { lib });
-    output.code = support::prepend_js(output.code, &program.std_modules);
+    output.code = support::prepend_js(wear_backend_js::gpu::table(program) + &output.code, &program.std_modules);
     output
 }
 

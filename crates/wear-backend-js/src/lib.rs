@@ -42,6 +42,7 @@
 mod analysis;
 mod expr;
 mod func;
+pub mod gpu;
 mod host;
 mod js;
 mod names;
