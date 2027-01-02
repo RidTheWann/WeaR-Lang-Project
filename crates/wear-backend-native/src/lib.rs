@@ -76,8 +76,10 @@ pub fn compile(
     program
 }
 
-/// Functions per thread that are worth starting it.
-const WORTH_A_THREAD: usize = 200;
+/// Instructions that are worth starting a thread for them: what takes half a millisecond.
+const WORTH_A_THREAD: usize = 1500;
+/// Small functions go to the threads in groups with so many instructions.
+const GROUP: usize = 300;
 
 fn optimise(i: usize, cx: &opt::Context) -> Fun {
     let check = |f: &Fun| {
@@ -106,36 +108,44 @@ pub fn encode(module: &Module, options: &Options) -> Vec<Code> {
     let funs = &module.funs[..];
     let cx = opt::Context::new(funs, module.quiet);
     let compile = |i: usize| x64::compile(&optimise(i, &cx), options);
-    let worth = funs.len() / WORTH_A_THREAD + 1;
+    let size = |i: usize| funs[i].blocks.iter().map(|b| b.insts.len() + 1).sum::<usize>();
+    let sizes: Vec<usize> = (0..funs.len()).map(size).collect();
+    let worth = sizes.iter().sum::<usize>() / WORTH_A_THREAD + 1;
     // Asking for the number of processors takes longer than compiling a small program.
     let threads = if worth == 1 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get().min(worth)) };
     if threads == 1 {
         return (0..funs.len()).map(compile).collect();
     }
+    // The biggest functions come first, or the last thread would still be busy with one of them when all others are done.
+    let mut order: Vec<usize> = (0..funs.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(sizes[i]));
+    let mut sum = 0;
+    let groups: Vec<&[usize]> = order
+        .chunk_by(|&i, _| {
+            sum += sizes[i];
+            let full = sum >= GROUP;
+            sum = if full { 0 } else { sum };
+            !full
+        })
+        .collect();
     let next = AtomicUsize::new(0);
     let (send, receive) = mpsc::channel();
     std::thread::scope(|scope| {
         for _ in 0..threads {
-            let (send, next, compile) = (send.clone(), &next, &compile);
-            scope.spawn(move || loop {
-                // Not one by one: most functions are tiny.
-                let from = next.fetch_add(16, Ordering::Relaxed);
-                let part = from..funs.len().min(from + 16);
-                if part.is_empty() {
-                    return;
-                }
-                let code: Vec<Code> = part.map(compile).collect();
-                if send.send((from, code)).is_err() {
-                    return;
+            let (send, next, compile, groups) = (send.clone(), &next, &compile, &groups);
+            scope.spawn(move || {
+                while let Some(group) = groups.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let code: Vec<Code> = group.iter().map(|&i| compile(i)).collect();
+                    if send.send((*group, code)).is_err() {
+                        return;
+                    }
                 }
             });
         }
         drop(send);
         let mut all = vec![Code::default(); funs.len()];
-        for (from, code) in receive {
-            for (i, c) in code.into_iter().enumerate() {
-                all[from + i] = c;
-            }
+        for (group, code) in receive {
+            group.iter().zip(code).for_each(|(&i, c)| all[i] = c);
         }
         all
     })
