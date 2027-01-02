@@ -1,7 +1,9 @@
 //! Running other programs: replacing this process, and running with captured output and a time limit.
 
+use std::fs::File;
 use std::io::{Read, Write};
-use std::process::{Command, ExitStatus, Stdio};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// Exit status as a shell reports it: 128 + signal for programs killed by a signal.
@@ -62,7 +64,7 @@ pub fn own_group(cmd: &mut Command) {
 }
 
 /// Kills a process started after [`own_group`], together with everything it started.
-pub fn kill_tree(child: &mut std::process::Child) {
+pub fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     {
         extern "C" {
@@ -88,12 +90,10 @@ fn drain(source: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>>
     })
 }
 
-/// Runs `cmd` with `stdin` as its input and captures everything.
-pub fn capture(mut cmd: Command, stdin: &[u8], limit: Duration) -> std::io::Result<Captured> {
+/// Starts `cmd` with `stdin` as its input.
+fn start(cmd: &mut Command, stdin: &[u8]) -> std::io::Result<Child> {
     cmd.stdin(if stdin.is_empty() { Stdio::null() } else { Stdio::piped() });
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    own_group(&mut cmd);
-    let start = Instant::now();
+    own_group(cmd);
     let mut child = cmd.spawn()?;
     if let Some(mut pipe) = child.stdin.take() {
         let data = stdin.to_vec();
@@ -102,29 +102,60 @@ pub fn capture(mut cmd: Command, stdin: &[u8], limit: Duration) -> std::io::Resu
             let _ = pipe.write_all(&data);
         });
     }
+    Ok(child)
+}
+
+/// Waits for the end of the program, and kills it when the time is over or `too_much` says so.
+fn finish(child: &mut Child, limit: Duration, too_much: impl Fn() -> bool) -> std::io::Result<(Option<i32>, Duration)> {
+    let start = Instant::now();
+    let mut pause = Duration::from_micros(200);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok((Some(status_code(status)), start.elapsed()));
+        }
+        if start.elapsed() >= limit || too_much() {
+            kill_tree(child);
+            return Ok((None, start.elapsed()));
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(5));
+    }
+}
+
+/// Runs `cmd` with `stdin` as its input and captures everything.
+pub fn capture(mut cmd: Command, stdin: &[u8], limit: Duration) -> std::io::Result<Captured> {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = start(&mut cmd, stdin)?;
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(std::io::Error::other("no output pipes"));
     };
     let (stdout, stderr) = (drain(stdout), drain(stderr));
-    let mut pause = Duration::from_micros(200);
-    let code = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status_code(status));
-        }
-        if start.elapsed() >= limit {
-            kill_tree(&mut child);
-            break None;
-        }
-        std::thread::sleep(pause);
-        pause = (pause * 2).min(Duration::from_millis(5));
-    };
-    let elapsed = start.elapsed();
+    let (code, elapsed) = finish(&mut child, limit, || false)?;
     Ok(Captured {
         code,
         stdout: stdout.join().unwrap_or_default(),
         stderr: stderr.join().unwrap_or_default(),
         elapsed,
     })
+}
+
+/// Like [`capture`], but the output goes through two files, `name.stdout` and `name.stderr`, which are removed again.
+/// For Wine: its background services inherit the output of the program that starts them and never close it, so a pipe
+/// would not end.
+pub fn capture_in_files(mut cmd: Command, stdin: &[u8], limit: Duration, name: &Path) -> std::io::Result<Captured> {
+    let (out, err) = (name.with_extension("stdout"), name.with_extension("stderr"));
+    cmd.stdout(File::create(&out)?).stderr(File::create(&err)?);
+    let mut child = start(&mut cmd, stdin)?;
+    let size = |file| std::fs::metadata(file).map_or(0, |m| m.len());
+    let ended = finish(&mut child, limit, || size(&out).max(size(&err)) > MAX_CAPTURE);
+    let take = |file| {
+        let data = std::fs::read(file);
+        let _ = std::fs::remove_file(file);
+        data
+    };
+    let (stdout, stderr) = (take(&out)?, take(&err)?);
+    let (code, elapsed) = ended?;
+    Ok(Captured { code, stdout, stderr, elapsed })
 }
 
 #[cfg(all(test, unix))]
@@ -143,6 +174,17 @@ mod tests {
         assert_eq!((got.code, got.out().as_str(), got.err().as_str()), (Some(7), "hello", "err\n"));
         let got = capture(sh("kill -9 $$"), b"", Duration::from_secs(10)).unwrap();
         assert_eq!(got.code, Some(137));
+    }
+
+    #[test]
+    fn output_in_files_ends_with_the_program() {
+        let name = std::env::temp_dir().join(format!("wear-proc-{}", std::process::id()));
+        // The process in the background keeps the output open.
+        let got = capture_in_files(sh("sleep 5 & cat; echo err >&2; exit 7"), b"hello", Duration::from_secs(30), &name).unwrap();
+        assert_eq!((got.code, got.out().as_str(), got.err().as_str()), (Some(7), "hello", "err\n"));
+        assert!(got.elapsed < Duration::from_secs(4) && !name.with_extension("stdout").exists());
+        let got = capture_in_files(sh("echo a; sleep 30"), b"", Duration::from_millis(300), &name).unwrap();
+        assert_eq!((got.code, got.out().as_str()), (None, "a\n"));
     }
 
     #[test]

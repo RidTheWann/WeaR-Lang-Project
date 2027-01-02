@@ -298,7 +298,9 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
     let leaks = if expected_code == 0 && cfg!(target_os = "linux") { 1 } else { 0 };
     cmd.env("ASAN_OPTIONS", format!("detect_leaks={leaks}:exitcode=99"));
     cmd.env("UBSAN_OPTIONS", "halt_on_error=1:exitcode=99:print_stacktrace=1");
-    let got = proc::capture(cmd, &side("in").unwrap_or_default(), limit).map_err(|e| e.to_string());
+    let input = side("in").unwrap_or_default();
+    let got = if wine { proc::capture_in_files(cmd, &input, limit, &dir) } else { proc::capture(cmd, &input, limit) };
+    let got = got.map_err(|e| e.to_string());
     let _ = std::fs::remove_dir_all(&dir);
     if wine {
         let _ = std::fs::remove_file(&exe);
