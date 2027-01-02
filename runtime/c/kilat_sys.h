@@ -43,6 +43,10 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Macros in the headers of glibc from version 2.43 on, which keep the `const` of the argument */
+#undef memchr
+#undef strchr
+
 #define WRK_INLINE static inline __attribute__((always_inline))
 /* wear_rt.c has an fmod of its own, and everything else of libm is missing. */
 #define WR_TEST_FMOD 1
