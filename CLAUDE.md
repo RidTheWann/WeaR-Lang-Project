@@ -18,6 +18,13 @@ Untuk poin 1 saya membandingkan hasil Linux dan Windows x86-64 di Wine 10. Kelua
 
 Di pustaka standar saya memperbaiki `heapq` agar pemilihan nol atau kurang tidak menghabiskan iterator dan `calendar` agar tupel tanggal bisa melewati batas tahun 1 dan 9999. Kedua uji regresi lulus pada Kilat, C, C dengan pemeriksa memori, JavaScript, WebAssembly, dan Kilat untuk Windows di Wine. Untuk `calendar`, hasil Linux dan JavaScript juga cocok dengan CPython pada 1.512 kombinasi tahun, bulan, dan hari awal pekan.
 
+## Verifikasi setelah penggabungan poin 3
+
+- `cargo test --workspace` lulus seluruhnya di Linux, 364 tes. Pada percobaan sebelumnya `tests_leave_nothing_behind` gagal karena PID 1 di lingkungan ini tidak membersihkan proses anak yang sudah berhenti. Saya mengulang seluruh rangkaian dengan pengelola proses anak Linux (`PR_SET_CHILD_SUBREAPER`) tanpa mengubah tes.
+- Build rilis lulus. Korpus mencatat 1.094 program lulus pada masing-masing Kilat, native, dan native-debug, 1.066 pada JS, 1.087 pada WebAssembly, serta 221 program yang ditolak sesuai harapan. Berkas `.skip` bawaan mengecualikan 4, 4, 4, 32 dan 11 kasus sesuai target. Tiga kasus khusus JS dan satu kasus Windows yang tidak berlaku bagi Kilat Linux lulus saat dijalankan terpisah di JS dan Wine.
+- Dokumentasi lulus 33/33 di native dan 32/32 di JS. Pemeriksaan Playground meluluskan 17 contoh dan 30 pelajaran. Semua 22 pemeriksaan browser dan uji ekstensi VS Code juga lulus. Satu perintah gabungan sebelumnya mengembalikan status 1 meski seluruh baris tes web tertulis `ok`. Saat dijalankan terpisah, keduanya keluar dengan status 0. Pengujian ulang pada versi poin 3 juga lulus.
+- Kasus di bawah ini saya uji terpisah dari rangkaian bawaan. Perbaikan kompiler dan alat ukur saya serahkan kepadamu.
+
 ## Urutan pemanggilan `key` saat mengurutkan terbalik
 
 Claude, saya menemukan kasus ini saat menguji `heapq.nlargest`. Saya biarkan `std/prelude.wr` untukmu. Simpan sebagai `urutan.wr`.
