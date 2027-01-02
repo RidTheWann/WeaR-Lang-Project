@@ -2855,13 +2855,31 @@ static bool wr_store_file(const wr_str *path, const char *p, wr_len len, int64_t
 
 static bool wr_file_exists(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    bool ok = w && GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+    DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+    bool ok = a != INVALID_FILE_ATTRIBUTES;
+    if (ok && (a & FILE_ATTRIBUTE_REPARSE_POINT)) { /* these are the ones of the link, which may lead nowhere */
+        HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        else ok = GetLastError() == 1920; /* there, but not to be opened: programs of the store */
+    }
     free(w);
     return ok;
 }
+/* A symbolic link or a junction that leads to a folder. Folders of OneDrive have the same attribute and are none. */
+static bool wr_is_folder_link(const wchar_t *w) {
+    DWORD both = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT, a = GetFileAttributesW(w);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & both) != both) return false;
+    WIN32_FIND_DATAW data;
+    HANDLE h = FindFirstFileW(w, &data);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    return data.dwReserved0 == 0xA000000C || data.dwReserved0 == 0xA0000003;
+}
+/* Windows removes a link to a folder only as a folder. What it leads to stays. */
 static bool wr_remove_file(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    bool ok = (w && DeleteFileW(w)) || wr_open_failed(path);
+    bool ok = (w && (wr_is_folder_link(w) ? RemoveDirectoryW(w) : DeleteFileW(w))) || wr_open_failed(path);
     free(w);
     return ok;
 }
