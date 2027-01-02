@@ -6,11 +6,12 @@ use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::{Block, Expr, ExprKind, FieldDef, Ident, Import, Module, Stmt, StmtKind, TypeExpr, TypeExprKind};
 use wear_syntax::diag::Diag;
+use wear_syntax::dialect::Dialect;
 use wear_syntax::lexer::Lexed;
 use wear_syntax::pack::Packed;
 use wear_syntax::scan::{Facts, EXITS};
 use wear_syntax::source::{FileId, SourceMap, Span};
-use wear_syntax::{parse_read, ParseOptions};
+use wear_syntax::{dialect_of, parse_read, ParseOptions};
 
 /// Index into [`Loaded::mods`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -61,6 +62,27 @@ fn has_word(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(i, _)| !inside(text[..i].chars().next_back()) && !inside(text[i + word.len()..].chars().next()))
 }
 
+/// Which words a module says.
+struct Says {
+    letters: Letters,
+    /// Keywords may stand there in the language of the file.
+    dialect: Option<&'static Dialect>,
+    /// It has a `|>`, and behind that no parenthesis follows a name: `x |> type`.
+    pipes: bool,
+}
+
+impl Says {
+    fn of(text: &str, options: &ParseOptions) -> Says {
+        let letters = Letters::of(text);
+        Says { pipes: letters.say(text, "|>"), letters, dialect: dialect_of(text, options) }
+    }
+
+    fn any(&self, text: &str, words: &[&str]) -> bool {
+        let say = |w: &str| self.letters.say(text, w) || self.pipes && w.strip_suffix('(').is_some_and(|f| self.letters.say(text, f));
+        words.iter().any(|w| say(w) || self.dialect.is_some_and(|d| d.spellings(w).iter().any(|w| say(w))))
+    }
+}
+
 pub struct Loaded {
     /// Every module after the modules it imports; the prelude comes first.
     pub mods: Vec<Parsed>,
@@ -90,6 +112,8 @@ pub struct Loaded {
     pub main: ModId,
     /// The main file is not a program, but the module whose tests run.
     pub tested: bool,
+    /// The files of the program if it is `tested`, for the conditions in the reports.
+    pub texts: HashMap<FileId, String>,
     /// Every file could be parsed.
     pub syntax_ok: bool,
     /// Those of [`EXITS`] that some module names.
@@ -165,6 +189,7 @@ impl Loaded {
             std_modules: vec![],
             main: ModId(0),
             tested: false,
+            texts: HashMap::default(),
             syntax_ok: true,
             redirects: false,
             reflects: false,
@@ -280,7 +305,7 @@ impl ModuleLoader<'_> {
         }
         let short = name.rsplit('/').next().unwrap_or(name).to_string();
         let id = self.add(Parsed {
-            ast: Module { file, body },
+            ast: Module { file, body, piped: vec![] },
             name: short,
             is_std: true,
             facts: Some(facts),
@@ -337,11 +362,14 @@ impl ModuleLoader<'_> {
         } else if self.options.tests == crate::Tests::Check {
             crate::test_blocks::own_names(&mut ast.body);
         } else {
-            crate::test_blocks::run(&mut ast.body, &self.map.file(file).text);
+            crate::test_blocks::run(&mut ast.body);
             self.out.tested = true;
         }
-        let letters = Letters::of(&self.map.file(file).text);
-        let has = |words: &[&str]| words.iter().any(|w| letters.say(&self.map.file(file).text, w));
+        if self.options.tests == crate::Tests::Run {
+            self.out.texts.insert(file, self.map.file(file).text.to_string());
+        }
+        let says = Says::of(&self.map.file(file).text, &options);
+        let has = |words: &[&str]| says.any(&self.map.file(file).text, words);
         let inner_uses = crate::inner_classes::module(&mut ast.body, self.diags);
         if has(&["yield", "hasilkan"]) {
             crate::sends::module(&mut ast.body, self.diags);
@@ -361,7 +389,7 @@ impl ModuleLoader<'_> {
         if has(&["map("]) && !crate::kinds::defines(&ast.body, "map") {
             crate::star_args::map_rows(&mut ast.body);
         }
-        if has(&[".format,", ".format)", ".format\n", ".format\r"]) {
+        if has(&[".format,", ".format)", ".format\n", ".format\r"]) || says.pipes && has(&[".format"]) {
             crate::star_args::formats(&mut ast.body);
         }
         if has(&["next("]) {
@@ -399,7 +427,8 @@ impl ModuleLoader<'_> {
             }
         }
         self.stack.pop();
-        let has = |words: &[&str]| words.iter().any(|w| letters.say(&self.map.file(file).text, w));
+        crate::pipes::module(&mut ast, &self.out.mods, &self.out.imports);
+        let has = |words: &[&str]| says.any(&self.map.file(file).text, words);
         self.out.drops_names |= !self.keep_names && has(&[", **", ",**"]);
         if has(&["__gt__", "__le__", "__ge__"]) {
             decorate::order(&mut ast.body);
@@ -432,7 +461,7 @@ impl ModuleLoader<'_> {
             crate::argparse::run(&mut ast, &mut self.out.imports, &program, self.diags);
         }
         if has(&["unittest"]) && imports_std(&self.out, &ast.body, "unittest") {
-            let is_main = self.stack.is_empty();
+            let is_main = self.stack.is_empty() && !self.out.tested;
             let name = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".wr").to_string();
             crate::unittest::pass(&mut ast, &mut self.out.imports, if is_main { "__main__" } else { &name }, self.diags);
         }
@@ -466,7 +495,7 @@ impl ModuleLoader<'_> {
         let name = if name == "mod" { path.rsplit('/').nth(1).unwrap_or("mod").to_string() } else { name };
         let id = self.add(Parsed { ast, name, is_std: false, facts: None, unions, mixes: false, says_mixed, inner_uses });
         self.hooks.extend(hooks.into_iter().map(|h| h.of(id)));
-        self.letters.insert(file, letters);
+        self.letters.insert(file, says.letters);
         self.done.insert(path, id);
         id
     }

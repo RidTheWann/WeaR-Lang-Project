@@ -11,6 +11,11 @@ fn absolute(path: &Path) -> Option<String> {
     std::path::absolute(path).ok().map(|p| normalize(&p.to_string_lossy()))
 }
 
+/// With one `/` at the end.
+fn folder(path: &str) -> String {
+    format!("{}/", path.trim_end_matches('/'))
+}
+
 /// The nearest folder at or above `dir` with a `wear.toml`. A package inside `wear_modules` belongs to the project that
 /// has installed it.
 pub fn project_of(dir: &Path) -> Option<PathBuf> {
@@ -38,16 +43,19 @@ pub struct Lookup {
     /// The current folder, if files are named relative to it.
     base: Option<String>,
     project: Option<Project>,
+    /// Without a project: a folder whose files can be imported from everywhere.
+    start: Option<String>,
     /// The files that this depends on, until someone asks for them.
     pub inputs: RefCell<Vec<PathBuf>>,
 }
 
 impl Lookup {
-    pub fn new(main: &Path) -> Lookup {
+    pub fn new(main: &Path, start: Option<&Path>) -> Lookup {
         let base = if main.is_absolute() { None } else { absolute(Path::new(".")) };
         let project = project_of(main.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
         let inputs = project.iter().flat_map(|p| [p.join(MANIFEST), p.join(LOCK)]).collect();
-        Lookup { base, project: project.and_then(|p| Project::read(&p)), inputs: RefCell::new(inputs) }
+        let start = start.and_then(absolute).map(|f| folder(&f));
+        Lookup { base, project: project.and_then(|p| Project::read(&p)), start, inputs: RefCell::new(inputs) }
     }
 
     /// The short name of a file or folder, relative to the current folder if the main file is named like that.
@@ -77,7 +85,10 @@ impl Lookup {
     pub fn home(&self, file: &str) -> Home {
         match self.package_of(file) {
             Some(folder) => Home::Package(self.shown(&folder)),
-            None => self.project.as_ref().map_or(Home::Nowhere, |p| Home::Project(self.shown(&p.root))),
+            None => {
+                let root = self.project.as_ref().map(|p| &p.root).or(self.start.as_ref());
+                root.map_or(Home::Nowhere, |f| Home::Project(self.shown(f)))
+            }
         }
     }
 
@@ -153,7 +164,6 @@ fn parts(path: &str) -> Vec<&str> {
 
 impl Project {
     fn read(root: &Path) -> Option<Project> {
-        let folder = |path: &str| format!("{}/", path.trim_end_matches('/'));
         let root_path = absolute(root)?;
         let mut out = Project { root: folder(&root_path), name: None, folders: vec![], dependencies: vec![], problem: None };
         match Manifest::read(&root.join(MANIFEST)) {
@@ -195,7 +205,7 @@ mod tests {
     fn lookup(base: Option<&str>, root: &str) -> Lookup {
         let folders = vec![("tools".to_string(), "/w/tools/".to_string())];
         let project = Project { root: root.into(), name: Some("app".into()), folders, dependencies: vec!["gone".into()], problem: None };
-        Lookup { base: base.map(String::from), project: Some(project), inputs: RefCell::default() }
+        Lookup { base: base.map(String::from), project: Some(project), start: None, inputs: RefCell::default() }
     }
 
     #[test]

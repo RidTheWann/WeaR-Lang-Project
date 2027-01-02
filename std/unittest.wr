@@ -590,8 +590,11 @@ def _reason(t: _Test) -> str?:
 def _report(e: Error, place: str) -> str:
     colon = place.rfind(":")
     at = "" if place == "" else f"  File \"{place[:colon]}\", line {place[colon + 1:]}\n"
-    text = str(e)
-    return f"Traceback (most recent call last):\n{at}{type(e)}{': ' if text != '' else ''}{text}\n"
+    var text = str(e)
+    if text != "": text = ": " + text
+    if __is_tested():
+        if isinstance(e, AssertionError) and e.__why != "": text += "\n  " + e.__why
+    return f"Traceback (most recent call last):\n{at}{type(e)}{text}\n"
 
 class _TextResult(TestResult):
     __out: sys.TextIO
@@ -695,7 +698,7 @@ def _matches(id: str, pattern: str) -> bool:
     return re.fullmatch(".*".join(parts), id) is not none
 
 def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? = none, testRunner: TextTestRunner? = none, testLoader: TestLoader? = none, exit: bool = true,
-        verbosity: int = 1, failfast: bool = false, catchbreak: bool = false, buffer: bool = false, __suites: list[_Suite] = [], __up: (fn())? = none, __down: (fn())? = none) -> TestProgram:
+        verbosity: int = 1, failfast: bool = false, catchbreak: bool = false, buffer: bool = false, __suites: list[_Suite] = [], __up: (fn())? = none, __down: (fn())? = none, __tested: bool = false) -> TestProgram:
     var level = verbosity
     var fast = failfast
     names: list[str] = []
@@ -733,5 +736,7 @@ def main(module: str? = "__main__", defaultTest: str? = none, argv: list[str]? =
     runner = testRunner ?? TextTestRunner(none, true, level, fast)
     result = runner.run(suite)
     if exit:
-        raise SystemExit(5 if result.testsRun == 0 and len(result.skipped) == 0 else (0 if result.wasSuccessful() else 1))
+        status = 5 if result.testsRun == 0 and len(result.skipped) == 0 else (0 if result.wasSuccessful() else 1)
+        # `wear test` has its own sign for a good end.
+        if status != 0 or not __tested: raise SystemExit(status)
     return TestProgram(result)

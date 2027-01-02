@@ -27,6 +27,9 @@ pub struct DiskLoader {
     pub overlay: HashMap<PathBuf, String>,
     /// The main file, which tells where to look for packages.
     pub main: PathBuf,
+    /// A folder that stands for the one of the project if the main file has none: a test file is not always beside the
+    /// program.
+    pub start: Option<PathBuf>,
     pub lookup: OnceCell<Lookup>,
     /// Every path that was asked for, found or not: `wear watch` waits for changes of these.
     pub requested: RefCell<Vec<PathBuf>>,
@@ -41,7 +44,7 @@ impl DiskLoader {
     }
 
     fn lookup(&self) -> &Lookup {
-        self.lookup.get_or_init(|| Lookup::new(&self.main))
+        self.lookup.get_or_init(|| Lookup::new(&self.main, self.start.as_deref()))
     }
 }
 

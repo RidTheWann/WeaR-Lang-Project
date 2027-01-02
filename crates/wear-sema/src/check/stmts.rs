@@ -86,7 +86,8 @@ impl<'a> Checker<'a> {
             self.local_functions(b);
         }
         // `__getattr__` for one name need not reach all of the method.
-        let for_name = matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if self.d.func(f).name().contains(' '));
+        let is_for_name = |n: &str| n.contains(' ') && !n.starts_with(ast::TEST);
+        let for_name = matches!(self.insts[self.cxr().inst.ix()].kind, InstKind::Fn(f) if is_for_name(self.d.func(f).name()));
         let mut warned = self.cxr().env.is_std || self.cxr().skipping;
         for s in b {
             if !self.cxr().flow.dead {
@@ -2711,26 +2712,6 @@ impl<'a> Checker<'a> {
                 vec![]
             }
         }
-    }
-
-    fn assert_stmt(&mut self, cond: &'a Expr, msg: Option<&'a Expr>, span: Span) -> TBlock {
-        let c = self.cond(cond);
-        self.cx().flow = c.no;
-        let text = match msg {
-            Some(m) => {
-                let x = self.value(m, None);
-                self.to_str(x)
-            }
-            None => str_lit("", span),
-        };
-        self.cx().flow = c.yes;
-        if c.known == Some(false) && !matches!(cond.kind, ExprKind::Bool(_)) {
-            // `assert isinstance(n, int)` in a call with a text: the rest may not fit.
-            self.flow().dead = true;
-            self.cx().quiet = true;
-        }
-        let panic = st(TS::Expr(TExpr::new(TK::Stop(Stop::Assert, text.boxed()), NEVER, span)), span);
-        vec![st(TS::If(not(c.expr), vec![panic], vec![]), span)]
     }
 
     // ----------------------------------------------------- code nobody calls

@@ -1,6 +1,7 @@
 //! Expressions.
 
 use super::*;
+use crate::scan;
 use crate::token::{FTok, Spec};
 
 /// Binding strength of the binary operators.
@@ -32,21 +33,18 @@ enum Infix {
     Pipe,
 }
 
-/// Functions that take a function first and then the values, which is where a pipe puts its left side.
-const FUNCTION_FIRST: [&str; 7] = ["map", "filter", "reduce", "takewhile", "dropwhile", "filterfalse", "starmap"];
-
 /// `_`, which stands for the left side of a pipe.
 fn is_place(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Name(n) if &**n == "_")
 }
 
-/// `f(x)` of `await f(x)`
-fn without_await(e: &mut Expr) -> &mut Expr {
-    if !matches!(e.kind, ExprKind::Await(_)) {
+/// `f(x)` of `await f(x)`, for so many times `await`.
+fn behind_await(e: &mut Expr, times: usize) -> &mut Expr {
+    if times == 0 || !matches!(e.kind, ExprKind::Await(_)) {
         return e;
     }
     let ExprKind::Await(inner) = &mut e.kind else { unreachable!() };
-    without_await(inner)
+    behind_await(inner, times - 1)
 }
 
 /// The `_` at the start of `_.strip()[0]`
@@ -59,6 +57,19 @@ fn place_in_front(e: &mut Expr) -> Option<&mut Expr> {
         ExprKind::Call { callee: e, .. } | ExprKind::Unwrap(e) | ExprKind::Await(e) => place_in_front(e),
         _ => None,
     }
+}
+
+/// Every `_` where the value of a pipe can go: in front, and the arguments of the last call.
+fn places(e: &mut Expr) -> Vec<&mut Expr> {
+    if !matches!(e.kind, ExprKind::Call { .. }) {
+        return place_in_front(e).into_iter().collect();
+    }
+    let ExprKind::Call { callee, args } = &mut e.kind else { unreachable!() };
+    let given = args.iter_mut().map(|a| match &mut a.value {
+        Expr { kind: ExprKind::Star(e), .. } => &mut **e,
+        e => e,
+    });
+    place_in_front(callee).into_iter().chain(given.filter(|e| is_place(e))).collect()
 }
 
 /// `class.literal(value)`: `b"..."` and `2j` are written with a type of the library.
@@ -438,65 +449,78 @@ impl Parser<'_> {
     /// The call that `value |> ...` stands for; the operator is the token `at`.
     fn piped(&mut self, value: Expr, start: usize, at: usize) -> P<Expr> {
         let first = self.pos;
-        let mut to = if self.at_lambda() { self.lambda()? } else { self.operand(level::PIPE + 1, at)? };
-        let whole = self.span_from(start);
+        let lambda = self.at_lambda();
+        let mut to = if lambda { self.lambda()? } else { self.operand(level::PIPE + 1, at)? };
+        let function = to.span;
+        // In a chain over several lines every line stands for itself: an error names the one where it happens.
+        let span = match self.toks[first].line {
+            line if line == self.toks[start].line => self.span_from(start),
+            line if line == self.toks[at].line => self.span_from(at),
+            _ => function,
+        };
+        let awaits = self.toks[first..self.pos].iter().take_while(|t| t.kw() == Some(Kw::Await)).count();
+        let target = behind_await(&mut to, awaits);
         // `(f(x))` is a value, and so a function that is to be called.
-        let closed = self.toks[first].is(Op::LParen) && self.pair(first) == Some(self.pos - 1);
+        let open = first + awaits;
+        let closed = lambda || self.toks[open].is(Op::LParen) && self.pair(open) == Some(self.pos - 1);
         if !closed {
-            let function = to.span;
-            if let ExprKind::Call { callee, args } = &mut without_await(&mut to).kind {
-                let mut places = args.iter_mut().filter_map(|a| {
-                    let e = match &mut a.value {
-                        Expr { kind: ExprKind::Star(e), .. } => &mut **e,
-                        e => e,
-                    };
-                    is_place(e).then_some(e)
-                });
-                if let Some(place) = places.next() {
-                    if let Some(again) = places.next() {
-                        let span = again.span;
-                        self.error(span, "the value of `|>` can have only one place", "nilai dari `|>` hanya punya satu tempat");
-                        self.help("use a function: `x |> (v => f(v, v))`", "pakai fungsi: `x |> (v => f(v, v))`");
-                        return Err(Reported);
-                    }
-                    *place = value;
-                    to.span = whole;
-                    return Ok(to);
-                }
-                if place_in_front(callee).is_none() {
-                    let name = match &callee.kind {
-                        ExprKind::Name(n) if !self.defs.contains(n) => Some(n),
-                        ExprKind::Attr { obj, name, .. } => {
-                            matches!(&obj.kind, ExprKind::Name(m) if matches!(&**m, "functools" | "itertools")).then_some(&name.name)
-                        }
-                        _ => None,
-                    };
-                    let second = args.first().is_some_and(|a| a.name.is_none()) && name.is_some_and(|n| FUNCTION_FIRST.contains(&&**n));
-                    args.insert(second as usize, Arg { name: None, value });
-                    to.span = whole;
-                    return Ok(to);
-                }
+            if self.toks[first..self.pos].iter().any(|t| matches!(t.kind, Tok::FStr(_)) || t.word().is_some_and(|w| &**w == "_")) {
+                self.one_place(target)?;
             }
-            if let Some(place) = place_in_front(&mut to) {
+            if let Some(place) = places(target).pop() {
                 *place = value;
-                to.span = whole;
+                to.span = span;
+                if !matches!(to.kind, ExprKind::Call { .. }) {
+                    self.no_targets.push(span);
+                }
                 return Ok(to);
             }
-            let callable = matches!(without_await(&mut to).kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Unwrap(_) | ExprKind::Lambda { .. });
-            if !callable {
+            if let ExprKind::Call { callee, args } = &mut target.kind {
+                if args.first().is_some_and(|a| a.name.is_none()) {
+                    self.piped.push(callee.span);
+                }
+                args.insert(0, Arg { name: None, value });
+                to.span = span;
+                return Ok(to);
+            }
+            if !matches!(target.kind, ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Unwrap(_)) {
                 self.error(function, "`|>` needs a function on its right side", "`|>` memerlukan fungsi di sisi kanannya");
                 self.help(
-                    "for example `xs |> sorted`, `xs |> round(2)`, `xs |> f(1, _)` or `x |> (v => v + 1)`",
-                    "misalnya `xs |> urutkan`, `x |> round(2)`, `xs |> f(1, _)` atau `x |> (v => v + 1)`",
+                    "for example `xs |> sorted`, `x |> round(2)`, `x |> f(1, _)` or `x |> (v => v + 1)`",
+                    "misalnya `xs |> urutkan`, `x |> round(2)`, `x |> f(1, _)` atau `x |> (v => v + 1)`",
                 );
                 return Err(Reported);
             }
         }
-        let function = if closed { &mut to } else { without_await(&mut to) };
-        let callee = Box::new(std::mem::replace(function, Expr { kind: ExprKind::None, span: whole }));
-        function.kind = ExprKind::Call { callee, args: vec![Arg { name: None, value }] };
-        to.span = whole;
+        let callee = Box::new(std::mem::replace(target, Expr { kind: ExprKind::None, span }));
+        target.kind = ExprKind::Call { callee, args: vec![Arg { name: None, value }] };
+        to.span = span;
         Ok(to)
+    }
+
+    /// Reports `_` in places where a pipe cannot put its value, and a second one.
+    fn one_place(&mut self, target: &Expr) -> P<()> {
+        let mut rest = target.clone();
+        let mut found = places(&mut rest);
+        let again = found.get(1).map(|e| e.span);
+        let some = !found.is_empty();
+        if let Some(e) = found.first_mut() {
+            e.kind = ExprKind::None;
+        }
+        // Lambdas and comprehensions may have a `_` of their own.
+        let elsewhere = || scan::unbound_in_expr(&[], &rest).into_iter().find(|(n, _)| &**n == "_").map(|n| n.1);
+        let Some(at) = again.or_else(elsewhere) else { return Ok(()) };
+        if some {
+            self.error(at, "the value of `|>` can have only one place", "nilai dari `|>` hanya punya satu tempat");
+            self.help("use a function: `x |> (v => f(v, v))`", "pakai fungsi: `x |> (v => f(v, v))`");
+        } else {
+            self.error(at, "`|>` cannot put its value here", "`|>` tidak bisa menaruh nilainya di sini");
+            self.help(
+                "`_` can be an argument of the last call, or stand in front of it; otherwise use a function: `x |> (v => f(v + 1))`",
+                "`_` bisa menjadi argumen pemanggilan terakhir, atau berdiri di depannya; selain itu pakai fungsi: `x |> (v => f(v + 1))`",
+            );
+        }
+        Err(Reported)
     }
 
     /// Right side of the infix operator at token `at`; may start on the next line.

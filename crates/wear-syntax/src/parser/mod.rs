@@ -14,7 +14,7 @@ mod tests;
 
 use crate::ast::*;
 use crate::diag::Diag;
-use crate::dialect::{self, Words};
+use crate::dialect::{self, Dialect, Words};
 use crate::lexer::{self, match_brackets, Lexed, NO_PAIR};
 use crate::name::Name;
 use crate::source::{FileId, SourceMap, Span};
@@ -166,38 +166,25 @@ impl Parsed {
     }
 }
 
+/// The name of the language that a file is written in and the place where it stands, if the file says it or the options do.
+fn language<'s>(src: &'s str, opts: &'s ParseOptions) -> Option<(usize, usize, &'s str)> {
+    lexer::directive(src).or_else(|| Some((0, 0, opts.dialect.as_deref()?)))
+}
+
+/// The language of a file, if it is not written with the words of English and Indonesian.
+pub fn dialect_of(src: &str, opts: &ParseOptions) -> Option<&'static Dialect> {
+    language(src, opts).and_then(|(_, _, name)| dialect::find(name))
+}
+
 /// Finds out which words are keywords in a file.
 fn words_for(src: &str, file: FileId, opts: &ParseOptions) -> (Words, Vec<Diag>) {
-    let mut diags = vec![];
-    let mut chosen = None;
-    if let Some((lo, hi, name)) = lexer::directive(src) {
-        chosen = dialect::find(name);
-        if chosen.is_none() {
-            let codes = dialect::codes();
-            diags.push(
-                Diag::error(
-                    Span::new(file, lo, hi),
-                    format!("there is no dialect `{name}`"),
-                    format!("tidak ada dialek `{name}`"),
-                )
-                .help(format!("available: {codes}"), format!("yang tersedia: {codes}")),
-            );
-        }
-    } else if let Some(name) = &opts.dialect {
-        chosen = dialect::find(name);
-        if chosen.is_none() {
-            let codes = dialect::codes();
-            diags.push(
-                Diag::error(
-                    Span::new(file, 0, 0),
-                    format!("there is no dialect `{name}`"),
-                    format!("tidak ada dialek `{name}`"),
-                )
-                .help(format!("available: {codes}"), format!("yang tersedia: {codes}")),
-            );
-        }
-    }
-    (Words::new(chosen), diags)
+    let chosen = dialect_of(src, opts);
+    let unknown = language(src, opts).filter(|_| chosen.is_none()).map(|(lo, hi, name)| {
+        let codes = dialect::codes();
+        Diag::error(Span::new(file, lo, hi), format!("there is no dialect `{name}`"), format!("tidak ada dialek `{name}`"))
+            .help(format!("available: {codes}"), format!("yang tersedia: {codes}"))
+    });
+    (Words::new(chosen), unknown.into_iter().collect())
 }
 
 pub(crate) fn parse_source(src: &str, file: FileId, opts: &ParseOptions, wanted: Wanted) -> Parsed {
@@ -224,10 +211,10 @@ fn parse_tokens(src: &str, file: FileId, opts: &ParseOptions, wanted: Wanted, re
     if !hidden.is_empty() {
         (body, p, comments) = run(lex(), hidden);
     }
-    let Parser { mut diags, toks, layout, uses, binds, scopes, .. } = p;
+    let Parser { mut diags, toks, layout, uses, binds, scopes, piped, .. } = p;
     tidy(&mut diags);
     Parsed {
-        module: Module { file, body },
+        module: Module { file, body, piped },
         diags,
         tokens: toks,
         comments,
@@ -331,6 +318,10 @@ pub(crate) struct Parser<'a> {
     inner: Vec<Stmt>,
     /// Names of all functions defined in the file.
     defs: HashSet<Name>,
+    /// See [`Module::piped`].
+    piped: Vec<Span>,
+    /// What a pipe gives looks like a variable or an element there, as in `x |> _[0]`, but it is none.
+    no_targets: Vec<Span>,
     /// Parameters of the functions around the current statement.
     params: Vec<Name>,
     layout: Layout,
@@ -381,6 +372,8 @@ impl<'a> Parser<'a> {
             dedent: (usize::MAX, 0),
             resumed: None,
             defs,
+            piped: vec![],
+            no_targets: vec![],
             inner: vec![],
             params: vec![],
             layout: Layout::new(if wanted == Wanted::Layout { n } else { 0 }),

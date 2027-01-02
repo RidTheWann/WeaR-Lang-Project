@@ -651,7 +651,7 @@ impl<'a> Checker<'a> {
         }
         match self.d.lookup(env.module, name) {
             Some(mut e) => {
-                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | crate::test_blocks::NUMBER | "__slice_of") && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
+                if name.starts_with("__") && !matches!(name, crate::reflect::FROM_TABLE | crate::refusal::REFUSE | crate::rebind::FLOATS | crate::outlive::BOUND | "__slice_of") && !crate::test_blocks::LIBRARY.contains(&name) && !env.is_std && e.funcs.iter().any(|f| self.d.func(*f).is_std) {
                     e.funcs.clear();
                 }
                 Res::Entry(e)
@@ -2729,6 +2729,8 @@ impl<'a> Checker<'a> {
             ("__is_js_host", []) => Some(self.target != Target::Native),
             // Ints have 53 bits.
             ("__is_js", []) => Some(self.target == Target::Js),
+            // `wear test` has made the program.
+            ("__is_tested", []) => Some(self.loaded.tested),
             ("__has_method", [x, m]) => {
                 let ExprKind::Str(m) = &m.value.kind else { return None };
                 let x = self.expr(&x.value, None);
@@ -2862,8 +2864,9 @@ impl<'a> Checker<'a> {
     }
 
     /// `x is none`
-    fn none_test(&mut self, x: &'a Expr, span: Span) -> Cond {
-        let x = self.expr_wide(x);
+    fn none_test(&mut self, e: &'a Expr, span: Span) -> Cond {
+        let x = self.expr_wide(e);
+        let x = self.seen_place(e, x);
         let ty = self.concrete(x.ty);
         // The null of JSON data is none too. The library asks only whether there is a value.
         let (plain, optional) = match self.t.get(ty) {
@@ -2950,8 +2953,9 @@ impl<'a> Checker<'a> {
     }
 
     /// `x is T`
-    fn is_type(&mut self, x: &'a Expr, t: &'a Expr, span: Span) -> Cond {
-        let x = self.expr_wide(x);
+    fn is_type(&mut self, e: &'a Expr, t: &'a Expr, span: Span) -> Cond {
+        let x = self.expr_wide(e);
+        let x = self.seen_place(e, x);
         // `kind is Cat`, where `kind` is a class
         let ty = self.concrete(x.ty);
         let class = match self.static_entry(t).and_then(|en| en.ty) {

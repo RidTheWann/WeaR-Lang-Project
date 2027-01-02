@@ -48,6 +48,7 @@ mod nested;
 mod open_attrs;
 mod outlive;
 mod own_new;
+mod pipes;
 mod raising;
 mod rebind;
 mod reflect;
@@ -74,7 +75,7 @@ mod ways;
 
 pub use check::MAY_BE_NONE;
 pub use modules::{module_files, normalize, std_module_names, std_source};
-pub use test_blocks::{list as list_tests, Test, PASSED};
+pub use test_blocks::{list as list_tests, list_unittest, Test};
 
 use wear_ir::Program;
 use wear_syntax::diag::Diag;

@@ -369,14 +369,6 @@ impl Pass<'_> {
             }
             exprs_mut(&mut s, &mut |e| self.expr(e));
             match &mut s.kind {
-                // A failed `assert` would end the whole program.
-                StmtKind::Assert { cond, msg } => {
-                    let cond = expr(ExprKind::Not(Box::new(cond.clone())), cond.span);
-                    let msg = msg.clone().map_or(text("", s.span), |m| call(name("str", m.span), vec![m.clone()], m.span));
-                    let error = call(name("AssertionError", s.span), vec![msg], s.span);
-                    let raise = stmt(StmtKind::Raise(Some(error), None), s.span);
-                    s.kind = StmtKind::If { branches: vec![(cond, vec![raise])], orelse: None };
-                }
                 StmtKind::Func(f) => self.block(&mut Rc::make_mut(f).body),
                 StmtKind::Class(c) => {
                     let c = Rc::make_mut(c);

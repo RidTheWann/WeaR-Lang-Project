@@ -143,8 +143,9 @@ impl<'a> Checker<'a> {
     }
 
     /// `x` has one of the types. `exact`: objects of subclasses do not count.
-    fn one_of(&mut self, x: &'a Expr, types: &'a [Expr], exact: bool, span: Span) -> Cond {
-        let x = self.expr_wide(x);
+    fn one_of(&mut self, e: &'a Expr, types: &'a [Expr], exact: bool, span: Span) -> Cond {
+        let x = self.expr_wide(e);
+        let x = self.seen_place(e, x);
         // `best = None` in front of a loop that gives it a value further down: the answer depends on what that is.
         let ty = self.concrete(x.ty);
         let plain = if let TyK::Optional(t) = self.t.get(ty) { t } else { ty };
@@ -467,6 +468,7 @@ impl<'a> Checker<'a> {
     /// `type(a) == type(b)`
     fn same_class(&mut self, a: &'a Expr, b: &'a Expr, span: Span) -> Cond {
         let (x, y) = (self.value(a, None), self.value(b, None));
+        let (x, y) = self.seen_both(CmpOp::Eq, (a, x), (b, y));
         let (s, t) = (self.concrete(x.ty), self.concrete(y.ty));
         if self.is_json(s) || self.is_json(t) {
             let names = [x, y].map(|v| self.name_of_type(v, span)).into();

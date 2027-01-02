@@ -119,10 +119,16 @@ impl Parser<'_> {
             Kw::Raise if alone => self.in_handler && !defined,
             Kw::Import | Kw::Raise | Kw::If | Kw::While | Kw::For | Kw::Def | Kw::Class => operand && !calls,
             Kw::Try => same_line && (next.is(Op::Colon) || next.is(Op::LBrace)),
-            Kw::Test => same_line && matches!(next.kind, Tok::Str(_)) && self.block_follows(self.pos + 1),
+            Kw::Test => self.is_test(self.pos),
             _ => false,
         };
         fits.then_some(kw)
+    }
+
+    /// The word `test` is at `i`, and behind it on the same line a text.
+    pub(super) fn is_test(&self, i: usize) -> bool {
+        let text = self.toks.get(i + 1).filter(|t| !t.first);
+        self.toks[i].kw() == Some(Kw::Test) && text.is_some_and(|t| matches!(t.kind, Tok::Str(_) | Tok::FStr(_)))
     }
 
     /// The brackets at `i` are followed by an assignment operator.
@@ -142,10 +148,12 @@ impl Parser<'_> {
         false
     }
 
-    /// The line contains `:` or `{` outside brackets, behind at least one token from `i` on.
+    /// The line contains `:` or `{` outside brackets, behind at least one token from `i` on. It goes on where the next one
+    /// starts with `|>` or `.name`.
     fn block_follows(&self, i: usize) -> bool {
         let mut k = i;
-        while !self.toks[k].is_eof() && !(self.toks[k].first && k > i) {
+        let ends = |k: usize| self.toks[k].first && k > i && !self.toks[k].is(Op::PipeTo) && !self.toks[k].is(Op::Dot);
+        while !self.toks[k].is_eof() && !ends(k) {
             let t = &self.toks[k];
             if k > i && (t.is(Op::Colon) || t.is(Op::LBrace)) {
                 return true;
@@ -280,6 +288,7 @@ impl Parser<'_> {
                     _ => vec![list],
                 };
                 for t in targets {
+                    self.no_pipe(&t)?;
                     if !matches!(t.kind, ExprKind::Index { .. } | ExprKind::Slice { .. } | ExprKind::Name(_)) {
                         self.error(t.span, "only `d[key]`, `xs[index]` or a variable can be deleted", "hanya `d[kunci]`, `xs[indeks]`, atau variabel yang bisa dihapus");
                         self.help(
@@ -526,7 +535,7 @@ impl Parser<'_> {
     }
 
     /// `test "adds two numbers": ...`
-    fn test(&mut self) -> P<StmtKind> {
+    pub(super) fn test(&mut self) -> P<StmtKind> {
         let at = self.pos;
         let top = self.ctx.len() == 1;
         self.bump_kw();
@@ -534,8 +543,12 @@ impl Parser<'_> {
         self.scopes.insert(at, *self.scope.last().unwrap_or(&MODULE_SCOPE));
         self.scope.push(at);
         (self.in_func, self.in_lambda, self.in_async, self.in_loop, self.in_handler) = (true, false, true, false, false);
-        let Tok::Str(text) = self.tok().kind.clone() else { return Err(Reported) };
+        let text = match &self.tok().kind {
+            Tok::Str(text) => text.to_string(),
+            _ => String::new(),
+        };
         let name = Ident { name: format!("{TEST}{text}").into(), span: self.span() };
+        let plain = matches!(self.tok().kind, Tok::Str(_));
         self.bump();
         let body = self.block(at);
         let nl = self.nl;
@@ -544,6 +557,11 @@ impl Parser<'_> {
         let mut body = body?;
         if !top {
             self.error(name.span, "a test stands at the top of a file, not inside something else", "uji berada di tingkat atas berkas, bukan di dalam hal lain");
+            return Err(Reported);
+        }
+        if !plain {
+            self.error(name.span, "the name of a test is a plain text without values", "nama uji berupa teks biasa tanpa nilai");
+            self.help("remove the `f`: the name is known before the program runs", "hapus `f`-nya: nama uji sudah harus ada sebelum program berjalan");
             return Err(Reported);
         }
         let doc = take_doc(&mut body);
@@ -1662,6 +1680,7 @@ impl Parser<'_> {
 
     /// `x: T = v`
     fn annotated(&mut self, start: usize, target: Expr) -> P<StmtKind> {
+        self.no_pipe(&target)?;
         let next = self.ahead(1);
         let field = matches!(&target.kind, ExprKind::Attr { optional: false, .. });
         if next.first || next.is_eof() || !(matches!(target.kind, ExprKind::Name(_)) || field) {
@@ -1685,8 +1704,17 @@ impl Parser<'_> {
         Ok(StmtKind::Decl { kind: DeclKind::Bare, target, ty: Some(ty), value })
     }
 
+    /// `x |> _[0] = 1`
+    fn no_pipe(&mut self, e: &Expr) -> P<()> {
+        if !self.no_targets.contains(&e.span) {
+            return Ok(());
+        }
+        self.fail(e.span, "the result of `|>` is a value, it cannot be changed", "hasil `|>` adalah nilai, tidak bisa diubah")
+    }
+
     /// Reports expressions that cannot be assigned to.
     fn check_target(&mut self, e: &Expr, single: bool) -> P<()> {
+        self.no_pipe(e)?;
         let (en, id) = match &e.kind {
             ExprKind::Name(_) | ExprKind::Index { .. } | ExprKind::Attr { optional: false, .. } => return Ok(()),
             ExprKind::Slice { .. } => return Ok(()),
@@ -1722,6 +1750,9 @@ impl Parser<'_> {
     /// At `print`: does the statement form without parentheses follow?
     fn at_print_list(&self) -> bool {
         let next = self.ahead(1);
+        if next.is(Op::PipeTo) {
+            return false;
+        }
         if next.first || next.is_eof() || next.is(Op::Semi) || next.is(Op::RBrace) {
             return true; // an empty line
         }

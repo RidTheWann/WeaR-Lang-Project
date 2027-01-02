@@ -494,7 +494,7 @@ Jika WebGL 2 tidak tersedia, fungsi itu mengembalikan `salah` dan halaman menamp
 
 ## 17. Pipa
 
-`x |> f` sama dengan `f(x)`, dan `x |> f(2)` sama dengan `f(x, 2)`: yang dikerjakan dulu ditulis dulu. `_` menaruh nilainya di tempat lain.
+`x |> f` sama dengan `f(x)`, dan `x |> f(2)` sama dengan `f(x, 2)`: langkahnya ditulis sesuai urutan yang dilalui nilainya. `_` menaruh nilainya di tempat lain.
 
 ```wear
 kata = "saya suka minum kopi tubruk di pagi hari".split()
@@ -545,5 +545,18 @@ halaman-pertama-saya
 2 lulus dalam 15 ms
 ```
 
-Jika ada yang gagal, nilai kedua sisi perbandingan ditampilkan. `wear test slug.wr spasi` hanya menjalankan uji yang namanya memuat kata itu, dan
-`wear test --target native,js` menjalankannya di keduanya. Fungsi bernama `test_...` dan kelas dari `unittest` juga ditemukan.
+Jika ada yang gagal, `wear test` menampilkan apa yang dicetak program, syaratnya, dan nilai yang dibandingkan. Dengan `split(" ")`, bukan `split()`, di dalam `slug`:
+
+```
+✗ slug.wr  2 uji, 0.4 ms
+  ✗ kosong tetap kosong
+      halaman-pertama-saya
+      panic: assertion failed: slug("  ") == ""
+        left:  '--'
+        at slug.wr:8
+
+1 lulus, 1 gagal dalam 12 ms
+```
+
+`wear test slug.wr spasi` hanya menjalankan uji yang namanya memuat kata itu, dan `wear test --target native,js` menjalankannya di keduanya.
+Fungsi bernama `test_...` dan kelas dari `unittest` juga ditemukan, termasuk di folder lain seperti `tests`.

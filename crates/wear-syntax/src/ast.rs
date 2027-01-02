@@ -104,6 +104,9 @@ impl fmt::Debug for Code {
 pub struct Module {
     pub file: FileId,
     pub body: Block,
+    /// The callees behind `|>` for which the program does not say where the value goes. It stands in front of the other
+    /// arguments; only who knows the function can tell that it belongs behind the first one, as in `xs |> map(f)`.
+    pub piped: Vec<Span>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -1,0 +1,9 @@
+def shout(s: str) -> str: return s.upper()
+words = ["a", "b"]
+words
+    |> len  # error: argument `s` of `shout` must be `str`, not `int`
+    |> shout
+    |> print
+filter = (text: str, drop: str) => text + drop
+print("a" |> filter(1))  # error: must be `str`, not `int`
+print(3 |> map(x => x + 1))  # error: cannot iterate over a value of type `int`

@@ -448,7 +448,7 @@ Full rules: [language specification](spec/LANGUAGE.md).
 
 ## 13. Pipes
 
-`x |> f` is `f(x)`, and `x |> f(2)` is `f(x, 2)`: what happens first stands first. `_` puts the value in another place.
+`x |> f` is `f(x)`, and `x |> f(2)` is `f(x, 2)`: the steps stand in the order in which the value passes through them. `_` puts the value in another place.
 
 ```wear
 words = "the quick brown fox jumps over the lazy dog".split()
@@ -499,5 +499,18 @@ my-first-page
 2 passed in 15 ms
 ```
 
-If one fails, it shows what both sides of the comparison were. `wear test slug.wr spaces` runs the tests of a file whose names contain a word, `wear test --target native,js` runs them on both.
-Functions called `test_...` and classes of `unittest` are found, too.
+If one fails, it shows what the program has printed, the condition, and the values that were compared. With `split(" ")` instead of `split()` in `slug`:
+
+```
+✗ slug.wr  2 tests, 0.4 ms
+  ✗ nothing stays nothing
+      my-first-page
+      panic: assertion failed: slug("  ") == ""
+        left:  '--'
+        at slug.wr:8
+
+1 passed, 1 failed in 12 ms
+```
+
+`wear test slug.wr spaces` runs the tests of a file whose names contain a word, `wear test --target native,js` runs them on both.
+Functions called `test_...` and classes of `unittest` are found, too, also in other folders such as `tests`.
