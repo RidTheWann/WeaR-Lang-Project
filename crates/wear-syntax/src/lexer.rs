@@ -1407,6 +1407,7 @@ fn operator(text: &[u8]) -> Option<(Op, usize)> {
         (b'&', _) => (Amp, 1),
         (b'|', b'=') => (PipeEq, 2),
         (b'|', b'|') => (OrOr, 2),
+        (b'|', b'>') => (PipeTo, 2),
         (b'|', _) => (Pipe, 1),
         (b'^', b'=') => (CaretEq, 2),
         (b'^', _) => (Caret, 1),

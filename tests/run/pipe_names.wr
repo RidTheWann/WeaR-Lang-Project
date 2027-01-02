@@ -1,0 +1,60 @@
+# What the name behind `|>` stands for decides where the value goes: the functions of the library that take a function
+# first get it behind that one, all others in front.
+import itertools as it
+import functools as ft
+from functools import reduce as fold
+from lib_pipes.own import fold_all, reduce
+import lib_pipes.own
+import lib_pipes.own as own
+
+data = [5, 3, 8, 1]
+add = (a: int, b: int) => a + b
+print(data |> it.takewhile(x => x != 8) |> list, data |> fold(add), data |> ft.reduce(add, 100), data |> fold_all(add))
+print(data |> own.itertools.dropwhile(x => x != 8) |> list, data |> lib_pipes.own.fold_all(add, 1))
+
+def local():
+    from functools import reduce as together
+    import itertools as tools
+    print(data |> together(add), data |> tools.filterfalse(x => x > 4) |> list)
+local()
+
+# A method and a function inside another one do not change what the name means everywhere else
+class Box:
+    v: int
+    def map(self, f: fn(int) -> int) -> int: return f(self.v)
+def inner() -> int:
+    def map(a: int) -> int: return a * 2
+    return 4 |> map
+print(data |> map(x => x + 1) |> list, 3 |> Box |> _.map(x => x * 5), inner())
+
+# Of the program: from another file, a parameter, a variable, in a loop, a comprehension, a lambda and a pattern
+print(data |> reduce(2), data |> own.reduce(3), data |> lib_pipes.own.reduce(4))
+def given(text: str, filter: fn(str, str) -> str) -> str: return text |> filter("-")
+print(given("a", (x: str, y: str) => x + y))
+def variable() -> str:
+    filter = (text: str, drop: str) => "".join([c for c in text if c not in drop])
+    return "hello" |> filter("lo")
+print(variable())
+def loop():
+    for map in [add, (a: int, b: int) => a * b]: print(3 |> map(4))
+    print([1, 2] |> filter(x => x > 1) |> list)
+loop()
+print([3 |> filter(4) for filter in [add]], add |> (filter => 5 |> filter(2)))
+def pattern():
+    match (1, add):
+        case (n, map): print(n |> map(8))
+pattern()
+
+# The program says itself where the value goes
+small = (x: int) => x < 4
+print(small |> filter(_, data) |> list, data |> filter(small, _) |> list, data |> filter(none) |> list)
+
+# Everywhere where a value can stand
+def keep(xs: list[int] = data |> filter(small) |> list) -> list[int]: return xs
+class Table:
+    rows: list[int] = data |> map(x => x * 2) |> list
+    const SIZE = data |> filter(small) |> list |> len
+print(keep(), Table().rows, Table.SIZE, {n: data |> filter(x => x > n) |> list for n in [4, 7]})
+
+# A `_` of its own
+print(data |> map(_ => 0) |> list, 2 |> add(len([1 for _ in data])))

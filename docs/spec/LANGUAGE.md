@@ -40,7 +40,7 @@ if x > 0:            if (x > 0) {
 * **Brace form**: `{ ... }`. Indentation inside has no meaning (nested indentation blocks inside
   braces still use columns). `} else {`, `}` newline `else {` and `} lainnya jika (...) {` all work.
 * A new line ends a statement, except inside `()`, `[]`, dict/set braces, after a trailing `\`, after a binary
-  operator or comma that ends the line, and before a line that starts with `.name` (method chains).
+  operator or comma that ends the line, and before a line that starts with `.name` (method chains) or `|>` (pipes).
   `;` also separates statements.
 
 ### 1.2 Dialects
@@ -72,11 +72,12 @@ Indonesian are always active, and may be mixed. A first line `#lang es` (or `# b
 | with / nonlocal | `with` / `nonlocal` | `dengan` / `nonlocal` |
 | yield / yield from | `yield` / `yield from` | `hasilkan` / `hasilkan dari` |
 | async / await | `async` / `await` | `asinkron` / `tunggu` `nantikan` |
+| test | `test` | `uji` |
 
 Between two operands `bukan` means `is not`: `jika x bukan kosong:`. `else if` and `lainnya jika` equal `elif`. These are **soft** keywords, ordinary identifiers anywhere the
 keyword reading does not fit: `match case type extern export extend weak struct enum global nonlocal with dengan fn div del assert
 yield hasilkan async asinkron await tunggu nantikan pass const ubah tetap pilihan struktur tipe luar ekspor perluas lemah hapus pastikan lewati kembali dalam dari
-sebagai adalah jikalau lanjut` and `self`/`diri` outside methods. After `.` every word is a plain name.
+sebagai adalah jikalau lanjut test uji` and `self`/`diri` outside methods. After `.` every word is a plain name.
 
 Library names may also have localized aliases (`cetak` = `print`, `panjang` = `len`, ...; section 9). Those are
 ordinary functions, not keywords.
@@ -237,7 +238,7 @@ to use `Stack` with ints and with texts write `class Stack[T]:` and `self.items:
 
 ## 4. Expressions
 
-Precedence, lowest first: `=>`/`lambda`; `a if c else b`; `??`; `or`; `and`; `not`; comparisons (`== != < <= > >= in, not in, is,
+Precedence, lowest first: `=>`/`lambda`; `a if c else b`; `|>`; `??`; `or`; `and`; `not`; comparisons (`== != < <= > >= in, not in, is,
 is not`, chainable); `|`; `^`; `&`; `<< >>`; `+ -`; `* / // div %`; unary `- + ~`; `**` (right associative, binds tighter than unary
 minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 
@@ -276,6 +277,12 @@ minus on its left: `-2 ** 2 == -4`); postfix `() [] . ?. !`.
 * A tuple `(A, B)` has a fixed length, so an index and the bounds of a slice must be literal numbers: `p[0]`, `p[1:]`. When all elements have one type, `t[i]`, `t[a:b]`, `t + (x,)`,
   `t * n`, `()` and `for x in t` also work with a length that is known only when the program runs (`tuple[T, ...]`).
 * `a @ b` is `a.__matmul__(b)`.
+* `x |> f` is `f(x)`, and `x |> f(a, k=b)` is `f(x, a, k=b)`. `_` puts the value in another place: `x |> f(a, _)` is `f(a, x)`, `t |> f(*_)` is `f(*t)`, `s |> _.strip()[0]` is `s.strip()[0]`.
+  There is one such place, an argument by itself or the start; for anything else there are functions: `x |> (v => f(v, v + 1))`.
+  The functions of the library that take a function first get the value behind it, under whatever name they were imported: `map`, `filter`, `reduce`, `takewhile`, `dropwhile`, `filterfalse` and `starmap`.
+  `xs |> map(f) |> sum` is `sum(map(f, xs))`. A function of the program that has one of these names gets the value first.
+  Something in parentheses is a function to be called: `x |> (v => v + 1)`, `x |> (adder(3))`. `x |> await f` is `await f(x)`. A line may begin with `|>`; it continues the one before, and an error
+  names the line of the step that fails. The order of evaluation is that of the call that the pipe stands for.
 * Literals `[1, 2]`, `{"a": 1}`, `{1, 2}`, `(1, "a")`, `(1,)`; comprehensions with several `for`/`if` clauses. `[*xs, 4]` and `{*xs, 1}` insert the elements of anything
   that `for` accepts, `{**d, "y": 2}` the entries of a dict (later ones win), `(1, *t)` those of a tuple.
 * `(x * x for x in xs)` is a generator (5.1): it computes an element when it is asked for one. As the only argument of a call it
@@ -968,7 +975,34 @@ There is no `logging.config` or `logging.handlers`.
 
 `pprint` has `pprint pp pformat saferepr PrettyPrinter` with `width indent depth compact sort_dicts underscore_numbers`.
 
-### 8.9 `unittest`
+### 8.9 Tests
+
+```
+def add(a, b): return a + b
+
+test "adds two numbers":
+    assert add(1, 2) == 3
+
+def test_negative():
+    assert add(-1, 1) == 0
+```
+
+`wear test` runs the tests in the files and folders that are named, or in everything below the current folder: the blocks `test "name":` and the functions called
+`test_...` that can be called without arguments, both at the top of a file, and the classes of `unittest`. Other words choose the tests whose name, or whose file's
+name, contains all of them: `wear test shop.wr discount`. Hidden folders, `wear_modules`, `node_modules`, `target`, `build` and `dist` are left out, and links to folders are not followed.
+
+* `test` is a keyword only in front of a text on the same line. The text is the name of the test, without values in it, and the block stands at the top of a file.
+  All other commands leave the block out of the program; `wear check` and editors check it.
+* Every test is a process of its own, as many at a time as there are cores. First the file runs like an imported module, so what stands behind `if __name__ == "__main__":`
+  does not run, and then the test. What a test does to global variables, a panic, `exit` or a loop without an end (`--timeout`, 60 seconds) disturbs no other test.
+  Programs that a test has started end with it.
+* A failed `assert` shows its text, the condition, and the values of a comparison that are not written there already; for `type(x) == T` the type of `x`. What the program printed is shown for failed tests only.
+* `await` can stand in a test. A function with a `yield` is a test that runs to its end, unless it has a decorator: then it is made for `with`.
+* A file in another folder, like `tests/shop_test.wr`, can import what lies in the folder where `wear test` was started.
+* The classes of `unittest` in a file count as one test. `wear test TestAccount.test_withdraw` runs one method.
+* `--target native,js,wasm` runs the tests on each of them, `-v` shows every test with its time. The exit status is 1 if a test fails, a file that has tests cannot be compiled, or there are no tests.
+
+#### `unittest`
 
 ```
 import unittest

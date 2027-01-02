@@ -25,6 +25,7 @@ mod selftest;
 mod serve;
 mod support;
 mod symbols;
+mod tester;
 mod toolchain;
 mod ui;
 mod wasm;
@@ -65,6 +66,12 @@ const COMMANDS: &[Command] = &[
         ],
         shape: Shape::Files,
         run: commands::build,
+    },
+    Command {
+        name: "test",
+        options: &["--target", "--release", "--debug", "--cc", "--cflags", "--link", "--timeout"],
+        shape: Shape::Files,
+        run: tester::test,
     },
     Command { name: "check", options: &["--target", "--json"], shape: Shape::Files, run: commands::check },
     Command { name: "fmt", options: &["--check"], shape: Shape::Files, run: commands::fmt },
@@ -247,6 +254,8 @@ commands
       --debug              checks and debug info   --minimal     smallest size
       --native-cpu         use every feature of this CPU
       --cc <compiler>      --cflags "<flags>"      -l <library>
+  test [files] [words]     run the tests of this folder: test "adds": assert add(1, 2) == 3
+      --target native,js   --timeout <seconds>   -v  (show every test)
   check [files...]         check without running (--json for editors, --target)
   fmt files...             format in place (--check: only report)
   translate file --to id   rewrite keywords in another language (-o <path>)
@@ -301,6 +310,8 @@ perintah
       --debug              pemeriksaan dan info debug   --minimal  ukuran terkecil
       --native-cpu         pakai semua fitur CPU ini
       --cc <kompiler>      --cflags "<flag>"       -l <pustaka>
+  test [berkas] [kata]     jalankan uji di folder ini: uji "menjumlah": pastikan tambah(1, 2) == 3
+      --target native,js   --timeout <detik>   -v  (tampilkan setiap uji)
   check [berkas...]        periksa tanpa menjalankan (--json untuk editor, --target)
   fmt berkas...            rapikan di tempat (--check: hanya laporkan)
   translate berkas --to id ganti kata kunci ke bahasa lain (-o <path>)

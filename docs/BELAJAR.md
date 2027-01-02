@@ -468,6 +468,7 @@ Dari folder induk, `wear check aplikasi` juga memeriksa `aplikasi/main.wr` beser
 | `wear build app.wr --target wasm` | WebAssembly |
 | `wear new app` | proyek baru, yang juga bisa dipakai program lain sebagai paket |
 | `wear add pemilik/repo` | pakai paket dari GitHub, alamat git lain, atau sebuah folder: [PACKAGES.md](PACKAGES.md) |
+| `wear test` | jalankan semua uji proyek |
 
 Untuk game lihat `examples/v2/games/ular.wr`, untuk halaman web lihat `examples/v2/web/todo.wr`. Semua fungsi pustaka ada di
 [LIBRARY.md](LIBRARY.md), aturan lengkap bahasa di [spesifikasi](spec/LANGUAGE.md).
@@ -490,3 +491,72 @@ dibaca lewat `gpu.value(0)` di dalam shader. Jika pengunjung memilih untuk mengu
 
 Contoh ini menggambar langsung ke layar sehingga cukup memakai `gpu.open(960, 540, require_hdr=false)`.
 Jika WebGL 2 tidak tersedia, fungsi itu mengembalikan `salah` dan halaman menampilkan pesan lewat modul `web`.
+
+## 17. Pipa
+
+`x |> f` sama dengan `f(x)`, dan `x |> f(2)` sama dengan `f(x, 2)`: langkahnya ditulis sesuai urutan yang dilalui nilainya. `_` menaruh nilainya di tempat lain.
+
+```wear
+kata = "saya suka minum kopi tubruk di pagi hari".split()
+
+kata |> filter(k => panjang(k) > 4) |> map(k => k.upper()) |> urutkan |> ", ".join |> cetak
+
+fungsi persen(bagian: float, semua: float) -> str:
+    kembalikan f"{100 * bagian / semua:.0f} %"
+
+kata |> filter(k => "a" dalam k) |> list |> panjang |> persen(panjang(kata)) |> cetak
+9 |> persen(3, _) |> cetak
+```
+```output
+MINUM, TUBRUK
+50 %
+33 %
+```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-pipa "Pipa")
+
+## 18. Uji
+
+Uji ditulis di sebelah kode yang diuji. `wear run` dan `wear build` tidak memasukkannya ke dalam program.
+
+```wear
+fungsi slug(judul: str) -> str:
+    kembalikan "-".join(judul.lower().split())
+
+uji "spasi menjadi tanda hubung":
+    pastikan slug("Halo Dunia Besar") == "halo-dunia-besar"
+
+uji "kosong tetap kosong":
+    pastikan slug("  ") == ""
+
+cetak(slug("Halaman Pertama Saya"))
+```
+```output
+halaman-pertama-saya
+```
+
+[Coba di playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=id-uji "Uji di sebelah kode")
+
+`wear test` membangun dan menjalankan uji di semua berkas mulai dari folder ini, masing-masing dalam proses sendiri, di semua core sekaligus:
+
+```
+✓ slug.wr  2 uji, 0.9 ms
+
+2 lulus dalam 15 ms
+```
+
+Jika ada yang gagal, `wear test` menampilkan apa yang dicetak program, syaratnya, dan nilai yang dibandingkan. Dengan `split(" ")`, bukan `split()`, di dalam `slug`:
+
+```
+✗ slug.wr  2 uji, 0.4 ms
+  ✗ kosong tetap kosong
+      halaman-pertama-saya
+      panic: assertion failed: slug("  ") == ""
+        left:  '--'
+        at slug.wr:8
+
+1 lulus, 1 gagal dalam 12 ms
+```
+
+`wear test slug.wr spasi` hanya menjalankan uji yang namanya memuat kata itu, dan `wear test --target native,js` menjalankannya di keduanya.
+Fungsi bernama `test_...` dan kelas dari `unittest` juga ditemukan, termasuk di folder lain seperti `tests`.

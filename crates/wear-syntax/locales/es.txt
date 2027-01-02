@@ -46,6 +46,7 @@ export = exportar
 extend = extender
 type = tipo
 weak = débil debil
+test = prueba
 
 [library]
 print = imprimir

@@ -1,0 +1,52 @@
+# Chains over several lines
+import os
+import tempfile
+
+path = os.path.join(tempfile.gettempdir(), f"pipe_lines_{os.getpid()}.tmp")
+with path |> open("w") as f: f.write("x y")
+with path
+    |> open as f:
+    print(f.read())
+with path
+    .strip()
+    |> open() as f: print(f.read())
+os.remove(path)
+
+match [3, 1]
+    |> len:
+    case 2: print("two")
+    case _: print("other")
+match -3
+    |> abs { case 3: print("three") }
+
+if [1, 2]
+    |> sum
+    |> bool: print("not zero")
+
+def twice(f: fn(str)):
+    f("a")
+    f("b")
+print
+    |> twice
+
+# The operator at the end of the line
+[3, 1, 2] |>
+    sorted |>
+    print
+
+# An error names the line of the chain in which something goes wrong
+def check(x: int) -> int:
+    assert x < 3, f"too big: {x}"
+    return x
+try:
+    4
+        |> str
+        |> int
+        |> check
+        |> print
+except AssertionError as e: print(e)
+xs: list[int] = []
+xs
+    |> sorted
+    |> max
+    |> print

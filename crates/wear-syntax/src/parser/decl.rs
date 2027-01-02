@@ -804,6 +804,10 @@ impl Parser<'_> {
                 let constructor = matches!(&*name.name, "constructor" | "konstruktor" | "init" | "__construct");
                 let f = if constructor { "__init__" } else { &*name.name };
                 self.help(format!("write `def {f}(self, ...):`"), format!("tulis `fungsi {f}(diri, ...):`"));
+            } else if self.is_test(self.pos - 1) {
+                // Says where it stands.
+                self.pos -= 1;
+                self.test()?;
             } else if !self.at_end() && self.report_habit(self.pos - 1) {
                 // `public x: int`
             } else if !self.at_end() {
@@ -1117,7 +1121,7 @@ impl Parser<'_> {
 }
 
 /// Removes a leading documentation string from a function body.
-fn take_doc(body: &mut Block) -> Option<Doc> {
+pub(super) fn take_doc(body: &mut Block) -> Option<Doc> {
     let Some(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Str(s), .. }), .. }) = body.first() else {
         return None;
     };

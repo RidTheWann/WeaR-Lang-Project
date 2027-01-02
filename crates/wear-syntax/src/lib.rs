@@ -18,4 +18,4 @@ pub mod source;
 pub mod token;
 pub mod translate;
 
-pub use parser::{parse_module, parse_read, parse_snippet, ParseOptions};
+pub use parser::{dialect_of, parse_module, parse_read, parse_snippet, ParseOptions};

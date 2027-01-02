@@ -441,6 +441,76 @@ From the parent folder, `wear check app` checks the same `app/main.wr` and its i
 | `wear build app.wr --target wasm` | WebAssembly |
 | `wear new app` | a project of its own, which other programs can also use as a package |
 | `wear add owner/repo` | use a package from GitHub, another git address or a folder: [PACKAGES.md](PACKAGES.md) |
+| `wear test` | run the tests of the project |
 
 Games: `examples/v2/games/breakout.wr`. Web pages: `examples/v2/web/todo.wr`. Every function of the library: [LIBRARY.md](LIBRARY.md).
 Full rules: [language specification](spec/LANGUAGE.md).
+
+## 13. Pipes
+
+`x |> f` is `f(x)`, and `x |> f(2)` is `f(x, 2)`: the steps stand in the order in which the value passes through them. `_` puts the value in another place.
+
+```wear
+words = "the quick brown fox jumps over the lazy dog".split()
+
+words |> filter(w => len(w) > 3) |> map(w => w.title()) |> sorted |> ", ".join |> print
+
+def percent(part: float, whole: float) -> str:
+    return f"{100 * part / whole:.0f} %"
+
+words |> set |> len |> percent(len(words)) |> print
+9 |> percent(3, _) |> print
+```
+```output
+Brown, Jumps, Lazy, Over, Quick
+89 %
+33 %
+```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-pipes "Pipes")
+
+## 14. Tests
+
+Tests stand beside the code they are for. `wear run` and `wear build` leave them out of the program.
+
+```wear
+def slug(title: str) -> str:
+    return "-".join(title.lower().split())
+
+test "spaces become hyphens":
+    assert slug("Hello big World") == "hello-big-world"
+
+test "nothing stays nothing":
+    assert slug("  ") == ""
+
+print(slug("My first page"))
+```
+```output
+my-first-page
+```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-tests "Tests beside the code")
+
+`wear test` builds and runs the tests of all files below the current folder, each in a process of its own, on all cores at once:
+
+```
+✓ slug.wr  2 tests, 0.9 ms
+
+2 passed in 15 ms
+```
+
+If one fails, it shows what the program has printed, the condition, and the values that were compared. With `split(" ")` instead of `split()` in `slug`:
+
+```
+✗ slug.wr  2 tests, 0.4 ms
+  ✗ nothing stays nothing
+      my-first-page
+      panic: assertion failed: slug("  ") == ""
+        left:  '--'
+        at slug.wr:8
+
+1 passed, 1 failed in 12 ms
+```
+
+`wear test slug.wr spaces` runs the tests of a file whose names contain a word, `wear test --target native,js` runs them on both.
+Functions called `test_...` and classes of `unittest` are found, too, also in other folders such as `tests`.

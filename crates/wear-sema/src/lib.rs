@@ -48,6 +48,7 @@ mod nested;
 mod open_attrs;
 mod outlive;
 mod own_new;
+mod pipes;
 mod raising;
 mod rebind;
 mod reflect;
@@ -59,6 +60,7 @@ mod sends;
 mod sites;
 mod star_args;
 mod star_lambdas;
+mod test_blocks;
 #[cfg(test)]
 mod tests;
 mod tir;
@@ -73,6 +75,7 @@ mod ways;
 
 pub use check::MAY_BE_NONE;
 pub use modules::{module_files, normalize, std_module_names, std_source};
+pub use test_blocks::{list as list_tests, list_unittest, Test};
 
 use wear_ir::Program;
 use wear_syntax::diag::Diag;
@@ -94,6 +97,19 @@ pub struct Options {
     pub dialect: Option<String>,
     /// Rejects programs that use a value which may be none without a test, instead of testing it at run time.
     pub strict: bool,
+    pub tests: Tests,
+}
+
+/// What happens to the tests in the main file, `test "...": ...`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tests {
+    /// They are not a part of the program.
+    #[default]
+    LeaveOut,
+    /// They are checked like the functions of the program.
+    Check,
+    /// The program runs the one whose number is in the variable `WEAR_TEST` of its environment.
+    Run,
 }
 
 /// Gives sema access to source files, so the same code runs on disk and in the browser.

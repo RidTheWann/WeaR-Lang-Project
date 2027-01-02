@@ -1,0 +1,4 @@
+# Tests stand at the top of a file.
+def outer():
+    test "inside":  # error: top of a file
+        pass

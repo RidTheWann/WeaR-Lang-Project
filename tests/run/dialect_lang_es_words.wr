@@ -1,0 +1,12 @@
+#lang es
+# Lo que el compilador busca por su palabra en inglés también funciona con la palabra en español.
+funcion g():
+    x = producir 1
+    imprimir("got", x)
+    producir 2
+it = g()
+imprimir(next(it), it.send(5))
+
+errores = (ValueError, KeyError)
+intentar: int("x")
+excepto errores como e: imprimir("error:", type(e).__name__)

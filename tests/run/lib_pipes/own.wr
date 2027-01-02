@@ -1,0 +1,5 @@
+# Names of its own, and some of the library under other names
+import itertools
+from functools import reduce as fold_all
+
+def reduce(xs: list[int], n: int) -> list[int]: return [x // n for x in xs]

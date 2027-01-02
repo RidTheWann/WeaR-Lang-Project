@@ -57,6 +57,7 @@ mod typetest;
 mod unbound;
 mod tables;
 mod versions;
+mod watch;
 mod widen;
 
 pub(crate) use calls::{same_literal, show_te};
@@ -725,6 +726,8 @@ pub struct Checker<'a> {
     pub super_at: Option<Span>,
     /// The call `Base.area(o)`: that method of `Base` runs, whatever the class of `o` is.
     pub itself_at: Option<Span>,
+    /// The comparison in the `assert` that is being checked, if `wear test` may have to explain it.
+    watch: Option<watch::Watch<'a>>,
     /// Modules where values of several types meet, see `modules::mix`.
     pub wants_mix: std::collections::BTreeSet<ModId>,
     /// Parameters without a type that get dicts or lists: (with elements of a plain type, of any kind).
@@ -958,6 +961,7 @@ impl<'a> Checker<'a> {
             joined: 0,
             super_at: None,
             itself_at: None,
+            watch: None,
             wants_mix: Default::default(),
             kinds: HashMap::default(),
             any_kind: HashSet::default(),

@@ -80,8 +80,8 @@ impl Input {
     }
 }
 
-/// Another compiler, directory, file name or option can make another program.
-fn record_path(dir: &Path, main: &Path, opts: &Opts) -> Option<PathBuf> {
+/// Another compiler, directory, file name, use (`what`) or option can make another program.
+fn record_path(dir: &Path, main: &Path, opts: &Opts, what: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let compiler = stamp(&exe)?;
     let here = std::env::current_dir().ok()?;
@@ -93,6 +93,7 @@ fn record_path(dir: &Path, main: &Path, opts: &Opts) -> Option<PathBuf> {
         main.to_str()?.as_bytes(),
         opts.dialect.as_deref().unwrap_or("").as_bytes(),
         &[crate::front::is_strict() as u8],
+        what.as_bytes(),
     ]);
     Some(dir.join(format!("{key}.run")))
 }
@@ -107,12 +108,12 @@ fn applies(opts: &Opts) -> bool {
 }
 
 /// The compiled program, if nothing it was made from has changed.
-pub fn find(main: &Path, opts: &Opts) -> Option<PathBuf> {
+pub fn find(main: &Path, opts: &Opts, what: &str) -> Option<PathBuf> {
     if !applies(opts) {
         return None;
     }
     let dir = cache::dir()?;
-    let record = record_path(&dir, main, opts)?;
+    let record = record_path(&dir, main, opts, what)?;
     let text = fs::read_to_string(&record).ok()?;
     let mut lines = text.lines();
     if lines.next()? != MAGIC {
@@ -148,11 +149,11 @@ pub fn before() -> Before {
 
 /// Remembers what `program` was made from. Programs with warnings are compiled every time, so that nobody
 /// misses them.
-pub fn remember(main: &Path, opts: &Opts, inputs: &[PathBuf], before: &Before, program: &Path) {
+pub fn remember(main: &Path, opts: &Opts, what: &str, inputs: &[PathBuf], before: &Before, program: &Path) {
     if !applies(opts) {
         return;
     }
-    let Some(record) = cache::dir().and_then(|dir| record_path(&dir, main, opts)) else { return };
+    let Some(record) = cache::dir().and_then(|dir| record_path(&dir, main, opts, what)) else { return };
     let Some(inputs) = inputs.iter().map(|p| Input::look(p)).collect::<Option<Vec<_>>>() else { return };
     // A file that was changed while the compiler was working may not be the one it has read.
     let limit = before.time.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());

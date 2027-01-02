@@ -1,0 +1,9 @@
+# `wear run` leaves tests out of the program, `wear check` does not.
+def add(a: int, b: int) -> int:
+    return a + b
+
+test "types are checked":
+    assert add(1, "2") == 3  # error: str
+
+uji "nama yang tidak ada":
+    pastikan kurang(1, 2) == 3  # error: kurang

@@ -45,6 +45,7 @@ extern = externe
 export = exporter
 extend = étendre etendre
 weak = faible
+test = essai
 
 [library]
 print = afficher

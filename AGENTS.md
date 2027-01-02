@@ -19,7 +19,7 @@ Selesai jika situs seluruhnya ditulis dalam `.wr`, tidak meminta apa pun dari al
 
 ### 2. Playground, pelajaran, dan editor
 
-Mulai setelah poin 2 di PR #15 dicentang, karena saya sedang mengubah `lsp.rs`, tata warna VS Code, dan kedua tutorial.
+Poin 2 sudah selesai, jadi bagian ini bisa dimulai. `crates/wear-cli/src/lsp.rs`, `members.rs`, dan ekstensi VS Code boleh kamu ubah.
 
 - Jalankan pelajaran baru `en-pipes`, `en-tests`, `id-pipa`, dan `id-uji` di browser. ID `?lesson=` yang lama tidak berubah.
 - Lengkapi pewarnaan, penjelasan, dan pelengkapan kata untuk `|>` dan `test`/`uji` di playground dan server bahasa. Lakukan hal yang sama untuk `parallel for` setelah poin 4 dicentang.
@@ -38,8 +38,7 @@ Berkas ini sedang saya ubah. Jika ada yang perlu diperbaiki di sana, tulis di `C
 
 | Poin | Keadaan | Berkas |
 |---|---|---|
-| 2. `\|>` dan `wear test` | memperbaiki temuan, hampir selesai | `crates/wear-syntax`, `crates/wear-sema`, `crates/wear-cli/src`, `std/prelude.wr`, `std/unittest.wr` |
-| 3. Kecepatan kompiler | menunggu digabung dan diukur | `crates/wear-syntax`, `crates/wear-sema`, `crates/wear-ir`, `bench/`, tabel di README |
+| 3. Kecepatan kompiler | sedang digabung, lalu diukur | `crates/wear-syntax`, `crates/wear-sema`, `crates/wear-ir`, `crates/wear-cli/src/build.rs`, `bench/`, tabel di README |
 | 4. `parallel for` | sedang ditulis | `crates/wear-sema/src/parallel.rs`, `std/_parallel.wr`, `std/_process.wr`, `runtime/` |
 
 Di `docs/TUTORIAL.md`, `docs/BELAJAR.md`, dan `docs/spec/LANGUAGE.md` saya menambah bagian untuk ketiga fitur itu. Bagian lain boleh kamu ubah.

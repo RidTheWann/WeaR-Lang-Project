@@ -149,7 +149,8 @@ class BrokenPipeError(ConnectionError):
     pass
 
 class AssertionError(Error):
-    pass
+    # The condition and its values, for the report of `wear test`. See check/watch.rs.
+    __why: str = ""
 
 class AttributeError(Error):
     pass
@@ -490,6 +491,17 @@ class SystemExit(Error):
             self.code = int(code)
             self.__more = __Given((code,))
 
+# What `wear test` says in the environment: which of the tests of its file the program runs, the status if the test passes,
+# and the names of classes and methods of `unittest`. See test_blocks.rs.
+def __test_words() -> list[str]: return (__env("WEAR_TEST") ?? "").split()
+def __test_number() -> int:
+    words = __test_words()
+    return (words[0].to_int() ?? -1) if len(words) > 1 else -1
+def __test_names() -> list[str]: return ["wear test"] + __test_words()[2:]
+def __test_passed():
+    words = __test_words()
+    if len(words) > 1: raise SystemExit(words[1].to_int() ?? 1)
+
 def __uncaught(e: Error):
     if isinstance(e, SystemExit):
         if e.__said:
@@ -501,6 +513,8 @@ def __uncaught(e: Error):
     except:
         pass
     eprint("error: " + __class_name(e) + (": " + text if text != "" else ""))
+    if __is_tested():
+        if isinstance(e, AssertionError) and e.__why != "": eprint("  " + e.__why)
     at = __site_of(e)
     if at != "":
         eprint("  at " + at)
@@ -1619,6 +1633,10 @@ def __raise_zero(text: str): raise ZeroDivisionError(text)
 def __raise_assert(text: str):
     if text == "": raise AssertionError()
     raise AssertionError(text)
+def __raise_explained(text: str, why: str):
+    e = AssertionError() if text == "" else AssertionError(text)
+    e.__why = why
+    raise e
 def __raise_value(text: str): raise ValueError(text)
 def __raise_type(text: str): raise TypeError(text)
 # The text may show the two arguments that Python gives the error.

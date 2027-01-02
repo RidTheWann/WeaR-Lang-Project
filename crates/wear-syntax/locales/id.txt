@@ -47,6 +47,7 @@ extend = perluas
 type = tipe
 weak = lemah
 with = dengan
+test = uji
 
 # Declared in std/prelude.wr; the parser itself only knows cetak.
 [library]

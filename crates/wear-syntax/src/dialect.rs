@@ -46,6 +46,17 @@ impl Dialect {
         self.library.iter().find(|(_, ws)| ws.iter().any(|w| w == word)).map(|(c, _)| c.as_str())
     }
 
+    /// The ways to write a part of a program in this language: an English keyword or name of the library with the signs
+    /// around it, like `type(`. None if it has no words of its own for it.
+    pub fn spellings(&self, part: &str) -> Vec<String> {
+        let sign = |c: char| !lexer::is_ident_part(c);
+        let word = part.trim_matches(sign);
+        let Some(at) = part.find(word).filter(|_| !word.is_empty()) else { return vec![] };
+        let keyword = self.keywords.iter().filter(|(k, _)| k.canonical() == word).flat_map(|(_, ws)| ws.iter().map(|w| &w.text));
+        let name = self.library.iter().filter(|(c, _)| c == word).flat_map(|(_, ws)| ws);
+        keyword.chain(name).map(|w| format!("{}{w}{}", &part[..at], &part[at + word.len()..])).collect()
+    }
+
     fn parse(text: &str) -> Result<Dialect, String> {
         let mut d = Dialect {
             code: String::new(),
@@ -279,6 +290,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn spellings() {
+        let es = find("es").unwrap();
+        assert_eq!(es.spellings("type("), ["tipo("]);
+        assert_eq!(es.spellings("(dict"), ["(diccionario"]);
+        assert_eq!(es.spellings("yield"), es.spellings(" yield ").iter().map(|w| w.trim()).collect::<Vec<_>>());
+        assert!(!es.spellings("yield").is_empty() && es.spellings("__dict__").is_empty() && es.spellings("|>").is_empty());
     }
 
     #[test]

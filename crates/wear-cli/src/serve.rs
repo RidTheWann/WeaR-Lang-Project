@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use wear_sema::Tests;
 
 struct Server {
     file: PathBuf,
@@ -213,7 +214,7 @@ fn page(server: &Server) -> String {
     let built = front::read_source(&server.file).map_err(|message| (message, vec![])).and_then(|text| {
         let kind = build::Kind::Web;
         let dialect = opts.dialect.as_deref();
-        let unit = front::analyse(&server.file, text, kind.sema_target(opts), dialect, Default::default());
+        let unit = front::analyse(&server.file, text, kind.sema_target(opts), dialect, Default::default(), Tests::LeaveOut);
         ui::err(&front::render_all(&unit.map, &unit.diags, ui::stderr_color()));
         if unit.program.is_none() {
             return Err((front::render_all(&unit.map, &unit.diags, false), unit.inputs));

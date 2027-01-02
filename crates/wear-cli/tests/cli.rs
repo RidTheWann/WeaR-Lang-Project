@@ -509,6 +509,387 @@ fn bench_reports_times() {
 }
 
 #[test]
+fn tests_of_a_project() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("tests");
+    std::fs::create_dir_all(dir.0.join("lib")).unwrap();
+    dir.write("lib/sums.wr", "seen = [0]\ndef add(a, b): return a + b\ntest \"adds\":\n    seen[0] += 1\n    assert add(1, 2) == 3\ntest \"is alone\": assert seen == [0]\n");
+    dir.write("plain.wr", "print(\"no tests here\")\n");
+    let good = dir.ok(&["test"]);
+    assert!(good.contains("lib/sums.wr  2 tests") || good.contains("lib\\sums.wr  2 tests"), "{good}");
+    assert!(good.contains("2 passed") && !good.contains("plain"), "{good}");
+
+    // The tests are not a part of the program, but they are checked.
+    dir.write(
+        "app.wr",
+        "import asyncio\nprint(\"hello\")\ndef half(n): return n / 2\ntest \"wrong\": assert half(3) == 2\ndef test_right(): assert half(4) == 2\n\
+         test \"waits\":\n    await asyncio.sleep(0.001)\ntest \"leaves\": exit(0)\nif __name__ == \"__main__\": print(\"main\")\n",
+    );
+    assert_eq!(dir.ok(&["run", "app.wr"]), "hello\nmain\n");
+    let got = dir.run(&["test", "app.wr"]);
+    let out = text(&got.stdout);
+    assert_eq!(got.status.code(), Some(1), "{out}");
+    for part in ["app.wr  4 tests", "wrong\n      hello\n", "assertion failed: half(3) == 2", "left:  1.5", "the program ended before the test did", "2 passed, 2 failed"] {
+        assert!(out.contains(part), "{part}:\n{out}");
+    }
+    assert!(!out.contains("main") && !out.contains("test_right"), "{out}");
+    let chosen = dir.ok(&["test", "-v", "right"]);
+    assert!(chosen.contains("test_right") && chosen.contains("1 passed"), "{chosen}");
+    if has("node") {
+        let both = dir.ok(&["test", "--target", "native,js", "waits"]);
+        assert!(both.contains("[native]") && both.contains("[js]") && both.contains("2 passed"), "{both}");
+    }
+    dir.write("bad.wr", "test \"typed\":\n    x: int = \"a\"\n");
+    assert_eq!(dir.run(&["check", "bad.wr"]).status.code(), Some(1));
+    assert_eq!(dir.run(&["run", "bad.wr"]).status.code(), Some(0));
+    let got = dir.run(&["test", "bad.wr"]);
+    assert!(text(&got.stdout).contains("cannot assign") && got.status.code() == Some(1), "{}", text(&got.stdout));
+    assert_eq!(dir.run(&["test", "no such test"]).status.code(), Some(1));
+}
+
+/// What `wear test` says and its status; every time is `#`.
+fn tested(dir: &Dir, args: &[&str]) -> (Option<i32>, String) {
+    let got = dir.run(&[&["test"], args].concat());
+    let words = text(&got.stdout).replace('\\', "/");
+    let lines = words.lines().map(|line| match line.strip_suffix(" ms").and_then(|l| l.rsplit_once(' ')) {
+        Some((before, _)) => format!("{before} # ms\n"),
+        None => format!("{line}\n"),
+    });
+    (got.status.code(), lines.collect::<String>() + &text(&got.stderr))
+}
+
+#[test]
+fn failed_asserts_show_why() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("asserts");
+    dir.write(
+        "why.wr",
+        r#"def half(n): return n / 2
+def rule(n: int): assert n < 3 and n > 0, f"n is {n}"
+def fail() -> int: raise ValueError("no number")
+class Box:
+    name: str?
+    def __init__(self, name: str?): self.name = name
+test "both": assert half(3) == half(4)
+test "text": assert half(3) == 2, "not half"
+test "chain": assert 1 < half(6) < 3
+test "any condition": rule(5)
+test "in": assert half(4) in [half(2), 7]
+test "type": assert type(half(3)) == int
+test "none": assert Box("a").name is none
+test "spaces": assert "  ".join(["a", "b"]) == "a   b"
+test "lines":
+    assert (["a", "b"]  # a remark
+        |> "  ".join
+        |> len) == 3
+test "error": assert fail() == 3
+test "caught":
+    try: rule(9)
+    except AssertionError as e: assert str(e) == "n is 8"
+"#,
+    );
+    let (status, out) = tested(&dir, &["why.wr"]);
+    let want = r#"✗ why.wr  11 tests, # ms
+  ✗ both
+      panic: assertion failed: half(3) == half(4)
+        left:  1.5
+        right: 2.0
+        at why.wr:7
+  ✗ text
+      panic: assertion failed: not half
+        half(3) == 2
+        left:  1.5
+        at why.wr:8
+  ✗ chain
+      panic: assertion failed: 1 < half(6) < 3
+        half(6): 3.0
+        at why.wr:9
+  ✗ any condition
+      error: AssertionError: n is 5
+        n < 3 and n > 0
+        at why.wr:2
+  ✗ in
+      panic: assertion failed: half(4) in [half(2), 7]
+        left:  2.0
+        right: [1.0, 7.0]
+        at why.wr:11
+  ✗ type
+      panic: assertion failed: type(half(3)) == int
+        left:  float
+        at why.wr:12
+  ✗ none
+      panic: assertion failed: Box("a").name is none
+        left:  'a'
+        at why.wr:13
+  ✗ spaces
+      panic: assertion failed: "  ".join(["a", "b"]) == "a   b"
+        left:  'a  b'
+        at why.wr:14
+  ✗ lines
+      panic: assertion failed: (["a", "b"] |> "  ".join |> len) == 3
+        left:  4
+        at why.wr:16
+  ✗ error
+      error: ValueError: no number
+        at why.wr:3
+  ✗ caught
+      panic: assertion failed: str(e) == "n is 8"
+        left:  'n is 9'
+        at why.wr:22
+
+0 passed, 11 failed in # ms
+"#;
+    assert_eq!((status, out.as_str()), (Some(1), want), "{out}");
+}
+
+/// What `wear test` adds to an `assert` changes nothing about the program.
+#[test]
+fn asserts_mean_the_same_in_tests() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("same");
+    dir.write(
+        "same.wr",
+        r#"count = [0]
+def bump() -> int:
+    count[0] += 1
+    return count[0]
+def same(x): return x
+def nothing(): pass
+def fail() -> int: raise ValueError("x")
+# Names that the report needs belong to the program here.
+def repr(x: int) -> int: return x
+def str(x: int) -> int: return x
+class Shape: pass
+class Circle(Shape):
+    def __init__(self, r: int): self.r = r
+def make() -> Shape: return Circle(2)
+def area(c: Circle) -> int: return 3 * c.r
+class File:
+    opened = 0
+    def __init__(self): File.opened += 1
+    def __del__(self): File.opened -= 1
+    def __eq__(self, o): return true
+class Cat:
+    def sound(self): return "meow"
+class Cow:
+    def sound(self): return "mooo"
+
+def order():
+    assert count[0] != bump()
+    assert [bump()] != [bump()]
+def types():
+    assert type((1, 2)) == tuple and type(b"a") == bytes
+    s = make()
+    assert type(s) == Circle
+    assert area(s) == 6
+def objects():
+    assert File() == File()
+    assert File.opened == 0
+def ranges(): assert same(5) in range(10 ** 12)
+def values():
+    for v in ((1, 2), (3, 4, 5)): assert same(v) == v
+    for a in [Cat(), Cow()]: assert len(a.sound()) == 4
+def nones():
+    assert nothing() == none
+    assert nothing() is none
+    try: assert fail() == 3
+    except ValueError: return
+    assert false
+def texts():
+    try: assert same(1) == 2, "one is not two"
+    except AssertionError as e: assert e.args == ("one is not two",)
+def call_all():
+    for f in [order, types, objects, ranges, values, nones, texts]: f()
+
+test "order": order()
+test "types": types()
+test "objects": objects()
+test "ranges": ranges()
+test "values": values()
+test "nones": nones()
+test "texts": texts()
+if __name__ == "__main__":
+    call_all()
+    print("the same")
+"#,
+    );
+    assert_eq!(dir.ok(&["run", "same.wr"]), "the same\n");
+    assert_eq!(tested(&dir, &["same.wr"]), (Some(0), "✓ same.wr  7 tests, # ms\n\n7 passed in # ms\n".to_string()));
+}
+
+#[test]
+fn what_counts_as_a_test() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("counts");
+    dir.write(
+        "all.wr",
+        r#"import functools, sys, unittest
+from contextlib import contextmanager
+def twice(f):
+    @functools.wraps(f)
+    def inner():
+        f()
+        f()
+    return inner
+@twice
+def test_decorated(): assert 1 == 2
+def test_star(*args): assert 1 == 3
+def test_default(n=4): assert 1 == n
+def test_needs(n): assert false
+@contextmanager
+def test_context(): yield 1
+def test_steps():
+    yield 1
+    assert 1 == 5
+test "steps":
+    yield 1
+    assert 1 == 6
+test "a class of its own":
+    class P:
+        count = 5
+        def __init__(self): self.x = P.count
+    with test_context() as n: assert P().x == n + 4
+test "writes and ends":
+    print("a last word", file=sys.stderr)
+    sys.exit(5)
+test "ends like a test that has passed": sys.exit(86)
+class TestAdd(unittest.TestCase):
+    def test_add(self): self.assertEqual(1 + 2, 3)
+    def test_wrong(self): self.assertEqual(1 + 2, 4)
+class TestMore(TestAdd):
+    def test_more(self): self.assertTrue(true)
+if __name__ == "__main__": unittest.main()
+"#,
+    );
+    let (status, out) = tested(&dir, &["-v"]);
+    assert_eq!(status, Some(1), "{out}");
+    for part in [
+        "✗ all.wr  9 tests",
+        "✗ test_decorated\n      error: AssertionError\n        1 == 2\n        at all.wr:10\n",
+        "✗ test_star\n      panic: assertion failed: 1 == 3\n",
+        "✗ test_default\n      panic: assertion failed: 1 == n\n        right: 4\n",
+        "✗ test_steps\n      error: AssertionError\n        1 == 5\n",
+        "✗ steps\n      error: AssertionError\n        1 == 6\n",
+        "✓ a class of its own",
+        "✗ writes and ends\n      a last word\n      the program ended with status 5\n",
+        "✗ ends like a test that has passed\n      the program ended with status 86\n",
+        "✗ unittest\n      ",
+        "Ran 5 tests",
+        "1 passed, 8 failed",
+    ] {
+        assert!(out.contains(part), "{part}:\n{out}");
+    }
+    // Some of the methods, all of a class, none at all
+    let (status, out) = tested(&dir, &["-v", "all.wr", "TestAdd.test_add"]);
+    assert_eq!((status, out.as_str()), (Some(0), "✓ all.wr  1 test, # ms\n  ✓ unittest TestAdd.test_add  # ms\n\n1 passed in # ms\n"));
+    let (status, out) = tested(&dir, &["all.wr", "TestMore"]);
+    assert!(status == Some(1) && out.contains("Ran 3 tests") && out.contains("FAIL: test_wrong"), "{out}");
+    let (status, out) = tested(&dir, &["all.wr", "nothing like that"]);
+    assert!(status == Some(1) && out.contains("no test matches"), "{out}");
+
+    // Mistakes in a test that never runs, and in where it stands
+    for (program, message) in [
+        ("test \"a\":\n    return\n    missing(1)\n", "unknown function `missing`"),
+        ("test \"a\"\n    pass\n", "expected `:` or `{` after the `test` line"),
+        ("test f\"a {1}\":\n    pass\n", "the name of a test is a plain text without values"),
+        ("class A:\n    test \"a\": pass\n", "a test stands at the top of a file, not inside something else"),
+        ("def f(): return 1, 2\ntest \"a\": assert (f(), \"text\")\n", "this `assert` never fails"),
+        ("test \"adds two\":\n    x: int = \"a\"\n", "cannot assign a value of type `str`"),
+    ] {
+        dir.write("wrong.wr", program);
+        let (status, out) = tested(&dir, &["wrong.wr"]);
+        let fails = !message.ends_with("never fails");
+        assert!(out.contains(message) && (status == Some(1)) == fails && !out.contains("while compiling"), "{program}{out}");
+    }
+}
+
+#[test]
+fn tests_are_found_in_folders() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("folders");
+    for folder in ["shop", "tests", "build", ".hidden"] {
+        std::fs::create_dir_all(dir.0.join(folder)).unwrap();
+    }
+    dir.write("shop/prices.wr", "def price() -> int: return 10\n");
+    // From the folder of the program, and from the one beside it
+    dir.write("shop/cart.wr", "from shop.prices import price\ndef total() -> int: return 3 * price()\ntest \"three things\": assert total() == 30\n");
+    dir.write("tests/cart_test.wr", "from shop.cart import total\ndef test_total(): assert total() == 30\n");
+    for other in ["build/made.wr", ".hidden/own.wr"] {
+        dir.write(other, "test \"foreign\": assert false\n");
+    }
+    dir.write("draft.wr", "def unfinished(:\n");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&dir.0, dir.0.join("shop/loop")).unwrap();
+    let want = "✓ shop/cart.wr  1 test, # ms\n✓ tests/cart_test.wr  1 test, # ms\n\n2 passed in # ms\n";
+    let note = "note: draft.wr has syntax errors and was not looked at\n";
+    assert_eq!(tested(&dir, &[]), (Some(0), format!("{want}{note}")));
+    assert!(tested(&dir, &["build"]).1.contains("✗ build/made.wr"));
+
+    // With something that looks like a test, a mistake in the file is an error.
+    dir.write("draft.wr", "def test_it(:\n");
+    let (status, out) = tested(&dir, &[]);
+    assert!(status == Some(1) && out.contains("✗ draft.wr\n  error: ") && out.contains("2 passed, 1 file with errors"), "{out}");
+    std::fs::remove_file(dir.0.join("draft.wr")).unwrap();
+
+    // Every file in its own language, also when it need not be compiled again
+    dir.write("salah.wr", "uji \"salah\":\n    pastikan 1 + 1 == 3\nuji \"benar\": pastikan benar\n");
+    let once = tested(&dir, &["salah.wr"]);
+    assert!(once.1.contains("2 uji") && once.1.contains("1 lulus, 1 gagal dalam"), "{}", once.1);
+    assert_eq!(tested(&dir, &["salah.wr"]), once);
+    assert!(tested(&dir, &[]).1.contains("3 passed, 1 failed in"), "most files are in English");
+}
+
+/// A test that does not end, one that leaves a program behind, and one that the user interrupts.
+#[cfg(unix)]
+#[test]
+fn tests_leave_nothing_behind() {
+    if !has_cc() {
+        return;
+    }
+    let dir = Dir::new("behind");
+    dir.write(
+        "slow.wr",
+        "import os, subprocess, time\n\
+         test \"loops\":\n    print(\"about to loop\")\n    while true: pass\n\
+         test \"helper\":\n    subprocess.run(\"sleep 30 & echo $! > helper.txt\", shell=True)\n\
+         test \"waits\":\n    with open(\"waits.txt\", \"w\") as f: f.write(str(os.getpid()))\n    while true: time.sleep(0.05)\n",
+    );
+    let gone = |file: &str| {
+        let pid = dir.read(file).trim().to_string();
+        let alive = || Command::new("kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success();
+        // Whoever takes care of it then needs a moment.
+        (0..100).any(|_| !alive() || { std::thread::sleep(Duration::from_millis(20)); false })
+    };
+    let (status, out) = tested(&dir, &["--timeout", "1", "slow.wr", "loops"]);
+    assert!(status == Some(1) && out.contains("about to loop\n      stopped: it ran for more than 1 s\n"), "{out}");
+    let start = Instant::now();
+    assert_eq!(tested(&dir, &["slow.wr", "helper"]).0, Some(0));
+    assert!(start.elapsed() < Duration::from_secs(20) && gone("helper.txt"));
+    for signal in ["-INT", "-TERM", "-HUP"] {
+        let _ = std::fs::remove_file(dir.0.join("waits.txt"));
+        let mut run = Running(dir.wear(&["test", "slow.wr", "waits"]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap());
+        let start = Instant::now();
+        while std::fs::read_to_string(dir.0.join("waits.txt")).unwrap_or_default().is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the test does not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(Command::new("kill").args([signal, &run.0.id().to_string()]).status().unwrap().success());
+        assert!(!run.0.wait().unwrap().success());
+        assert!(gone("waits.txt"), "{signal}");
+    }
+}
+
+#[test]
 fn submodules_of_a_package_get_a_hint() {
     let dir = Dir::new("package");
     std::fs::create_dir_all(dir.0.join("pkg")).unwrap();

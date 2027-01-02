@@ -481,6 +481,10 @@
           "match": "(?<![\\w.])(?:kembalikan|tapi_jika|continue|berhenti|cocokkan|akhirnya|finally|jikalau|lainnya|kembali|tangkap|return|except|selama|lanjut|lewati|lempar|while|break|match|catch|raise|throw|untuk|dalam|kasus|yield|hasilkan|async|await|asinkron|tunggu|nantikan|elif|else|pass|case|jika|coba|for|try|if|in|with|dengan|nonlocal)(?!\\w)"
         },
         {
+          "name": "keyword.control.flow.wear",
+          "match": "(?<![\\w.])(?:test|uji)(?=\\s*[\"'])"
+        },
+        {
           "name": "keyword.control.import.wear",
           "match": "(?<![\\w.])(?:sebagai|import|export|ekspor|extern|impor|from|dari|luar|as)(?!\\w)"
         },
@@ -530,7 +534,7 @@
       "patterns": [
         {
           "name": "keyword.operator.wear",
-          "match": "=>|->|\\?\\?|\\?\\.|\\*\\*|<<|>>|[=!<>]=|[-+*/%&|^]=|&&|\\|\\||[-+*/%&|^~<>=!?]"
+          "match": "=>|->|\\|>|\\?\\?|\\?\\.|\\*\\*|<<|>>|[=!<>]=|[-+*/%&|^]=|&&|\\|\\||[-+*/%&|^~<>=!?]"
         }
       ]
     }

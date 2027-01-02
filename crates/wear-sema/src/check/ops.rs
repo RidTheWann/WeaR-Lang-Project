@@ -765,6 +765,7 @@ impl<'a> Checker<'a> {
             }
             if matches!(op, CmpOp::In | CmpOp::NotIn) {
                 let x = self.value(a, None);
+                let x = self.seen(a, x);
                 return self.membership(x, b, *op == CmpOp::NotIn, span);
             }
             let x = self.value(a, None);
@@ -776,12 +777,14 @@ impl<'a> Checker<'a> {
             // `level == Level.Low` and `level == Low` alike.
             let hint = (!x.is_literal_int() && !self.is_plain_class(x.ty) && !has_float(b)).then_some(x.ty);
             let y = self.value(b, hint);
+            let (x, y) = self.seen_both(*op, (a, x), (b, y));
             let (x, y) = if self.is_view(a) || self.is_view(b) { self.views(a, x, b, y, Some(*op)) } else { (x, y) };
             return self.cmp_typed(*op, x, y, span);
         }
         // `a < b < c`: every operand is evaluated once, and `c` only if `a < b`.
         let x = self.value(a, None);
         let x = if orders(rest[0].0) { self.hoped_value(x) } else { x };
+        let x = self.seen(a, x);
         let (st, mut left) = self.temp("c", x);
         let mut tests: Vec<(TBlock, TExpr)> = vec![];
         for (i, (op, b)) in rest.iter().enumerate() {
@@ -796,6 +799,7 @@ impl<'a> Checker<'a> {
             let hint = Some(left.ty);
             let y = self.value(b, hint);
             let y = if orders(*op) { self.hoped_value(y) } else { y };
+            let y = if i == 0 { self.seen(b, y) } else { y };
             if y.is_literal() {
                 tests.push((vec![], self.cmp_typed(*op, left, y.clone(), span)));
                 left = y;
@@ -1459,6 +1463,7 @@ impl<'a> Checker<'a> {
         let c = self.looked_through(b);
         let c = self.needed(c, Use::Other("argument of type 'NoneType' is not iterable".into()));
         let c = if self.find_method(c.ty, "__contains__", Some(1)).is_some() { c } else { self.plain_tuple(c) };
+        let c = self.seen(b, c);
         if let (TyK::Optional(t), TyK::Dict(k, _) | TyK::Set(k) | TyK::List(k)) = (self.t.get(x.ty), self.kind(c.ty)) {
             if !matches!(self.kind(k), TyK::Optional(_) | TyK::Var(_) | TyK::NoneT) && !self.is_json(k) && !self.cxr().env.is_std {
                 // None is not among the values of such a container.

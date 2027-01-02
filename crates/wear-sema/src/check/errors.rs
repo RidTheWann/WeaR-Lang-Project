@@ -22,7 +22,7 @@ use wear_ir::{BinOp, Builtin};
 use wear_syntax::ast::{Block, ExprKind, StmtKind};
 
 /// What an error keeps besides the fields that `Problem(message="text", code=5)` may name.
-pub const HIDDEN_FIELDS: [&str; 4] = ["__text", "__given", "__more", crate::modules::CAUSE];
+pub const HIDDEN_FIELDS: [&str; 6] = ["__text", "__given", "__more", crate::modules::CAUSE, "__bare", "__why"];
 
 enum Given {
     Text(TExpr),
@@ -62,7 +62,7 @@ impl<'a> Checker<'a> {
         let Some(d) = self.d_of(ty).filter(|d| self.is_error(*d)) else { return false };
         let free = |d: DeclId| {
             let t = self.d.ty(d);
-            let typed = t.fields.iter().any(|f| f.ty.is_some() && &*f.name != "__bare");
+            let typed = t.fields.iter().any(|f| f.ty.is_some() && !HIDDEN_FIELDS.contains(&&*f.name));
             !typed && !t.methods.contains_key("__init__") && !t.methods.contains_key("__is_data")
         };
         std::iter::successors(Some(d), |d| self.d.ty(*d).base_decl).all(|d| Some(d) == self.d.error_class || free(d))
