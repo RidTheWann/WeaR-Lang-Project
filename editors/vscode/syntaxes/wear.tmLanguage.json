@@ -482,7 +482,7 @@
         },
         {
           "name": "keyword.control.flow.wear",
-          "match": "(?<![\\w.])(?:test|uji)(?=\\s*[\"'])"
+          "match": "(?<![\\w.])(?:test|uji|prueba|teste|essai|prüfung|pruefung|テスト|proef)(?=\\s*[\"']|\\s+(?:[rR][fF]?|[fF][rR]?)[\"'])"
         },
         {
           "name": "keyword.control.import.wear",

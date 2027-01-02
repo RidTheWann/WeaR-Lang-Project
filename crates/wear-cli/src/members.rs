@@ -291,8 +291,8 @@ impl<'a> World<'a> {
                 out.extend(self.exports(m));
             }
         }
-        // The parser adds names of its own.
-        out.retain(|f| f.decl.name == self.written(f) || !f.decl.name.starts_with("__"));
+        // The parser adds names of its own. Named test blocks are not callable functions.
+        out.retain(|f| !f.decl.name.starts_with(TEST) && (f.decl.name == self.written(f) || !f.decl.name.starts_with("__")));
         out
     }
 
@@ -305,7 +305,7 @@ impl<'a> World<'a> {
     fn exports(&self, m: usize) -> Vec<Found<'a>> {
         let public = |d: &&Decl| {
             let own = !matches!(d.what, What::Module { .. } | What::From(..)) || self.file(m).std.is_some();
-            own && !d.name.starts_with('_')
+            own && !d.name.starts_with('_') && !d.name.starts_with(TEST)
         };
         self.index(m).top().iter().filter(public).map(|d| Found::new(m, d.clone())).collect()
     }

@@ -123,8 +123,9 @@ async function activate(context) {
     },
   });
 
+  let capabilities;
   try {
-    await client.request("initialize", { processId: process.pid, rootUri: null, capabilities: {} });
+    ({ capabilities } = await client.request("initialize", { processId: process.pid, rootUri: null, capabilities: {} }));
   } catch {
     return; // onExit has already told the user
   }
@@ -137,6 +138,16 @@ async function activate(context) {
   vscode.workspace.textDocuments.forEach(open);
   const at = (doc, pos) => ({ ...id(doc), position: { line: pos.line, character: pos.character } });
   const quietly = (p) => p.catch(() => null);
+  const semantic = capabilities?.semanticTokensProvider;
+  if (semantic?.full) {
+    const legend = new vscode.SemanticTokensLegend(semantic.legend.tokenTypes, semantic.legend.tokenModifiers);
+    context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider("wear", {
+      provideDocumentSemanticTokens: async (doc) => {
+        const result = await quietly(client.request("textDocument/semanticTokens/full", id(doc)));
+        return result ? new vscode.SemanticTokens(Uint32Array.from(result.data)) : null;
+      },
+    }, legend));
+  }
   context.subscriptions.push(
     vscode.workspace.onDidOpenTextDocument(open),
     vscode.workspace.onDidChangeTextDocument((e) => e.document.languageId === "wear" && client.notify("textDocument/didChange", {
@@ -161,13 +172,20 @@ async function activate(context) {
         const result = await quietly(client.request("textDocument/completion", at(doc, pos)));
         const items = Array.isArray(result) ? result : result?.items ?? [];
         return items.map((i) => {
-          const item = new vscode.CompletionItem(i.label, (i.kind ?? 1) - 1);
+          const kind = i.kind === 24 ? vscode.CompletionItemKind.Operator
+            : i.kind === 14 ? vscode.CompletionItemKind.Keyword : (i.kind ?? 1) - 1;
+          const item = new vscode.CompletionItem(i.label, kind);
           item.detail = i.detail;
-          item.documentation = i.documentation?.value ?? i.documentation;
+          item.documentation = i.documentation?.kind === "markdown"
+            ? new vscode.MarkdownString(i.documentation.value) : i.documentation?.value ?? i.documentation;
+          if (i.textEdit) {
+            item.range = toRange(i.textEdit.range);
+            item.insertText = i.textEdit.newText;
+          }
           return item;
         });
       },
-    }, "."),
+    }, ...(capabilities?.completionProvider?.triggerCharacters ?? ["."])),
     vscode.languages.registerDefinitionProvider("wear", {
       provideDefinition: async (doc, pos) => {
         const place = await quietly(client.request("textDocument/definition", at(doc, pos)));
@@ -178,7 +196,7 @@ async function activate(context) {
       provideHover: async (doc, pos) => {
         const hover = await quietly(client.request("textDocument/hover", at(doc, pos)));
         const text = hover?.contents?.value ?? hover?.contents;
-        return text ? new vscode.Hover(new vscode.MarkdownString(String(text))) : null;
+        return text ? new vscode.Hover(new vscode.MarkdownString(String(text)), hover.range && toRange(hover.range)) : null;
       },
     }),
     vscode.languages.registerDocumentSymbolProvider("wear", {
