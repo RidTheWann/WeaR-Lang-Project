@@ -279,7 +279,8 @@ fn run_job(job: &Job, index: usize, limit: Duration) -> Result<Outcome, String> 
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut cmd = if wine {
         let mut cmd = Command::new("wine");
-        cmd.arg(&exe).env("WINEDEBUG", "-all");
+        // Wine reads arguments and names of files in the encoding of the locale.
+        cmd.arg(&exe).env("WINEDEBUG", "-all").env("LC_ALL", "C.UTF-8");
         cmd
     } else if program.extension().is_some_and(|e| e == "mjs") {
         toolchain::js_engine().ok_or("no JavaScript engine")?.command(&program)
