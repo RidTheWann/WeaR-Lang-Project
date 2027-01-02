@@ -24,7 +24,6 @@ use crate::{Code, Module, RelocKind, System};
 pub use cc::DATA_BASE;
 use cc::{Cc, Variant};
 use elf::{Image, Part};
-use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::OnceLock;

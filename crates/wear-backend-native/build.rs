@@ -168,18 +168,18 @@ impl Runtime {
         for (extension, bytes) in [("image", &image.file), ("symbols", &image.symbols), ("names", &image.names)] {
             fs::write(program.with_extension(extension), bytes).map_err(|e| e.to_string())?;
         }
-        let file = |extension| format!("Cow::Borrowed(include_bytes!({:?}))", program.with_extension(extension));
-        Ok(format!(
-            "Image {{ file: {}, headers: {}, addresses: Cow::Borrowed(&{:?}), symbols: {}, names: {}, \
-             loader: Cow::Borrowed({:?}), glibc: {:?} }}",
-            file("image"),
-            image.headers,
-            image.addresses,
-            file("symbols"),
-            file("names"),
-            image.loader,
-            image.glibc,
-        ))
+        let borrowed = |text: String| format!("std::borrow::Cow::Borrowed({text})");
+        let file = |extension| borrowed(format!("include_bytes!({:?})", program.with_extension(extension)));
+        let parts = [
+            format!("file: {}", file("image")),
+            format!("headers: {}", image.headers),
+            format!("addresses: {}", borrowed(format!("&{:?}", image.addresses))),
+            format!("symbols: {}", file("symbols")),
+            format!("names: {}", file("names")),
+            format!("loader: {}", borrowed(format!("{:?}", image.loader))),
+            format!("glibc: {:?}", image.glibc),
+        ];
+        Ok(format!("Image {{ {} }}", parts.join(", ")))
     }
 }
 

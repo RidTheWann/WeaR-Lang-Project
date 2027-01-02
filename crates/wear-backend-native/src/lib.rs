@@ -106,8 +106,9 @@ pub fn encode(module: &Module, options: &Options) -> Vec<Code> {
     let funs = &module.funs[..];
     let cx = opt::Context::new(funs, module.quiet);
     let compile = |i: usize| x64::compile(&optimise(i, &cx), options);
-    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let threads = processors.min(funs.len() / WORTH_A_THREAD + 1);
+    let worth = funs.len() / WORTH_A_THREAD + 1;
+    // Asking for the number of processors takes longer than compiling a small program.
+    let threads = if worth == 1 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get().min(worth)) };
     if threads == 1 {
         return (0..funs.len()).map(compile).collect();
     }
