@@ -2,21 +2,28 @@
  * point, and the native code of the standard modules. One translation unit, so that the C compiler can inline
  * everywhere and drop what nobody needs.
  *
- * crates/wear-backend-native/build.rs compiles it in two variants and puts both into the compiler:
+ * crates/wear-backend-native/build.rs compiles it in two variants for each system and puts them into the compiler:
  *
  *   full       linked with libc and libm, for programs that use them
  *   WRK_CORE   without any library, on top of system calls (kilat_sys.h). It has everything but mathematical functions
  *              and some native code of the library. Nothing is loaded or initialised before such a program runs, so it
  *              starts several times faster than a C program.
+ *   WRK_WINDOWS                     what WRK_CORE has, for Windows, on top of kernel32.dll (kilat_win.h)
+ *   WRK_WINDOWS, WRK_WINDOWS_FULL   everything, for Windows
  *
- * and, when a test asks for it, a third one with WRK_CHECKED, see the end of kilat.h and kilat_check.h.
+ * and, when a test asks for it, one more with WRK_CHECKED, see the end of kilat.h and kilat_check.h.
  *
  * The containers are those of wear_obj.h with the element type as data instead of as a macro parameter. The names of
  * the macros are given at each function; a change in one of the two places belongs into the other, too, and
  * tests/test_kilat.c compares them.
  */
 
-#if !defined(WRK_CORE)
+/* Only what needs no library: no mathematical functions, no local time, no `http` and `game` */
+#if defined(WRK_CORE) || (defined(WRK_WINDOWS) && !defined(WRK_WINDOWS_FULL))
+#define WRK_SMALL 1
+#endif
+
+#if !defined(WRK_CORE) && !defined(WRK_WINDOWS)
 /* The headers of glibc 2.38 replace strtol and sscanf by new versions for C23. Without them a compiler that was built
  * with a new glibc makes programs that run with older ones, too. */
 #define _GNU_SOURCE 1
@@ -32,7 +39,7 @@
 #include "kilat.h"
 
 /* Where the linker of Kilat puts the program. Tests have one of their own. */
-#ifndef wrk_program
+#if !defined(wrk_program)
 #define wrk_program ((const wr_program *)WRK_DATA_BASE)
 #endif
 #define wr_files (wrk_program->files)
@@ -866,6 +873,8 @@ static wr_closure *wrk_fn_of(int64_t id) {
 
 #if defined(WRK_CORE)
 #include "kilat_sys.h"
+#elif defined(WRK_WINDOWS)
+#include "kilat_win.h"
 #endif
 #include "wear_rt.c"
 
@@ -888,6 +897,7 @@ static bool wrk_checked_release(void *p) {
 
 #if !defined(WRK_NO_MAIN)
 
+#if !defined(WRK_WINDOWS)
 #if !defined(WRK_CORE)
 #include <netdb.h>
 #include <netinet/in.h>
@@ -899,6 +909,7 @@ static bool wrk_checked_release(void *p) {
 #include <sys/prctl.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#endif
 
 /* Two of these files say `inline` for functions that only exist in programs that declare them. Here all of them do. */
 #define inline
@@ -907,6 +918,9 @@ static bool wrk_checked_release(void *p) {
 #if defined(WRK_CORE)
 static double wr_time_cpu(void) { return wr_clock(CLOCK_PROCESS_CPUTIME_ID); }
 static int64_t wr_time_pid(void) { return getpid(); }
+#elif defined(WRK_SMALL)
+static double wr_time_cpu(void) { return (double)clock() / CLOCKS_PER_SEC; }
+static int64_t wr_time_pid(void) { return GetCurrentProcessId(); }
 #else
 #include "time_native.c"
 #include "http_native.c"
@@ -921,14 +935,20 @@ static void wrk_no_sse41(int sig) {
     wr_panic("this program needs a processor with SSE4.1", 0);
 }
 
-/* Generated code rounds with an instruction of SSE4.1, which all processors since 2008 have. Trying it takes no time.
- * Asking with `cpuid` does on a virtual machine, where the host has to answer: as long as starting a tenth of a
- * program. */
+/* Generated code rounds with an instruction of SSE4.1, which all processors since 2008 have. */
 static void wrk_check_processor(void) {
+#if defined(WRK_WINDOWS)
+    unsigned a = 1, b, c = 0, d;
+    __asm__ volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    if (!(c >> 19 & 1)) wrk_no_sse41(0);
+#else
+    /* Trying it takes no time. Asking with `cpuid` does on a virtual machine, where the host has to answer: as long as
+     * a tenth of the start of a program. */
     double x = 0.5;
     signal(SIGILL, wrk_no_sse41);
     __asm__ volatile("roundsd $1, %0, %0" : "+x"(x));
     signal(SIGILL, SIG_DFL);
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -943,9 +963,9 @@ int main(int argc, char **argv) {
     return 0;
 }
 
-/* What the core variant lacks, for the table of names that build.rs writes behind this file. The linker takes the full
+/* What the small variants lack, for the table of names that build.rs writes behind this file. The linker takes the full
  * variant when a program uses one of these. */
-#if defined(WRK_CORE)
+#if defined(WRK_SMALL)
 #define wr_sin wrk_missing
 #define wr_cos wrk_missing
 #define wr_tan wrk_missing

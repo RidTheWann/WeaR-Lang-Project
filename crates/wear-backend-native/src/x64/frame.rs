@@ -78,9 +78,10 @@ impl Enc<'_> {
         self.moved = if self.is_red() { -size } else { 0 };
     }
 
-    /// The function does not move `rsp`, its frame lies below.
+    /// The function does not move `rsp`, its frame lies below. On Windows that memory can change at any time.
     pub fn is_red(&self) -> bool {
-        self.ra.calls.is_empty() && !self.ra.tail_call && self.frame.size <= RED_ZONE
+        let fits = self.ra.calls.is_empty() && !self.ra.tail_call && self.frame.size <= RED_ZONE;
+        fits && self.o.system == System::Linux
     }
 
     /// Bytes from `rsp` to the first argument on the stack, when `rsp` is where it belongs.

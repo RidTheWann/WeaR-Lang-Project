@@ -5,6 +5,7 @@
 //! together. Positions are therefore pairs: bytes written before, and gaps before.
 
 use crate::mir::{Kind, Sym, F, W};
+use crate::stub::DATA_BASE;
 use crate::{Code, Reloc, RelocKind};
 
 /// Number of a register, as the processor counts.
@@ -23,9 +24,6 @@ pub const XMM14: Reg = 14;
 pub const XMM15: Reg = 15;
 /// No base or no index.
 pub const NONE: Reg = 16;
-
-/// Where the program's data lies, see `kilat.h`.
-const DATA_BASE: i64 = 0x3000_0000;
 
 /// What the address of a memory operand depends on besides registers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -73,7 +71,7 @@ impl M {
 /// The address of symbols that do not need the linker.
 pub fn fixed_address(s: Sym) -> Option<i64> {
     match s {
-        Sym::Data(n) => Some(DATA_BASE + n as i64),
+        Sym::Data(n) => Some((DATA_BASE + n) as i64),
         Sym::Abs(a) => Some(a as i64),
         Sym::Fun(_) | Sym::Rt(_) => None,
     }

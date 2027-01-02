@@ -31,7 +31,7 @@ mod tests;
 
 use crate::mir::*;
 use crate::ra::{Const, Loc, Ra};
-use crate::{Code, Options};
+use crate::{Code, Options, System};
 use asm::*;
 use std::cell::RefCell;
 use std::fmt::Write;

@@ -1,16 +1,21 @@
 //! Compiles the runtime of Kilat into executables with room for a program (see `src/stub.rs`) and writes
 //! `$OUT_DIR/stub.rs`, which puts them and the addresses of their functions into the crate.
 //!
-//! On other systems, or without a C compiler, the crate is built without a runtime. Then the compiler makes
-//! programs with the C backend only.
+//! The ones for Linux are made when the compiler itself is for x86-64 Linux, because they need its headers and
+//! libraries. The ones for Windows need nothing but a C compiler that can make ELF files, so every compiler has them if
+//! there is one: gcc or clang on Linux, clang with lld elsewhere. Without them it makes programs with the C backend
+//! only.
 
-// The crate itself uses more of these two.
+// The crate itself uses more of these.
 #[allow(dead_code)]
 #[path = "src/stub/cc.rs"]
 mod cc;
 #[allow(dead_code)]
 #[path = "src/stub/elf.rs"]
 mod elf;
+#[allow(dead_code)]
+#[path = "src/stub/pe.rs"]
+mod pe;
 
 use cc::{Cc, Variant};
 use std::env;
@@ -18,79 +23,154 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::exit;
+use std::thread::ScopedJoinHandle;
 
-/// Modules of the library whose native code needs libc.
-const WITH_LIBC: [&str; 2] = ["game", "http"];
+/// Modules of the library whose native code is only in the variants with everything.
+const ONLY_FULL: [&str; 2] = ["game", "http"];
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let text = match compiler(&out) {
-        None => "pub static STUB: Option<Stub> = None;\n".to_string(),
-        Some(cc) => stubs(&cc, &out).unwrap_or_else(|message| {
-            eprintln!("the runtime of the built-in code generator does not compile:\n{message}");
-            exit(1)
-        }),
-    };
+    let text = stubs(&out).unwrap_or_else(|message| {
+        eprintln!("the runtime of the built-in code generator does not compile:\n{message}");
+        exit(1)
+    });
     fs::write(out.join("stub.rs"), text).expect("OUT_DIR is writable");
 }
 
-fn compiler(out: &Path) -> Option<Cc> {
-    println!("cargo:rerun-if-changed=build.rs");
-    let var = |name: &str| env::var(name).unwrap_or_default();
-    let target = var("TARGET");
-    if !target.starts_with("x86_64-") || var("CARGO_CFG_TARGET_OS") != "linux" {
-        return None;
-    }
-    let mut commands = vec![];
-    for name in [format!("CC_{target}"), format!("CC_{}", target.replace('-', "_")), "TARGET_CC".into(), "CC".into()] {
-        println!("cargo:rerun-if-env-changed={name}");
-        commands.push(var(&name));
-    }
-    let host = var("HOST");
-    let usual: &[&str] = match host.starts_with("x86_64-") && host.contains("-linux-") {
-        true => &["cc", "clang", "gcc"],
-        false => &["x86_64-linux-gnu-gcc", "x86_64-linux-musl-gcc"],
-    };
-    commands.extend(usual.iter().map(|c| c.to_string()));
-    let cc = Cc::find(&commands, out);
-    if cc.is_none() {
-        println!("cargo:warning=no C compiler for x86-64 Linux: the built-in code generator will not be available");
-    }
-    cc
+/// What the variants have in common.
+struct Runtime {
+    folder: PathBuf,
+    /// The names in `rt.rs`.
+    names: Vec<String>,
+    /// Functions that the library declares, and their modules.
+    externals: Vec<(String, String)>,
+    out: PathBuf,
 }
 
-/// Compiles both variants and returns the Rust code with them.
-fn stubs(cc: &Cc, out: &Path) -> Result<String, String> {
+/// The Rust code with everything that can be made here.
+fn stubs(out: &Path) -> Result<String, String> {
+    println!("cargo:rerun-if-changed=build.rs");
     let here = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").ok_or("no CARGO_MANIFEST_DIR")?);
-    let (runtime, library) = (here.join("../../runtime/c"), here.join("../../std"));
+    let (folder, library) = (here.join("../../runtime/c"), here.join("../../std"));
     for path in [&here.join("src/rt.rs"), &here.join("src/stub"), &library] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    for entry in fs::read_dir(&runtime).map_err(|e| format!("{}: {e}", runtime.display()))? {
-        let path = entry.map_err(|e| e.to_string())?.path();
-        if path.extension().is_some_and(|e| e == "c" || e == "h") {
-            println!("cargo:rerun-if-changed={}", path.display());
+    for dir in [&folder, &folder.join("windows")] {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if entry.path().extension().is_some_and(|e| e == "c" || e == "h") {
+                println!("cargo:rerun-if-changed={}", entry.path().display());
+            }
         }
     }
-    let names = runtime_names(&read(&here.join("src/rt.rs"))?)?;
     let mut externals = vec![];
     library_names(&library, &mut externals)?;
     externals.sort();
+    let names = runtime_names(&read(&here.join("src/rt.rs"))?)?;
+    let runtime = Runtime { folder, names, externals, out: out.to_path_buf() };
 
-    let image = |variant, name: &str| {
-        let lacks = |module: &String| variant == Variant::Core && WITH_LIBC.contains(&module.as_str());
-        let known = names.iter().map(|n| Some(n.as_str()));
-        let all = known.chain(externals.iter().map(|(n, module)| (!lacks(module)).then_some(n.as_str())));
-        let (source, program) = (out.join(format!("{name}.c")), out.join(name));
-        fs::write(&source, cc::source(&runtime, all)).map_err(|e| e.to_string())?;
-        cc.compile(variant, &source, &program)?;
+    let (target, system) = (var("TARGET"), var("CARGO_CFG_TARGET_OS"));
+    let commands = commands(&target);
+    let for_linux = target.starts_with("x86_64-") && system == "linux";
+    let linux = if for_linux { Cc::find(&commands, false, out) } else { None };
+    let windows = Cc::find(&commands, true, out);
+    if for_linux && linux.is_none() {
+        println!("cargo:warning=no C compiler for x86-64 Linux: the built-in code generator will not be available");
+    }
+    if system == "windows" && windows.is_none() {
+        println!("cargo:warning=no clang with lld: the built-in code generator will not be available");
+        println!("cargo:warning=winget install LLVM.LLVM installs both");
+    }
+    let (linux, windows) = std::thread::scope(|threads| {
+        let windows = windows.as_ref();
+        let windows = windows.map(|cc| threads.spawn(|| runtime.stub(cc, "Windows", Variant::Windows, None)));
+        let linux = linux.as_ref().map(|cc| runtime.stub(cc, "Linux", Variant::Full, Some(Variant::Core)));
+        (linux.transpose(), windows.map(joined).transpose())
+    });
+    // Programs for other systems are extra: whoever builds the compiler may have a C compiler that we do not know.
+    let windows = windows.unwrap_or_else(|message| {
+        println!("cargo:warning=no programs for Windows without a C compiler, because the runtime does not compile");
+        message.lines().take(20).for_each(|line| println!("cargo:warning={line}"));
+        None
+    });
+
+    let mut s = String::new();
+    let externals: Vec<&str> = runtime.externals.iter().map(|(name, _)| name.as_str()).collect();
+    let _ = writeln!(s, "#[allow(dead_code)]\nstatic EXTERNALS: &[&str] = &{externals:?};");
+    for (name, stub) in [("LINUX", linux?), ("WINDOWS", windows)] {
+        let _ = writeln!(s, "static {name}: Option<Stub> = {};", stub.unwrap_or("None".into()));
+    }
+    Ok(s)
+}
+
+/// The result of a thread.
+fn joined<T>(thread: ScopedJoinHandle<Result<T, String>>) -> Result<T, String> {
+    thread.join().unwrap_or_else(|_| Err("a thread panicked".into()))
+}
+
+fn var(name: &str) -> String {
+    println!("cargo:rerun-if-env-changed={name}");
+    env::var(name).unwrap_or_default()
+}
+
+/// Programs that may be able to compile for x86-64 Linux, with their options. The best ones come first.
+fn commands(target: &str) -> Vec<Vec<String>> {
+    let words = |text: &str| text.split_whitespace().map(String::from).collect::<Vec<_>>();
+    let mut commands = vec![words(&var("CC_x86_64-unknown-linux-gnu")), words(&var("CC_x86_64_unknown_linux_gnu"))];
+    if target.starts_with("x86_64-") && target.contains("-linux-") {
+        let own = [format!("CC_{target}"), format!("CC_{}", target.replace('-', "_"))];
+        commands.extend(own.iter().map(String::as_str).chain(["TARGET_CC", "CC"]).map(|name| words(&var(name))));
+    }
+    let host = var("HOST");
+    if host.starts_with("x86_64-") && host.contains("-linux-") {
+        commands.extend(["cc", "clang", "gcc"].map(words));
+    } else {
+        commands.extend(["x86_64-linux-gnu-gcc", "x86_64-linux-musl-gcc"].map(words));
+        let mut programs = vec![PathBuf::from("clang")];
+        programs.extend(["ProgramW6432", "ProgramFiles"].map(|dir| Path::new(&var(dir)).join("LLVM/bin/clang.exe")));
+        programs.extend(["/opt/homebrew/opt/llvm/bin/clang", "/usr/local/opt/llvm/bin/clang"].map(PathBuf::from));
+        let options = words("--target=x86_64-unknown-linux-gnu -fuse-ld=lld");
+        commands.extend(programs.iter().map(|p| [&[p.display().to_string()], &options[..]].concat()));
+    }
+    commands
+}
+
+impl Runtime {
+    /// Compiles two variants at the same time and returns the Rust code for the `Stub`.
+    fn stub(&self, cc: &Cc, system: &str, full: Variant, core: Option<Variant>) -> Result<String, String> {
+        let (full, core) = std::thread::scope(|threads| {
+            let core = core.map(|core| threads.spawn(move || self.image(cc, core)));
+            (self.image(cc, full), core.map(joined).transpose())
+        });
+        let core = core?.map_or("None".into(), |core| format!("Some({core})"));
+        let images = format!("full: {}, core: {core}", full?);
+        Ok(format!("Some(Stub {{ system: System::{system}, externals: EXTERNALS, {images} }})"))
+    }
+
+    /// Compiles a variant and returns the Rust code for its `Image`.
+    fn image(&self, cc: &Cc, variant: Variant) -> Result<String, String> {
+        let (name, full) = match variant {
+            Variant::Full | Variant::Checked => ("linux-full", true),
+            Variant::Core => ("linux-core", false),
+            Variant::Windows => ("windows-core", false),
+            Variant::WindowsFull => ("windows-full", true),
+        };
+        let known = self.names.iter().map(|n| Some(n.as_str()));
+        let has = |module: &str| full || !ONLY_FULL.contains(&module);
+        let all = known.chain(self.externals.iter().map(|(n, module)| has(module).then_some(n.as_str())));
+        let (source, program) = (self.out.join(format!("{name}.c")), self.out.join(name));
+        fs::write(&source, cc::source(variant, &self.folder, all)).map_err(|e| e.to_string())?;
+        cc.compile(variant, &self.folder, &source, &program)?;
         let file = fs::read(&program).map_err(|e| e.to_string())?;
-        let image = elf::cut(file, cc::CODE_BASE as u64).map_err(|e| format!("{}: {e}", program.display()))?;
+        let image = match variant {
+            Variant::Windows | Variant::WindowsFull => pe::cut(&file, cc::DATA_BASE),
+            _ => elf::cut(file, cc::DATA_BASE),
+        };
+        let image = image.map_err(|e| format!("{}: {e}", program.display()))?;
         for (extension, bytes) in [("image", &image.file), ("symbols", &image.symbols), ("names", &image.names)] {
             fs::write(program.with_extension(extension), bytes).map_err(|e| e.to_string())?;
         }
         let file = |extension| format!("Cow::Borrowed(include_bytes!({:?}))", program.with_extension(extension));
-        Ok::<_, String>(format!(
+        Ok(format!(
             "Image {{ file: {}, headers: {}, addresses: Cow::Borrowed(&{:?}), symbols: {}, names: {}, \
              loader: Cow::Borrowed({:?}), glibc: {:?} }}",
             file("image"),
@@ -101,18 +181,7 @@ fn stubs(cc: &Cc, out: &Path) -> Result<String, String> {
             image.loader,
             image.glibc,
         ))
-    };
-    let (full, core) = std::thread::scope(|threads| {
-        let full = threads.spawn(|| image(Variant::Full, "full"));
-        let core = image(Variant::Core, "core");
-        (full.join().unwrap_or_else(|_| Err("the thread panicked".into())), core)
-    });
-    let mut s = String::new();
-    let externals: Vec<&str> = externals.iter().map(|(name, _)| name.as_str()).collect();
-    let _ = writeln!(s, "static EXTERNALS: &[&str] = &{externals:?};");
-    let _ = writeln!(s, "pub static STUB: Option<Stub> =");
-    let _ = writeln!(s, "    Some(Stub {{ externals: EXTERNALS, full: {}, core: Some({}) }});", full?, core?);
-    Ok(s)
+    }
 }
 
 fn read(path: &Path) -> Result<String, String> {

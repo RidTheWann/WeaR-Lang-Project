@@ -15,7 +15,14 @@ static wr_program test_program;
 #define WRK_NO_MAIN 1
 #include "../kilat.c"
 
+#if defined(WRK_WINDOWS)
+#define inline
+#include "../_host_native.c" /* starts another program */
+#undef inline
+#else
 #include <sys/wait.h>
+#define wr_os_rmdir(path) (rmdir((path)->data) == 0)
+#endif
 
 static int checks, failures;
 static int64_t step; /* of the test that runs now */
@@ -925,10 +932,12 @@ static void test_library(int64_t rounds) {
     wr_argc = argc;
     wr_argv = argv;
 
-    const char *folder = getenv("WR_TEST_TMP");
+    wr_str *variable = S("WR_TEST_TMP"), *folder = wr_env(variable);
     char name[1000];
-    snprintf(name, sizeof name, "%s/kilat-files", folder ? folder : ".");
+    snprintf(name, sizeof name, "%s/kilat-files", folder ? folder->data : ".");
     wr_str *dir = S(name);
+    wr_str_release(variable);
+    if (folder) wr_str_release(folder);
     CHECK(wr_make_dir(dir));
     CHECK(texts_same(L_text_list_dir(dir), wrk_list_dir(dir)));
     static const char *const files[] = {"b", "a", "\xc3\xa9", "B.txt"};
@@ -956,9 +965,11 @@ static void test_library(int64_t rounds) {
     CHECK(k->len == 4);
     for (wr_len i = 0; i < k->len; i++) {
         snprintf(name, sizeof name, "%s/%s", dir->data, ((wr_str **)(void *)k->data)[i]->data);
-        unlink(name);
+        wr_str *path = S(name);
+        CHECK(wr_remove_file(path));
+        wr_str_release(path);
     }
-    rmdir(dir->data);
+    CHECK(wr_os_rmdir(dir));
     wrk_list_drop(k, &elem_text);
     CHECK(!wrk_list_dir(dir) && !wrk_read_bytes(dir));
     wr_str_release(dir);
@@ -1037,6 +1048,32 @@ static void test_functions(void) {
 /* --------------------------------------------------------------------------- panics */
 
 /* Runs `f` in a process of its own; what it writes to stderr, with the exit code behind it. */
+#if defined(WRK_WINDOWS)
+/* Nothing like `fork`: this program starts again with the number of this call. There it does the same as here, with
+ * NULL for the calls in front of this one. */
+static int64_t words_of;
+static const char *last_words(void (*f)(void)) {
+    static char text[2][4096];
+    static int64_t calls;
+    char *t = text[++calls & 1], command[1000];
+    if (words_of) {
+        if (calls < words_of) return NULL;
+        f();
+        wr_exit(0);
+    }
+    const char *const parts[] = {wr_argv[0], "last-words"};
+    size_t n = 0;
+    for (int i = 0; i < 2; i++) n += (size_t)snprintf(command + n, sizeof command - n, "%s", parts[i]) + 1;
+    n += (size_t)snprintf(command + n, sizeof command - n, "%lld", (long long)calls);
+    wr_str *line = wr_str_from_bytes(command, (wr_len)n);
+    int64_t code = wr_os_run(line, wr_empty, wr_empty, wr_empty, WO_NO_INPUT | WO_ERR, 0);
+    wr_str *words = wr_os_run_text(1);
+    snprintf(t, sizeof text[0], "%s(%d)", words->data, (int)code);
+    wr_str_release(line);
+    wr_str_release(words);
+    return t;
+}
+#else
 static const char *last_words(void (*f)(void)) {
     static char text[2][4096];
     static int turn;
@@ -1060,9 +1097,11 @@ static const char *last_words(void (*f)(void)) {
     snprintf(t + n, 90, "(%d)", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
     return t;
 }
+#endif
 /* NULL, or what is different. */
 static const char *ends_differ(void (*m)(void), void (*k)(void), const char *want) {
     const char *a = last_words(m), *b = last_words(k);
+    if (!a || !b) return NULL;
     if (strcmp(a, b)) return b;
     return strcmp(b, want) ? b : NULL;
 }
@@ -1177,6 +1216,13 @@ static void test_panics(void) {
 int main(int argc, char **argv) {
     int64_t rounds = 20000;
     wr_rt_init(argc, argv);
+#if defined(WRK_WINDOWS)
+    if (wr_argc == 3 && !strcmp(wr_argv[1], "last-words")) {
+        wr_str *number = wr_arg_at(1);
+        wr_parse_int(number, &words_of);
+        test_panics();
+    }
+#endif
     wr_str *arg = wr_arg_at(0);
     wr_parse_int(arg, &rounds);
     wr_str_release(arg);

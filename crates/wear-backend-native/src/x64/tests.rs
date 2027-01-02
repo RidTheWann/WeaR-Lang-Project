@@ -33,12 +33,13 @@ struct Outcome {
 #[derive(Clone, Copy, Debug)]
 struct Variant {
     checked: bool,
+    system: System,
     /// Registers are chosen at random from this number, if it is not 0.
     chaos: u64,
 }
 
 fn compile_with(f: &Fun, v: Variant, list: bool) -> (Code, String) {
-    let o = Options { checked: v.checked };
+    let o = Options { checked: v.checked, system: v.system };
     SPACE.with_borrow_mut(|s| {
         s.ra.chaos = v.chaos;
         s.ra.allocate(f);
@@ -119,7 +120,7 @@ fn compare(p: &Program, v: Variant, want: &Outcome, m: &mut Machine) -> Result<(
     }
 }
 
-const PLAIN: Variant = Variant { checked: false, chaos: 0 };
+const PLAIN: Variant = Variant { checked: false, system: System::Linux, chaos: 0 };
 
 /// Tests one program in all variants. Returns true if it ends soon enough to say something.
 fn test_program(p: &Program, m: &mut Machine) -> Result<bool, String> {
@@ -129,8 +130,12 @@ fn test_program(p: &Program, m: &mut Machine) -> Result<bool, String> {
         Err(why) => return Err(format!("the program is not valid: {why}\n{}", dump_all(p))),
     };
     let mix = p.seed | 1;
-    let chaos = |n: u64| Variant { checked: n % 2 == 1, chaos: world::mix(mix, n) };
-    for v in [PLAIN, Variant { checked: true, chaos: 0 }, chaos(1), chaos(2)] {
+    let chaos = |n: u64| {
+        let chaos = world::mix(mix, n);
+        let system = if chaos % 2 == 0 { System::Linux } else { System::Windows };
+        Variant { checked: n % 2 == 1, system, chaos }
+    };
+    for v in [PLAIN, Variant { checked: true, ..PLAIN }, chaos(1), chaos(2)] {
         if let Err(why) = compare(p, v, &want, m) {
             return Err(report(p, v, &why, m));
         }
@@ -234,7 +239,7 @@ fn edges() {
         f.blocks.push(Block { insts: vec![inst], term, cold: false, depth: 0 });
         verify::check(&f).unwrap();
         for chaos in 0..3 {
-            let (code, list) = compile_with(&f, Variant { checked: false, chaos: chaos * 77 }, true);
+            let (code, list) = compile_with(&f, Variant { chaos: chaos * 77, ..PLAIN }, true);
             m.load(&[code]);
             let others = params.get(1).map_or(vec![0], |t| values(*t));
             for a in values(params[0]) {
@@ -361,6 +366,27 @@ fn random_programs() {
 #[test]
 fn optimised_programs() {
     test_many(true, test_optimiser);
+}
+
+/// Windows may change what lies below `rsp` at any time.
+#[test]
+fn no_red_zone_for_windows() {
+    let m = Machine::new();
+    let below = |system| {
+        let mut all = vec![];
+        for seed in 0..300 {
+            let (data, address) = (|n| m.data(n), |s| m.address(s));
+            let p = random::program(seed, &Places { orderly: false, base: m.base(), data: &data, address: &address });
+            for f in &p.funs {
+                all.extend(compile_with(f, Variant { system, ..PLAIN }, false).0.bytes);
+            }
+        }
+        let lines = encoding::disassemble(&all, "red")?;
+        Some(lines.into_iter().filter(|(_, text)| text.contains("[rsp-")).collect::<Vec<_>>())
+    };
+    let (Some(linux), Some(windows)) = (below(System::Linux), below(System::Windows)) else { return };
+    assert!(linux.len() > 100, "{}", linux.len());
+    assert!(windows.is_empty(), "{windows:?}");
 }
 
 type Test = fn(&Program, &mut Machine) -> Result<bool, String>;

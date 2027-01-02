@@ -33,8 +33,9 @@ use wear_ir::Program;
 use wear_syntax::source::SourceMap;
 
 /// The systems that programs can be made for, with an x86-64 processor.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum System {
+    #[default]
     Linux,
     Windows,
 }
@@ -68,11 +69,11 @@ pub fn compile(
     let stub = Stub::pick(system)?;
     let module = lower::program(p, map, &|name| stub.external(name))?;
     step("lower");
-    let code = encode(&module, &Options::default());
+    let code = encode(&module, &Options { system, ..Options::default() });
     step("code");
     let program = stub.link(&module, &code);
     step("link");
-    Some(program)
+    program
 }
 
 /// Functions per thread that are worth starting it.
@@ -180,4 +181,6 @@ pub enum RelocKind {
 pub struct Options {
     /// Counts through the `wrk_checked_*` functions of the runtime, which find mistakes in the counting.
     pub checked: bool,
+    /// Where the code runs. Most of it is the same everywhere.
+    pub system: System,
 }

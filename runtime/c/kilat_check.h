@@ -7,8 +7,8 @@
  *
  * A mistake ends the process with exit code 99 and a line such as
  *
- *   checked run: release of a dead object, by 0x100002f3 (block 17 of 40 bytes, made by 0x10000123,
- *   ended by 0x100001c8)
+ *   checked run: release of a dead object, by 0x8012f3 (block 17 of 40 bytes, made by 0x801123,
+ *   ended by 0x8011c8)
  *
  * The addresses are those behind the calls; Stub::function_at tells which function that is. The environment variable
  * WRK_LEAKS=1 adds a list of the blocks that are still alive to the report of leaks.
@@ -59,8 +59,8 @@ static wrk_block *wrk_blocks;
 static size_t wrk_block_room, wrk_block_count;
 static uint64_t wrk_block_last;
 static bool wrk_check_over; /* the report is made */
-/* The dead ones, oldest first */
-static unsigned char *wrk_kept[WRK_KEPT];
+/* The dead ones, oldest first. Not an array: the program lies right behind the variables of the runtime. */
+static unsigned char **wrk_kept;
 static size_t wrk_kept_first, wrk_kept_count, wrk_kept_bytes;
 
 #define WRK_CALLER __builtin_return_address(0)
@@ -158,7 +158,8 @@ static void *wrk_block_new(size_t size, const void *caller) {
         size_t room = wrk_block_room;
         wrk_block_room = room ? 2 * room : 1 << 12;
         wrk_blocks = (wrk_block *)__real_calloc(wrk_block_room, sizeof *old);
-        if (!wrk_blocks) wrk_check_fail("no memory for the checks", caller, NULL);
+        if (!room) wrk_kept = (unsigned char **)__real_calloc(WRK_KEPT, sizeof *wrk_kept);
+        if (!wrk_blocks || !wrk_kept) wrk_check_fail("no memory for the checks", caller, NULL);
         for (size_t i = 0; i < room; i++)
             if (old[i].p) wrk_block_put(old[i]);
         __real_free(old);

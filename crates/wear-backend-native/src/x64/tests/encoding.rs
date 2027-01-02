@@ -88,7 +88,7 @@ impl Cases {
 }
 
 /// Address and text of every instruction.
-fn disassemble(bytes: &[u8], name: &str) -> Option<Vec<(u64, String)>> {
+pub fn disassemble(bytes: &[u8], name: &str) -> Option<Vec<(u64, String)>> {
     let file = std::env::temp_dir().join(format!("kilat-{}-{name}.bin", std::process::id()));
     std::fs::write(&file, bytes).unwrap();
     let out = Command::new("objdump")
@@ -279,7 +279,7 @@ fn all_cases() -> Cases {
                 }
             }
             c.add(format!("mov {},0x0", memory(m, 8)), |a| a.store_sym(m, Sym::Fun(7), 0));
-            c.add(format!("mov {},0x30000007", memory(m, 8)), |a| a.store_sym(m, Sym::Data(5), 2));
+            c.add(format!("mov {},0x800007", memory(m, 8)), |a| a.store_sym(m, Sym::Data(5), 2));
         }
         for k in CONDITIONS {
             c.add(format!("cmov{} r9,{}", condition(k), operand(&s, 8, 8)), |a| a.cmov(k, 9, &s));
@@ -295,7 +295,7 @@ fn all_cases() -> Cases {
         c.add(format!("mov {d},0xffffffff80000000"), |a| a.mov_i(r, i32::MIN as i64));
         c.add(format!("movabs {d},0x123456789abcdef0"), |a| a.mov_i(r, 0x1234_5678_9abc_def0));
         c.add(format!("mov {d4},0x0"), |a| a.mov_sym(r, Sym::Rt(1), 0));
-        c.add(format!("mov {d4},0x30000014"), |a| a.mov_sym(r, Sym::Data(16), 4));
+        c.add(format!("mov {d4},0x800014"), |a| a.mov_sym(r, Sym::Data(16), 4));
         c.add(format!("xor {d4},{d4}"), |a| a.clear_reg(r));
         c.add(format!("push {d}"), |a| a.push(r));
         c.add(format!("pop {d}"), |a| a.pop(r));

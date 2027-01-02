@@ -1,11 +1,10 @@
 //! Constants, tables and global variables.
 
 use crate::mir::Sym;
+use crate::stub::DATA_BASE;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Address of the data, `WRK_DATA_BASE` in `kilat.h`.
-pub const DATA_BASE: u32 = 0x3000_0000;
 /// The top bit of a count: the object is static.
 pub const IMMORTAL: u32 = 0x8000_0000;
 /// Offset of the bytes in a text object.

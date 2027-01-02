@@ -6,13 +6,13 @@
  *
  * Included after wear_rt.h and wear_obj.h. Everything else of these two files is used as it is.
  *
- * The program comes as two segments at fixed addresses. The data starts with a `wr_program`.
+ * The data of the program lies at a fixed address and starts with a `wr_program`. Its code follows on the next page.
+ * These addresses are the same for all systems, and the runtime lies below.
  */
 #ifndef WEAR_KILAT_H
 #define WEAR_KILAT_H
 
-#define WRK_CODE_BASE 0x10000000
-#define WRK_DATA_BASE 0x30000000
+#define WRK_DATA_BASE 0x800000
 
 /* ------------------------------------------------------------------ program */
 

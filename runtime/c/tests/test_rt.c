@@ -748,7 +748,7 @@ static void test_numbers(void) {
 static bool close_to(double a, double b) { return wr_fabs(a - b) <= 1e-14 * (1 + wr_fabs(b)); }
 
 static void test_math(void) {
-#if !defined(WEAR_KILAT_SYS_H) /* kilat_sys.h comes without libm */
+#if !defined(WEAR_KILAT_LIBC_H) /* kilat_libc.h comes without libm */
     CHECK(wr_sin(0) == 0 && close_to(wr_sin(1), 0.8414709848078965) && close_to(wr_cos(1), 0.5403023058681398));
     CHECK(close_to(wr_tan(1), 1.5574077246549023) && close_to(wr_asin(1), 1.5707963267948966) && wr_acos(1) == 0);
     CHECK(close_to(wr_atan(1), 0.7853981633974483) && close_to(wr_sinh(1), 1.1752011936438014));
@@ -762,7 +762,7 @@ static void test_math(void) {
     CHECK(wr_fmod(1.7976931348623157e308, 5e-324) == 0 && wr_fmod(0.3, 0.1) == 0.09999999999999998);
     CHECK(wr_fmod(6, 3) == 0 && wr_f64_bits(wr_fmod(-6, 3)) == 1ull << 63 && wr_fmod(3e-310, 1e-310) == 0.0);
     CHECK(wr_fmod(1, 0) != wr_fmod(1, 0) && wr_fmod(__builtin_inf(), 2) != wr_fmod(__builtin_inf(), 2));
-#if defined(WR_TEST_FMOD) && !defined(WEAR_KILAT_SYS_H)
+#if defined(WR_TEST_FMOD) && !defined(WEAR_KILAT_LIBC_H)
     for (int i = 0; i < 2000000; i++) {
         double a = wr_f64_from_bits(rnd()), b = wr_f64_from_bits(rnd() & (i & 1 ? ~0ull : ~(0x7Full << 56))), r = wr_fmod(a, b), f = fmod(a, b);
         if (wr_f64_bits(r) != wr_f64_bits(f) && !(r != r && f != f)) {

@@ -5,13 +5,14 @@
 
 use super::world::*;
 use crate::mir::*;
+use crate::stub::DATA_BASE;
 use crate::{Code, RelocKind};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
 
-const DATA: u64 = 0x3000_0000;
+const DATA: u64 = DATA_BASE as u64;
 const REGIONS: u32 = 64;
 const CODE_SIZE: usize = 4 << 20;
 /// Every function starts at an address that does not depend on the code.

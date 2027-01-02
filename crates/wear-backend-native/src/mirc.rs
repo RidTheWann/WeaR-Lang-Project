@@ -6,6 +6,7 @@
 
 use crate::mir::*;
 use crate::rt::NAMES;
+use crate::stub::DATA_BASE;
 use crate::Module;
 use std::fmt::Write;
 
@@ -17,7 +18,6 @@ const HEAD: &str = r#"#define _GNU_SOURCE
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#define WRK_DATA_BASE 0x30000000
 #define WR_IMMORTAL 0x80000000u
 #define WR_INLINE static inline
 extern const uint64_t KC_RT[];
@@ -469,6 +469,7 @@ impl Writer<'_> {
 /// A C program to be compiled with `runtime/c` in the include path.
 pub fn program(m: &Module, externals: &[String]) -> String {
     let mut out = HEAD.to_string();
+    let _ = writeln!(out, "#define WRK_DATA_BASE {DATA_BASE:#x}");
     let _ = writeln!(out, "static U KC_EXT[{}];", externals.len() + 1);
     for (i, f) in m.funs.iter().enumerate() {
         let w = Writer { m, externals, f };

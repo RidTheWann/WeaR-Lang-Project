@@ -1,10 +1,11 @@
 //! Reads the executable that the C compiler made of the runtime, and cuts it into a form with room for a program.
 //!
-//! Part of the build script, too, so it uses nothing but the standard library.
+//! Part of the build script, too, so it uses nothing but the standard library. The runtime for Windows is such a file
+//! at first, see [`super::pe`].
 //!
-//! The result has the same segments at the same addresses, and a new table of program headers inside the file. Its
-//! last two entries are for the code and the data of a program, which [`super::Stub::link`] appends. What only tools
-//! need is gone: section headers, symbols, notes.
+//! The result of [`cut`] has the same segments at the same addresses, and a new table of program headers inside the
+//! file. Its last two entries are for the data and the code of a program, which [`super::Stub::link`] appends. What
+//! only tools need is gone: section headers, symbols, notes.
 
 use std::borrow::Cow;
 
@@ -27,9 +28,9 @@ const PT_GNU_STACK: u32 = 0x6474_e551;
 
 /// The runtime, ready for [`super::Stub`].
 pub struct Image {
-    /// An executable without section headers.
+    /// An executable that lacks the program.
     pub file: Cow<'static, [u8]>,
-    /// Where in the file the two program headers of the program belong.
+    /// Where in the file the two headers belong that describe the data and the code of the program.
     pub headers: usize,
     /// One for each name that was asked for; 0: this variant does not have it.
     pub addresses: Cow<'static, [u32]>,
@@ -40,6 +41,13 @@ pub struct Image {
     pub loader: Cow<'static, str>,
     /// The oldest version of glibc that has everything the runtime uses.
     pub glibc: (u32, u32),
+}
+
+/// The data or the code of a program: its place in the file, and its address.
+pub struct Part {
+    pub offset: usize,
+    pub address: u32,
+    pub size: usize,
 }
 
 /// One program header.
@@ -68,6 +76,7 @@ impl Segment {
 }
 
 /// Numbers and texts at offsets that come from the file itself. Outside of it everything is 0.
+#[derive(Clone, Copy)]
 struct File<'a>(&'a [u8]);
 
 impl<'a> File<'a> {
@@ -133,49 +142,87 @@ pub fn first_loaded(file: &[u8]) -> Segment {
     File(file).segments().into_iter().find(|s| s.kind == PT_LOAD).unwrap_or_default()
 }
 
-/// Makes an [`Image`] of a linked runtime. Everything of it has to lie below `limit`, where the program begins.
-pub fn cut(mut file: Vec<u8>, limit: u64) -> Result<Image, String> {
-    if !is_x86_64(&file) {
-        return Err("the C compiler did not make a program for x86-64 Linux".into());
+/// A linked runtime.
+pub struct Runtime<'a> {
+    file: File<'a>,
+    pub segments: Vec<Segment>,
+    symbols: Vec<(&'a [u8], usize)>,
+}
+
+impl<'a> Runtime<'a> {
+    /// Everything of it has to lie below `limit`, where the program begins.
+    pub fn read(file: &'a [u8], limit: u32) -> Result<Runtime<'a>, String> {
+        if !is_x86_64(file) {
+            return Err("the C compiler did not make an ELF program for x86-64".into());
+        }
+        let file = File(file);
+        const EXEC: usize = 2;
+        if file.u16(16) != EXEC {
+            return Err("the C compiler made a position independent program in spite of -no-pie".into());
+        }
+        let r = Runtime { file, segments: file.segments(), symbols: file.symbols() };
+        if r.loaded().any(|s| s.address + s.size > limit as u64) {
+            return Err(format!("the runtime reaches the address {limit:#x}, where the program begins"));
+        }
+        Ok(r)
     }
-    let f = File(&file);
-    const EXEC: usize = 2;
-    if f.u16(16) != EXEC {
-        return Err("the C compiler made a position independent program in spite of -no-pie".into());
+
+    pub fn loaded(&self) -> impl Iterator<Item = &Segment> {
+        self.segments.iter().filter(|s| s.kind == PT_LOAD)
     }
-    let mut segments = f.segments();
-    let loaded = |s: &&Segment| s.kind == PT_LOAD;
-    let first = segments.iter().find(loaded).ok_or("nothing to load")?;
+
+    /// The address of the first instruction.
+    pub fn entry(&self) -> u64 {
+        self.file.u64(24)
+    }
+
+    fn offset_of(&self, address: u64) -> Option<usize> {
+        let segment = self.loaded().find(|s| (s.address..s.address + s.file_size).contains(&address))?;
+        Some((address - segment.address + segment.offset) as usize)
+    }
+
+    /// Address, offset in the file and size of a variable.
+    pub fn find(&self, name: &str) -> Result<(u64, usize, usize), String> {
+        let found = self.symbols.iter().find(|(n, _)| *n == name.as_bytes());
+        let (_, entry) = found.ok_or(format!("'{name}' is missing"))?;
+        let address = self.file.u64(entry + 8);
+        let at = self.offset_of(address).ok_or(format!("'{name}' is not in the file"))?;
+        Ok((address, at, self.file.usize(entry + 16)))
+    }
+
+    /// See [`Image::addresses`].
+    pub fn addresses(&self) -> Result<Vec<u32>, String> {
+        let (_, table, size) = self.find(NAMES)?;
+        let mut addresses: Vec<u32> = (table..table + size).step_by(8).map(|at| self.file.u32(at)).collect();
+        let missing = addresses.remove(0);
+        addresses.iter_mut().filter(|a| **a == missing).for_each(|a| *a = 0);
+        Ok(addresses)
+    }
+
+    /// See [`Image::symbols`] and [`Image::names`].
+    pub fn functions(&self) -> (Vec<u8>, Vec<u8>) {
+        let (f, mut out, mut names) = (self.file, vec![], vec![0]);
+        for (name, entry) in self.symbols.iter().filter(|(_, e)| f.0[e + 4] & 15 == 2 && f.u16(e + 6) != 0) {
+            out.extend_from_slice(&symbol(names.len() as u32, 1, f.u64(entry + 8), f.u64(entry + 16)));
+            names.extend_from_slice(name);
+            names.push(0);
+        }
+        (out, names)
+    }
+}
+
+/// Makes an [`Image`] for Linux of a linked runtime. The program begins at the address `limit`.
+pub fn cut(mut file: Vec<u8>, limit: u32) -> Result<Image, String> {
+    let r = Runtime::read(&file, limit)?;
+    let first = r.loaded().next().ok_or("nothing to load")?;
     let bias = first.address.wrapping_sub(first.offset);
-    let end = segments.iter().filter(loaded).map(|s| s.offset + s.file_size).max().unwrap_or(0) as usize;
-    if segments.iter().filter(loaded).any(|s| s.address + s.size > limit) {
-        return Err(format!("the runtime reaches the address {limit:#x}, where the program begins"));
-    }
-    let offset_of = |address: u64| {
-        let holds = |s: &&Segment| s.kind == PT_LOAD && (s.address..s.address + s.file_size).contains(&address);
-        segments.iter().find(holds).map(|s| (address - s.address + s.offset) as usize)
-    };
+    let end = r.loaded().map(|s| s.offset + s.file_size).max().unwrap_or(0) as usize;
+    let addresses = r.addresses()?;
+    let (symbols, names) = r.functions();
 
-    let symbols = f.symbols();
-    let find = |name: &str| {
-        let (_, entry) = symbols.iter().find(|(n, _)| *n == name.as_bytes()).ok_or(format!("'{name}' is missing"))?;
-        let at = offset_of(f.u64(entry + 8)).ok_or(format!("'{name}' is not in the file"))?;
-        Ok::<_, String>((at, f.usize(entry + 16)))
-    };
-    let (table, size) = find(NAMES)?;
-    let mut addresses: Vec<u32> = (table..table + size).step_by(8).map(|at| f.u32(at)).collect();
-    let missing = addresses.remove(0);
-    addresses.iter_mut().filter(|a| **a == missing).for_each(|a| *a = 0);
-
-    let (mut out, mut names) = (vec![], vec![0]);
-    for (name, entry) in symbols.iter().filter(|(_, e)| f.0[e + 4] & 15 == 2 && f.u16(e + 6) != 0) {
-        out.extend_from_slice(&symbol(names.len() as u32, 1, f.u64(entry + 8), f.u64(entry + 16)));
-        names.extend_from_slice(name);
-        names.push(0);
-    }
-
-    let interpreter = segments.iter().find(|s| s.kind == PT_INTERP);
-    let loader = interpreter.map_or(String::new(), |s| String::from_utf8_lossy(f.text(s.offset as usize)).into_owned());
+    let interpreter = r.segments.iter().find(|s| s.kind == PT_INTERP);
+    let loader = interpreter.map_or(&b""[..], |s| r.file.text(s.offset as usize));
+    let loader = String::from_utf8_lossy(loader).into_owned();
     // Functions have names such as `pow@GLIBC_2.29`; the versions are texts of their own.
     let version = |text: &[u8]| {
         let (major, minor) = std::str::from_utf8(text).ok()?.strip_prefix("GLIBC_")?.split_once('.')?;
@@ -185,10 +232,11 @@ pub fn cut(mut file: Vec<u8>, limit: u64) -> Result<Image, String> {
 
     // The new table of program headers. The system tells the dynamic linker its address, on older versions under the
     // assumption that the distance between addresses and offsets is that of the first segment.
-    let (headers, room) = find(HEADERS)?;
-    if offset_of(bias.wrapping_add(headers as u64)) != Some(headers) {
+    let (address, headers, room) = r.find(HEADERS)?;
+    if address != bias.wrapping_add(headers as u64) {
         return Err(format!("'{HEADERS}' is not where the system can find it"));
     }
+    let mut segments = r.segments;
     segments.retain(|s| [PT_LOAD, PT_DYNAMIC, PT_INTERP, PT_TLS, PT_GNU_STACK].contains(&s.kind));
     let count = segments.len() + 2;
     if count * HEADER > room {
@@ -207,11 +255,30 @@ pub fn cut(mut file: Vec<u8>, limit: u64) -> Result<Image, String> {
         file: file.into(),
         headers: headers + (count - 2) * HEADER,
         addresses: addresses.into(),
-        symbols: out.into(),
+        symbols: symbols.into(),
         names: names.into(),
         loader: loader.into(),
         glibc,
     })
+}
+
+/// Writes the headers that [`cut`] has made room for.
+pub fn finish(file: &mut [u8], headers: usize, data: &Part, code: &Part) {
+    const READ: u32 = 4;
+    const WRITE: u32 = 2;
+    const EXECUTE: u32 = 1;
+    for (i, (flags, part)) in [(READ | WRITE, data), (READ | EXECUTE, code)].into_iter().enumerate() {
+        let segment = Segment {
+            kind: PT_LOAD,
+            flags,
+            offset: part.offset as u64,
+            address: part.address as u64,
+            file_size: part.size as u64,
+            size: part.size as u64,
+            align: 4096,
+        };
+        file[headers + i * HEADER..][..HEADER].copy_from_slice(&segment.bytes());
+    }
 }
 
 /// An entry of a symbol table for a function.
