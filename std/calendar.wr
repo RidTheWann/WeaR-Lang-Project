@@ -77,9 +77,12 @@ class Calendar:
         return [datetime.date.fromordinal(start + i) for i in range(len(days))]
     # The same days as (year, month, day), and with the weekday.
     def itermonthdays3(self, year: int, month: int) -> list[(int, int, int)]:
-        return [(d.year, d.month, d.day) for d in self.itermonthdates(year, month)]
+        # A 400-year cycle with room for adjacent months outside datetime.date's range.
+        base = 2000 + year % 400
+        return [(year + (d.year - base), d.month, d.day) for d in self.itermonthdates(base, month)]
     def itermonthdays4(self, year: int, month: int) -> list[(int, int, int, int)]:
-        return [(d.year, d.month, d.day, d.weekday()) for d in self.itermonthdates(year, month)]
+        days = self.itermonthdays3(year, month)
+        return [(y, m, d, (self.firstweekday + i) % 7) for i, (y, m, d) in enumerate(days)]
     def monthdayscalendar(self, year: int, month: int) -> list[list[int]]: return _weeks(self.itermonthdays(year, month))
     def monthdays2calendar(self, year: int, month: int) -> list[list[(int, int)]]: return _weeks(self.itermonthdays2(year, month))
     def monthdatescalendar(self, year: int, month: int) -> list[list[datetime.date]]: return _weeks(self.itermonthdates(year, month))

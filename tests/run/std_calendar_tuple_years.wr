@@ -1,0 +1,9 @@
+# Whole weeks may cross the limits of datetime.date. Year zero is a leap year.
+from calendar import Calendar
+
+for first, year, month in [(6, 1, 1), (0, 9999, 12), (3, 0, 2), (2, -1, 12), (5, 10000, 1)]:
+    cal = Calendar(first)
+    days = list(cal.itermonthdays3(year, month))
+    weekdays = list(cal.itermonthdays4(year, month))
+    print(days[0], days[-1], weekdays[0], weekdays[-1], len(days))
+    print([d for y, m, d in days if m == month][-1])
