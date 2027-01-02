@@ -1901,14 +1901,14 @@ import gpu
 def sunset(x: float, y: float) -> gpu.Pixel:
     return gpu.Pixel(1.0, y / gpu.height(), 0.3, 1)
 
-gpu.open(1280, 720)
-gpu.draw(gpu.shader(sunset))
+if gpu.open(1280, 720, require_hdr=false):
+    gpu.draw(gpu.shader(sunset))
 ```
 
 
 ```
 struct Pixel
-    A colour; 0 to 1 on the screen, any number in a texture.
+    A colour. Channels range from 0 to 1 on the screen and can go beyond that in HDR textures.
 struct Texel
     What a shader reads from a texture.
 struct Vertex
@@ -1923,10 +1923,13 @@ def width() -> float
     Shaders only: the size of the picture that is being drawn.
 def height() -> float
 def slope_x(x: float) -> float
-    Shaders only: how much `x` changes from one pixel to the next.
+    Pixel shaders only. How much `x` changes from one pixel to the next.
 def slope_y(x: float) -> float
-def open(width: int, height: int) -> bool
-    Makes the canvas `#wear-gpu` with this many pixels. False: this browser cannot do it (no WebGL 2).
+def open(width: int, height: int, require_hdr: bool = true) -> bool
+    Makes the canvas `#wear-gpu`. Returns false without WebGL 2 or the requested texture support.
+    Pass `require_hdr=false` to allow 8-bit textures when the device lacks floating-point render targets.
+def hdr() -> bool
+    True after opening a device with 16-bit floating-point textures. Otherwise channels are limited to 0..1.
 def canvas() -> jsval
     The canvas as an element, for `web.Element(gpu.canvas())`.
 def lost() -> bool
@@ -1945,9 +1948,12 @@ def mesh_shader(vertex: fn(int) -> Vertex, pixel: fn(Vertex) -> Pixel) -> Shader
     A shader for triangles: `vertex` places corner 0, 1, 2, ..., `pixel` gets x, y, z of the pixel and a to h of the corners,
     mixed. A pixel with a negative `a` is left out.
 class Texture
-    A picture of its own, with four numbers of 16 bits for each point. Shaders draw on it and read it.
+    An image with four channels per pixel. Shaders draw on it and read it. See `hdr()` for the format.
     def fill(self, data: list[f32])
         Four numbers for every point, row by row from below.
+    def pixel(self, x: int, y: int) -> Pixel
+        Read one result from the GPU, counting from the lower left. This waits for pending draws.
+        Use `fetch` in shaders when processing a whole image.
     def free(self)
 def set(i: int, x: float)
     A number for shaders, see `value`.
@@ -1962,6 +1968,7 @@ def run(frame: fn(float))
     Calls `frame(seconds since the last one)` for every picture of the screen, from now on. It waits while the graphics
     processor still works on the last picture, so that a page stays quick to scroll. Works without WebGL 2 too.
     The seconds are 0 at first and never more than 0.25, even after the tab was hidden.
+    With `game.window`, this also advances keyboard and pointer input once per frame.
 def load() -> float
     How long the graphics processor needed for the last picture, in milliseconds, rounded up to pictures of the screen.
 def calm() -> bool

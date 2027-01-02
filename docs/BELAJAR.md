@@ -439,3 +439,22 @@ browser, dan di Node program yang sama tetap jalan, hanya di satu core. `example
 
 Untuk game lihat `examples/v2/games/ular.wr`, untuk halaman web lihat `examples/v2/web/todo.wr`. Semua fungsi pustaka ada di
 [LIBRARY.md](LIBRARY.md), aturan lengkap bahasa di [spesifikasi](spec/LANGUAGE.md).
+
+## 16. Menggambar dengan GPU
+
+Coba [aurora.wr](../examples/v2/web/aurora.wr) dari direktori utama proyek.
+
+```sh
+wear build examples/v2/web/aurora.wr --target web -o aurora.html
+```
+
+Buka `aurora.html` di browser. Fungsi `aurora(x, y)` menghitung warna satu piksel, dengan titik asal di kiri bawah.
+`gpu.shader(aurora)` menyiapkan fungsi itu untuk GPU. Coba ubah `0.36` menjadi `0.60` pada baris `edge`, lalu kompilasi ulang
+dan muat ulang halaman. Tepi bawah aurora akan bergeser ke atas.
+
+`gpu.run(frame)` memanggil `frame` saat GPU siap menggambar lagi. Setiap kali, `gpu.set(0, elapsed)` mengirim waktu yang
+dibaca lewat `gpu.value(0)` di dalam shader. Jika pengunjung memilih untuk mengurangi gerakan, contoh ini menggunakan
+`gpu.calm()` untuk menampilkan gambar diam.
+
+Contoh ini menggambar langsung ke layar sehingga cukup memakai `gpu.open(960, 540, require_hdr=false)`.
+Jika WebGL 2 tidak tersedia, fungsi itu mengembalikan `salah` dan halaman menampilkan pesan lewat modul `web`.

@@ -9,10 +9,10 @@
 #     def sunset(x: float, y: float) -> gpu.Pixel:
 #         return gpu.Pixel(1.0, y / gpu.height(), 0.3, 1)
 #
-#     gpu.open(1280, 720)
-#     gpu.draw(gpu.shader(sunset))
+#     if gpu.open(1280, 720, require_hdr=false):
+#         gpu.draw(gpu.shader(sunset))
 
-# A colour; 0 to 1 on the screen, any number in a texture.
+# A colour. Channels range from 0 to 1 on the screen and can go beyond that in HDR textures.
 struct Pixel:
     r: float
     g: float
@@ -41,7 +41,10 @@ struct Vertex:
     g: float
     h: float
 
-extern js def _open(w: int, h: int) -> bool = "wear_gpu.open"
+extern js def _open(w: int, h: int, require_hdr: bool) -> bool = "wear_gpu.open"
+extern js def _hdr() -> bool = "wear_gpu.hdr"
+extern js def _pixel(t: jsval, x: int, y: int) -> jsval = "wear_gpu.pixel"
+extern js def _channel(data: jsval, i: int) -> float = "(v, i) => v[Number(i)]"
 extern js def _canvas() -> jsval = "wear_gpu.canvas"
 extern js def _size(w: int, h: int) = "wear_gpu.size"
 extern js def _shader(vertex: str, pixel: str) -> jsval = "wear_gpu.shader"
@@ -56,7 +59,7 @@ extern js def _draw(shader: jsval, target: jsval, count: int, add: bool, clear: 
 extern js def _lost() -> bool = "wear_gpu.lost"
 extern js def _clear(target: jsval) = "wear_gpu.clear"
 extern js def _density() -> float = "wear_gpu.density"
-extern js def _loop(frame: fn(float)) = "wear_gpu.loop"
+extern js def _loop(frame: fn(float) -> bool) = "wear_gpu.loop"
 extern js def _load() -> float = "wear_gpu.load"
 extern js def _calm() -> bool = "wear_gpu.calm"
 extern js def _screen() -> jsval = "wear_gpu.screen"
@@ -95,14 +98,18 @@ def fetch(slot: int, x: int, y: int) -> Texel: return __gpu_fetch(slot, x, y)
 # Shaders only: the size of the picture that is being drawn.
 def width() -> float: return __gpu_width()
 def height() -> float: return __gpu_height()
-# Shaders only: how much `x` changes from one pixel to the next.
+# Pixel shaders only. How much `x` changes from one pixel to the next.
 def slope_x(x: float) -> float: return __gpu_slope_x(x)
 def slope_y(x: float) -> float: return __gpu_slope_y(x)
 
 # ------------------------------------------------------------------ outside
 
-# Makes the canvas `#wear-gpu` with this many pixels. False: this browser cannot do it (no WebGL 2).
-def open(width: int, height: int) -> bool: return _open(width, height)
+# Makes the canvas `#wear-gpu`. Returns false without WebGL 2 or the requested texture support.
+# Pass `require_hdr=false` to allow 8-bit textures when the device lacks floating-point render targets.
+def open(width: int, height: int, require_hdr: bool = true) -> bool: return _open(width, height, require_hdr)
+
+# True after opening a device with 16-bit floating-point textures. Otherwise channels are limited to 0..1.
+def hdr() -> bool: return _hdr()
 
 # The canvas as an element, for `web.Element(gpu.canvas())`.
 def canvas() -> jsval: return _canvas()
@@ -134,7 +141,7 @@ def shader(pixel: fn(float, float) -> Pixel) -> Shader: return Shader(_shader(""
 def mesh_shader(vertex: fn(int) -> Vertex, pixel: fn(Vertex) -> Pixel) -> Shader:
     return Shader(_shader(__fn_name(vertex), __fn_name(pixel)))
 
-# A picture of its own, with four numbers of 16 bits for each point. Shaders draw on it and read it.
+# An image with four channels per pixel. Shaders draw on it and read it. See `hdr()` for the format.
 class Texture:
     width: int
     height: int
@@ -142,6 +149,7 @@ class Texture:
 
     # `depth`: triangles in front hide those behind them.
     def __init__(self, width: int, height: int, depth: bool = false):
+        if width < 1 or height < 1: raise ValueError("texture dimensions must be positive")
         self.width = width
         self.height = height
         self.__it = _texture(width, height, depth)
@@ -152,13 +160,23 @@ class Texture:
         # The way from WeaR to the browser is a text: three characters with six bits each for a number.
         out = bytearray(len(data) * 3)
         var at = 0
+        wide = hdr()
         for x in data:
-            v = __half(x)
+            v = __half(x) if wide else int(max(0.0, min(1.0, float(x))) * 255.0 + 0.5)
             out[at] = 48 + (v >> 12)
             out[at + 1] = 48 + (v >> 6 & 63)
             out[at + 2] = 48 + (v & 63)
             at += 3
         _fill(self.__it, out.decode("ascii"))
+
+    # Read one result from the GPU, counting from the lower left. This waits for pending draws.
+    # Use `fetch` in shaders when processing a whole image.
+    def pixel(self, x: int, y: int) -> Pixel:
+        if x < 0 or y < 0 or x >= self.width or y >= self.height:
+            raise IndexError("pixel outside texture")
+        if lost(): raise Error("no GPU context")
+        values = _pixel(self.__it, x, y)
+        return Pixel(_channel(values, 0), _channel(values, 1), _channel(values, 2), _channel(values, 3))
 
     def free(self): _free(self.__it)
 
@@ -167,8 +185,10 @@ def __half(x: f32) -> int:
     var v = float(x)
     sign = 0x8000 if v < 0.0 else 0
     if v < 0.0: v = -v
-    if not v > 6.2e-5: return sign
-    if v > 65000.0: v = 65000.0
+    if not v > 0.0: return sign
+    # Below 2**-14 every step is 2**-24.
+    if v < 0.00006103515625: return sign | round(v * 16777216.0)
+    if v >= 65504.0: return sign | 31743
     var e = 15
     while v >= 2.0:
         v *= 0.5
@@ -176,7 +196,7 @@ def __half(x: f32) -> int:
     while v < 1.0:
         v *= 2.0
         e -= 1
-    return sign | min(31743, (e << 10) + int((v - 1.0) * 1024.0 + 0.5))
+    return sign | ((e << 10) + round((v - 1.0) * 1024.0))
 
 # A number for shaders, see `value`.
 def set(i: int, x: float): _value(i, x)
@@ -194,7 +214,12 @@ def clear(target: Texture): _clear(target.__it)
 # Calls `frame(seconds since the last one)` for every picture of the screen, from now on. It waits while the graphics
 # processor still works on the last picture, so that a page stays quick to scroll. Works without WebGL 2 too.
 # The seconds are 0 at first and never more than 0.25, even after the tab was hidden.
-def run(frame: fn(float)): _loop(frame)
+# With `game.window`, this also advances keyboard and pointer input once per frame.
+def run(frame: fn(float)):
+    def _step(dt: float) -> bool:
+        frame(dt)
+        return true
+    _loop(_step)
 
 # How long the graphics processor needed for the last picture, in milliseconds, rounded up to pictures of the screen.
 def load() -> float: return _load()

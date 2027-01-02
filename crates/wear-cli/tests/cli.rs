@@ -914,3 +914,21 @@ fn what_a_shader_cannot_do_is_an_error() {
         assert!(!got.status.success() && shown.contains(message), "{message}\n{shown}");
     }
 }
+
+#[test]
+fn gpu_derivatives_need_neighbouring_pixels() {
+    let dir = Dir::new("gpu-vertex");
+    dir.write(
+        "app.wr",
+        "import gpu
+def derivative(x: float) -> float: return gpu.slope_x(x)
+def corner(index: int) -> gpu.Vertex:
+    return gpu.Vertex(derivative(float(index)), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)
+def color(v: gpu.Vertex) -> gpu.Pixel: return gpu.Pixel(v.x, 0, 0, 1)
+if gpu.open(4, 4): gpu.draw(gpu.mesh_shader(corner, color), count=3)
+",
+    );
+    let got = dir.run(&["check", "app.wr", "--target", "web", "--msg", "en"]);
+    let shown = text(&got.stderr);
+    assert!(!got.status.success() && shown.contains("require a pixel shader") && shown.contains("app.wr:2:"), "{shown}");
+}

@@ -57,8 +57,8 @@ fn shaders(p: &Program) -> (BTreeMap<String, String>, Vec<Diag>) {
     for id in used {
         let f = &p.funcs[id.0 as usize];
         let (Some(role), Some(name)) = (role(p, f), &f.called) else { continue };
-        let mut g = Glsl { p, constants: &constants, funcs: HashMap::new(), structs: vec![], globals: BTreeSet::new(), code: String::new(), heads: String::new() };
-        match g.shader(id, role) {
+        let mut g = Glsl { p, role, constants: &constants, funcs: HashMap::new(), structs: vec![], globals: BTreeSet::new(), code: String::new(), heads: String::new() };
+        match g.shader(id) {
             Ok(text) => drop(texts.insert(name.clone(), text)),
             Err(problem) => problems.push(*problem),
         }
@@ -160,6 +160,7 @@ float wr_pow(float a, float b) {
 
 struct Glsl<'a> {
     p: &'a Program,
+    role: Role,
     constants: &'a HashMap<GlobalId, &'a Expr>,
     /// Functions that are written or being written (false).
     funcs: HashMap<FuncId, bool>,
@@ -174,6 +175,8 @@ struct Glsl<'a> {
 /// The function that is being written.
 struct Body<'a> {
     f: &'a Func,
+    /// Point errors inside a standard library wrapper at the call in the user's shader.
+    call_site: Span,
     out: String,
     depth: usize,
     /// Steps of the loops around, which `continue` has to run.
@@ -188,7 +191,8 @@ impl Body<'_> {
 }
 
 impl<'a> Glsl<'a> {
-    fn shader(&mut self, id: FuncId, role: Role) -> Res<String> {
+    fn shader(&mut self, id: FuncId) -> Res<String> {
+        let role = self.role;
         self.func(id, self.p.funcs[id.0 as usize].span)?;
         let f = &self.p.funcs[id.0 as usize];
         // The library type in the parameters of `sample` and `fetch`.
@@ -286,7 +290,7 @@ impl<'a> Glsl<'a> {
             }
         }
         let ret = self.ty(f.ret, f.span)?;
-        let mut b = Body { f, out: String::new(), depth: 1, steps: vec![], temps: 0 };
+        let mut b = Body { f, call_site: span, out: String::new(), depth: 1, steps: vec![], temps: 0 };
         self.block(&f.body, &mut b)?;
         if f.ret != TypeTable::UNIT && !matches!(f.body.last(), Some(Stmt { kind: StmtKind::Return(_), .. })) {
             // Every path returned before; GLSL wants to see it.
@@ -510,7 +514,7 @@ impl<'a> Glsl<'a> {
             let ty = self.ty(global.ty, span)?;
             // No statements: the value of a constant is one expression.
             let main = &self.p.funcs[self.p.main.0 as usize];
-            let mut b = Body { f: main, out: String::new(), depth: 0, steps: vec![], temps: 0 };
+            let mut b = Body { f: main, call_site: span, out: String::new(), depth: 0, steps: vec![], temps: 0 };
             let text = self.expr(value, &mut b)?;
             if !b.out.is_empty() {
                 return no(value.span, "this constant is too complicated for the graphics processor", "konstanta ini terlalu rumit untuk pengolah grafis");
@@ -558,6 +562,13 @@ impl<'a> Glsl<'a> {
         let given = given.join(", ");
         // The functions of `std/gpu.wr` have names of their own, which no program can take.
         if let Some(name) = f.name.strip_prefix("__gpu_").and_then(native) {
+            if self.role == Role::Vertex && matches!(name, "wr_slope_x" | "wr_slope_y") {
+                return no(
+                    b.call_site,
+                    "gpu.slope_x and gpu.slope_y require a pixel shader",
+                    "gpu.slope_x dan gpu.slope_y hanya tersedia dalam shader piksel",
+                );
+            }
             self.ty(f.ret, span)?;
             return Ok(format!("{name}({given})"));
         }

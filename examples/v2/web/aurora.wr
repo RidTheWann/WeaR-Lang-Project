@@ -1,0 +1,61 @@
+# A curtain of northern lights, drawn by the GPU. Open aurora.html in a browser.
+#   wear build examples/v2/web/aurora.wr --target web -o aurora.html
+import gpu
+import math
+import web
+
+def aurora(x: float, y: float) -> gpu.Pixel:
+    u = x / gpu.width()
+    v = y / gpu.height()
+    t = gpu.value(0)
+
+    # The curtain has a bright lower edge. Its light fades more slowly above.
+    edge = 0.36 + 0.10 * math.sin(6 * u + t) + 0.04 * math.cos(15 * u - t)
+    d = v - edge
+    rays = 0.6 + 0.25 * math.cos(120 * u + t) + 0.15 * math.sin(211 * u - t)
+    glow = rays * math.exp(-abs(d) * (5.0 if d > 0 else 48.0))
+    violet = 0.5 + 0.5 * math.cos(7 * u - t)
+    return gpu.Pixel(0.02 + violet * glow, 0.04 + (1 - violet) * glow, 0.13 + 0.8 * glow, 1)
+
+web.set_title("Aurora")
+status = web.create("p", "Preparing the shader…").set_attr("role", "status")
+web.body().add(status)
+
+def start():
+    if not gpu.open(960, 540, require_hdr=false):
+        status.set_text("This browser could not start WebGL 2.")
+        return
+
+    canvas = web.Element(gpu.canvas())
+    canvas.style("max-width", "100%").set_attr("role", "img").set_attr("aria-label", "Northern lights")
+    sky = gpu.shader(aurora)
+    var elapsed = 0.0
+    var drawn = false
+    var failed = false
+
+    def frame(dt: float):
+        nonlocal elapsed, drawn, failed
+        if failed: return
+        if gpu.lost():
+            failed = true
+            status.set_text("WebGL context lost. Reload this page.")
+            return
+        if not drawn:
+            if not sky.ready(): return
+            if sky.error():
+                failed = true
+                status.set_text(sky.error())
+                return
+            status.set_text("Aurora")
+
+        # Draw one picture even when the visitor prefers reduced motion.
+        calm = gpu.calm()
+        if drawn and calm: return
+        if not calm: elapsed += dt
+        gpu.set(0, elapsed)
+        gpu.draw(sky)
+        drawn = true
+
+    gpu.run(frame)
+
+start()

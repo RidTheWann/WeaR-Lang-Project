@@ -1,7 +1,7 @@
 // Browser side of std/gpu.wr: WebGL 2. Used by the js and wasm targets. `code` holds the GLSL that the compiler made.
 const wear_gpu = (() => {
   const g = globalThis, code = new Map();
-  let canvas = null, gl = null, parallel = null, blank = null, lost = false, work = 0;
+  let canvas = null, gl = null, hdr = false, parallel = null, blank = null, lost = false, work = 0;
   const values = new Float32Array(256), slots = new Array(8).fill(null);
   const screen = { screen: true };
   const WHOLE = `#version 300 es
@@ -14,10 +14,10 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
     return s;
   };
 
-  function ready(s) {
+  function ready(s, wait = false) {
     if (s.done) return true;
     if (!gl || lost) return false;
-    if (parallel && !gl.getProgramParameter(s.it, parallel.COMPLETION_STATUS_KHR)) return false;
+    if (!wait && parallel && !gl.getProgramParameter(s.it, parallel.COMPLETION_STATUS_KHR)) return false;
     s.done = true;
     if (!gl.getProgramParameter(s.it, gl.LINK_STATUS)) {
       s.error = [gl.getShaderInfoLog(s.v), gl.getShaderInfoLog(s.p), gl.getProgramInfoLog(s.it)].filter(Boolean).join("\n") || "unknown";
@@ -33,28 +33,30 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
 
   return {
     code,
-    open(w, h) {
+    open(w, h, requireHdr) {
       if (!g.document) return false;
-      if (!canvas) {
-        canvas = document.createElement("canvas");
+      if (!gl) {
+        // Reuse the context when retrying with require_hdr=false.
+        canvas ??= document.createElement("canvas");
         canvas.id = "wear-gpu";
-        gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" });
-        // Pictures with numbers above 1 need one of these two.
-        if (gl && !gl.getExtension("EXT_color_buffer_float") && !gl.getExtension("EXT_color_buffer_half_float")) gl = null;
-        if (gl) {
-          parallel = gl.getExtension("KHR_parallel_shader_compile");
-          gl.bindVertexArray(gl.createVertexArray());
-          blank = gl.createTexture();
-          gl.bindTexture(gl.TEXTURE_2D, blank);
-          gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
-          canvas.addEventListener("webglcontextlost", () => { lost = true; canvas.style.display = "none"; });
-          document.body.append(canvas);
-        }
+        const context = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" });
+        if (!context) return false;
+        hdr = !!(context.getExtension("EXT_color_buffer_float") || context.getExtension("EXT_color_buffer_half_float"));
+        if (requireHdr && !hdr) return false;
+        gl = context;
+        parallel = gl.getExtension("KHR_parallel_shader_compile");
+        gl.bindVertexArray(gl.createVertexArray());
+        blank = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, blank);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
+        canvas.addEventListener("webglcontextlost", () => { lost = true; canvas.style.display = "none"; });
+        document.body.append(canvas);
       }
-      if (!gl || lost) return false;
+      if (lost || (requireHdr && !hdr)) return false;
       canvas.width = Number(w); canvas.height = Number(h);
       return true;
     },
+    hdr: () => hdr && !lost,
     canvas: () => canvas,
     size(w, h) {
       w = Number(w); h = Number(h);
@@ -81,7 +83,7 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
       t.it = gl.createTexture();
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, t.it);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, t.w, t.h);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, hdr ? gl.RGBA16F : gl.RGBA8, t.w, t.h);
       for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
       t.frame = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.frame);
@@ -92,20 +94,27 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
         gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, t.w, t.h);
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
       }
+      gl.depthMask(true);
       gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.clear(gl.COLOR_BUFFER_BIT | (depth ? gl.DEPTH_BUFFER_BIT : 0));
       return t;
+    },
+    pixel(t, x, y) {
+      const out = hdr ? new Float32Array(4) : new Uint8Array(4);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, t.frame);
+      gl.readPixels(Number(x), Number(y), 1, 1, gl.RGBA, hdr ? gl.FLOAT : gl.UNSIGNED_BYTE, out);
+      return hdr ? out : Array.from(out, v => v / 255);
     },
     // Three characters with six bits each for every number, see `Texture.fill`.
     fill(t, text) {
       if (!gl) return;
-      const data = new Uint16Array(t.w * t.h * 4);
+      const data = new (hdr ? Uint16Array : Uint8Array)(t.w * t.h * 4);
       for (let i = 0, j = 0; i < data.length; i++, j += 3) {
         data[i] = (text.charCodeAt(j) - 48) << 12 | (text.charCodeAt(j + 1) - 48) << 6 | (text.charCodeAt(j + 2) - 48);
       }
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, t.it);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, t.w, t.h, gl.RGBA, gl.HALF_FLOAT, data);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, t.w, t.h, gl.RGBA, hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, data);
     },
     free(t) {
       if (!gl) return;
@@ -119,20 +128,24 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
     screen: () => screen,
     loop(frame) {
       if (!g.requestAnimationFrame) return; // no page, see `open`
-      let last = 0, sent = 0, fence = null;
+      let last = null, sent = null, fence = null;
       // The pause of a hidden tab is not work.
-      document.addEventListener("visibilitychange", () => { sent = 0; });
+      document.addEventListener("visibilitychange", () => { sent = null; });
       const step = (now) => {
         if (lost) { fence = null; work = 0; }
         if (fence) {
           if (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) { requestAnimationFrame(step); return; }
           gl.deleteSync(fence);
           fence = null;
-          if (sent) work = now - sent;
+          if (sent !== null) work = now - sent;
         }
-        const seconds = last ? Math.min(0.25, (now - last) / 1000) : 0;
+        const seconds = last !== null ? Math.min(0.25, (now - last) / 1000) : 0;
         last = now;
-        frame(seconds); // an error ends the loop, as in std/game.wr
+        // Use the same lifetime for keyboard and mouse events as game.run, even on a skipped frame.
+        const game = typeof wear_game === "undefined" ? null : wear_game;
+        game?.beginGpuFrame(seconds);
+        if (frame(seconds) !== true) return;
+        game?.endGpuFrame();
         if (gl && !lost) {
           fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
           gl.flush();
@@ -152,7 +165,8 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
       gl.clear(gl.COLOR_BUFFER_BIT | (t.depth ? gl.DEPTH_BUFFER_BIT : 0));
     },
     draw(s, target, count, add, clear) {
-      if (!ready(s) || s.error || lost) return;
+      // A one-shot draw must wait for linking instead of silently losing the picture.
+      if (!ready(s, true) || s.error || lost) return;
       count = Number(count);
       const [w, h] = target.screen ? [canvas.width, canvas.height] : [target.w, target.h];
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.screen ? null : target.frame);

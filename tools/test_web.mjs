@@ -30,7 +30,7 @@ const serve = (dir) => new Promise((done) => {
 });
 
 let failed = 0;
-const browser = await chromium.launch({ args: ["--js-flags=--expose-gc"] });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, args: ["--js-flags=--expose-gc", "--enable-unsafe-swiftshader"] });
 // `expected`: messages of the console that are no problem.
 async function test(name, body, expected = []) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
@@ -347,10 +347,54 @@ web.forget("other")
 web.body().add(web.create("p", f"visit {visits}"))
 `);
   equal(await page.locator("p").textContent(), "visit 1", "with storage");
-  writeFileSync(join(out, "frame.html"), `<iframe sandbox="allow-scripts" src="${page.url()}"></iframe>`);
+  writeFileSync(join(out, "frame.html"), `<link rel="icon" href="data:,"><iframe sandbox="allow-scripts" src="${page.url()}"></iframe>`);
   await page.goto(pages.url + "/frame.html");
   equal(await page.frameLocator("iframe").locator("p").textContent(), "visit 1", "in a sandbox");
 });
+// Exercise the full path from WeaR functions through WebGL, including a single draw before async linking finishes.
+for (const hdr of [true, false]) {
+  await test(hdr ? "GPU floating-point targets" : "GPU 8-bit fallback", async (page) => {
+    if (!hdr) await page.addInitScript(() => {
+      const get = WebGL2RenderingContext.prototype.getExtension;
+      WebGL2RenderingContext.prototype.getExtension = function (name) {
+        return name.startsWith("EXT_color_buffer_") ? null : get.call(this, name);
+      };
+    });
+    await open(page, `import gpu, game
+
+def picture(x: float, y: float) -> gpu.Pixel:
+    t = gpu.fetch(0, int(x), int(y))
+    return gpu.Pixel(t.r + 0.125, t.g * 2.0, x / gpu.width(), 1.0)
+
+print(gpu.open(16, 16), gpu.open(16, 16, require_hdr=false), gpu.hdr())
+game.window("GPU", 16, 16)
+a = gpu.Texture(2, 1)
+b = gpu.Texture(2, 1)
+data: list[f32] = [-1.0, 0.125, 0.00006103515625, 1.0, 0.5, 0.25, 1.0, 1.0]
+a.fill(data)
+gpu.bind(0, a)
+gpu.draw(gpu.shader(picture), b)
+p = b.pixel(0, 0)
+q = b.pixel(1, 0)
+print(round(a.pixel(0, 0).b * 16384), round(p.r * 8), round(p.g * 8), round(q.r * 8), round(q.b * 8))
+
+var count = 0
+def frame(dt: float):
+    global count
+    if game.key_down("space") and count < 2:
+        count += 1
+        print(count, game.key_pressed("space"))
+gpu.run(frame)
+`);
+    await page.waitForSelector("#wear-canvas");
+    await page.keyboard.down("Space");
+    await page.waitForFunction(() => document.querySelector("#wear-output").textContent.includes("2 false"), null, { timeout: 5000 });
+    await page.keyboard.up("Space");
+    const expected = hdr ? "true true true\n1 -7 2 5 6\n" : "false true false\n0 1 2 5 6\n";
+    equal(await printed(page), expected + "1 true\n2 false\n", "texture, shader and keyboard");
+  });
+}
+
 pages.close();
 
 if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
