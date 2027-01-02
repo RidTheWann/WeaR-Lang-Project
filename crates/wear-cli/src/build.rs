@@ -372,8 +372,13 @@ pub fn write_program(path: &Path, code: &[u8]) -> Result<(), i32> {
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o777);
-    let done = options.open(&part).and_then(|mut f| std::io::Write::write_all(&mut f, code)).and_then(|_| fs::rename(&part, path));
-    done.map_err(|e| {
+    let written = options.open(&part).and_then(|mut f| std::io::Write::write_all(&mut f, code));
+    if written.is_ok() {
+        // Linux writes a file to the disk before it puts it in the place of another one, and that would take longer than
+        // the compiler does.
+        let _ = fs::remove_file(path);
+    }
+    written.and_then(|_| fs::rename(&part, path)).map_err(|e| {
         let _ = fs::remove_file(&part);
         cannot_write(path, &e)
     })
