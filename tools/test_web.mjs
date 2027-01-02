@@ -305,10 +305,13 @@ web.body().add(web.create("button", "go").on("click", lambda: asyncio.create_tas
 asyncio.run(main())
 print("the page goes on")
 `);
-  equal(await printed(page), "the page goes on\na\nb\n['b', 'a']\nno answer\nend\nleft behind\n", "output");
+  // A busy browser can take more than 300 ms for the 1,000 yields and the fetch.
+  const output = page.locator("#wear-output");
+  await output.filter({ hasText: "left behind" }).waitFor({ state: "attached", timeout: 10000 });
+  equal(await output.textContent(), "the page goes on\na\nb\n['b', 'a']\nno answer\nend\nleft behind\n", "output");
   await page.locator("button", { hasText: "go" }).click();
-  await page.waitForTimeout(100);
-  equal((await printed(page)).split("\n").at(-2), "saved 200 true true", "after the click");
+  await output.filter({ hasText: "saved " }).waitFor({ state: "attached", timeout: 10000 });
+  equal((await output.textContent()).split("\n").at(-2), "saved 200 true true", "after the click");
 }, [/ERR_|Failed to load/]);
 
 await test("errors of asyncio on a page", async (page) => {
