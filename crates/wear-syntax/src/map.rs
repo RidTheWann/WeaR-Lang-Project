@@ -3,10 +3,15 @@
 //! The keys are names, places and numbers from the program that is being compiled, so nothing is gained from a hasher
 //! that protects against keys chosen by an attacker. The order of the entries depends only on what was inserted.
 
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher};
 
 pub type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<Fast>>;
 pub type HashSet<K> = std::collections::HashSet<K, BuildHasherDefault<Fast>>;
+
+/// The hash under which these tables keep a key, for a table of one's own.
+pub fn hash_of(key: &impl Hash) -> u64 {
+    BuildHasherDefault::<Fast>::default().hash_one(key)
+}
 
 /// Multiplies what it is given into one number.
 #[derive(Clone, Copy, Default)]

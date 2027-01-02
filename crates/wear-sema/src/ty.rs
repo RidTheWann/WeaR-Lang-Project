@@ -2,7 +2,7 @@
 //! function body can be checked again when an int literal turns out to be a float.
 
 use crate::scan::Name;
-use wear_syntax::map::HashMap;
+use wear_syntax::map::{hash_of, HashMap};
 use std::rc::Rc;
 use wear_ir::{FloatKind, IntKind};
 use wear_syntax::source::Span;
@@ -93,9 +93,22 @@ enum Undo {
     Joined(u32, usize),
 }
 
+/// What is known about a term for ever.
+#[derive(Clone, Copy)]
+struct Shape {
+    /// No variable is written in it, and it is in its simplest form: `zonk` changes nothing.
+    plain: bool,
+    /// Some part is an error.
+    error: bool,
+}
+
 pub struct Types {
     terms: Vec<TyK>,
-    ids: HashMap<TyK, Ty>,
+    shapes: Vec<Shape>,
+    /// Finds a term by its hash: the numbers of the terms plus one, 0 for free places.
+    ids: Vec<u32>,
+    /// The term of each variable.
+    var_terms: Vec<Ty>,
     pub vars: Vec<VarData>,
     trail: Vec<Undo>,
     /// Literal types that were fixed as int too early.
@@ -165,7 +178,9 @@ impl Types {
     pub fn new() -> Self {
         let mut t = Types {
             terms: vec![],
-            ids: HashMap::default(),
+            shapes: vec![],
+            ids: vec![0; 1024],
+            var_terms: vec![],
             vars: vec![],
             trail: vec![],
             restarts: vec![],
@@ -192,13 +207,74 @@ impl Types {
     }
 
     pub fn mk(&mut self, k: TyK) -> Ty {
-        if let Some(&t) = self.ids.get(&k) {
-            return t;
+        if let TyK::Var(v) = k {
+            return self.var(v);
         }
-        let t = Ty(self.terms.len() as u32);
-        self.terms.push(k.clone());
-        self.ids.insert(k, t);
+        let mask = self.ids.len() - 1;
+        let mut at = hash_of(&k) as usize & mask;
+        while let Some(t) = self.ids[at].checked_sub(1) {
+            if self.terms[t as usize] == k {
+                return Ty(t);
+            }
+            at = (at + 1) & mask;
+        }
+        let t = self.add(k);
+        self.ids[at] = t.0 + 1;
+        // At most half of the places are in use.
+        if (self.terms.len() - self.var_terms.len()) * 2 > self.ids.len() {
+            self.grow();
+        }
         t
+    }
+
+    fn var(&mut self, v: u32) -> Ty {
+        while self.var_terms.len() <= v as usize {
+            let t = self.add(TyK::Var(self.var_terms.len() as u32));
+            self.var_terms.push(t);
+        }
+        self.var_terms[v as usize]
+    }
+
+    fn add(&mut self, k: TyK) -> Ty {
+        let of = |t: &Ty| self.shapes[t.0 as usize];
+        let both = |a: Shape, b: Shape| Shape { plain: a.plain && b.plain, error: a.error || b.error };
+        let all = |ts: &[Ty]| ts.iter().map(of).fold(Shape { plain: true, error: false }, both);
+        let shape = match &k {
+            TyK::Var(_) => Shape { plain: false, error: false },
+            TyK::Error => Shape { plain: true, error: true },
+            TyK::Optional(a) => {
+                // `optional` makes something else of these.
+                let odd = matches!(self.terms[a.0 as usize], TyK::Optional(_) | TyK::Error | TyK::Never | TyK::Weak(_) | TyK::Step(_) | TyK::NoneT);
+                Shape { plain: of(a).plain && !odd, ..of(a) }
+            }
+            TyK::List(a) | TyK::Set(a) | TyK::Weak(a) | TyK::Step(a) => of(a),
+            TyK::Dict(a, b) => all(&[*a, *b]),
+            TyK::Tuple(ts) | TyK::Named(_, ts) | TyK::Nom(_, ts) => all(ts),
+            TyK::Func(ps, r) => both(all(ps), of(r)),
+            _ => Shape { plain: true, error: false },
+        };
+        self.terms.push(k);
+        self.shapes.push(shape);
+        Ty(self.terms.len() as u32 - 1)
+    }
+
+    fn grow(&mut self) {
+        let mut ids = vec![0; self.ids.len() * 2];
+        let mask = ids.len() - 1;
+        for (i, k) in self.terms.iter().enumerate().filter(|t| !matches!(t.1, TyK::Var(_))) {
+            let mut at = hash_of(k) as usize & mask;
+            while ids[at] != 0 {
+                at = (at + 1) & mask;
+            }
+            ids[at] = i as u32 + 1;
+        }
+        self.ids = ids;
+    }
+
+    /// `t` has no variables, and there is no simpler form of it.
+    #[inline]
+    pub fn is_plain(&self, t: Ty) -> bool {
+        self.shapes[t.0 as usize].plain
     }
 
     /// The arguments of all types made of a class so far.
@@ -207,9 +283,7 @@ impl Types {
     }
 
     pub fn fresh(&mut self) -> Ty {
-        self.vars.push(VarData { bound: None, origins: vec![], vague: false });
-        let v = self.vars.len() as u32 - 1;
-        self.mk(TyK::Var(v))
+        self.fresh_lits(vec![])
     }
 
     /// Type of an int literal that nothing has fixed yet.
@@ -219,8 +293,7 @@ impl Types {
 
     fn fresh_lits(&mut self, origins: Vec<Origin>) -> Ty {
         self.vars.push(VarData { bound: None, origins, vague: false });
-        let v = self.vars.len() as u32 - 1;
-        self.mk(TyK::Var(v))
+        self.var(self.vars.len() as u32 - 1)
     }
 
     pub fn list(&mut self, t: Ty) -> Ty {
@@ -254,7 +327,12 @@ impl Types {
     }
 
     /// Follows variable bindings at the top of the type. `T?` for a `T` that has turned out to be `int?` is `int?`.
-    pub fn shallow(&self, mut t: Ty) -> Ty {
+    #[inline]
+    pub fn shallow(&self, t: Ty) -> Ty {
+        if self.is_plain(t) { t } else { self.follow(t) }
+    }
+
+    fn follow(&self, mut t: Ty) -> Ty {
         while let TyK::Var(v) = self.terms[t.0 as usize] {
             match self.vars[v as usize].bound {
                 Some(b) => t = b,
@@ -280,7 +358,12 @@ impl Types {
     }
 
     /// The last variable in the binding chain of `t`, bound or not.
-    pub fn root(&self, mut t: Ty) -> Option<u32> {
+    #[inline]
+    pub fn root(&self, t: Ty) -> Option<u32> {
+        if self.is_plain(t) { None } else { self.root_of(t) }
+    }
+
+    fn root_of(&self, mut t: Ty) -> Option<u32> {
         let mut last = None;
         while let TyK::Var(v) = self.terms[t.0 as usize] {
             last = Some(v);
@@ -324,7 +407,7 @@ impl Types {
 
     /// `t` is or contains the variable `v`, bound or not.
     pub fn mentions(&self, t: Ty, v: u32) -> bool {
-        match &self.terms[t.0 as usize] {
+        !self.is_plain(t) && match &self.terms[t.0 as usize] {
             TyK::Var(w) => *w == v || self.vars[*w as usize].bound.is_some_and(|b| self.mentions(b, v)),
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) => self.mentions(*a, v),
             TyK::Dict(a, b) => self.mentions(*a, v) || self.mentions(*b, v),
@@ -373,7 +456,7 @@ impl Types {
     }
 
     pub fn occurs(&self, v: u32, t: Ty) -> bool {
-        match self.kind_ref(t) {
+        !self.is_plain(t) && match self.kind_ref(t) {
             TyK::Var(w) => *w == v,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.occurs(v, *a),
             TyK::Dict(a, b) => self.occurs(v, *a) || self.occurs(v, *b),
@@ -524,6 +607,9 @@ impl Types {
     /// Replaces bound variables everywhere. Unbound ones stay.
     pub fn zonk(&mut self, t: Ty) -> Ty {
         let t = self.shallow(t);
+        if self.is_plain(t) {
+            return t;
+        }
         match self.terms[t.0 as usize].clone() {
             TyK::List(a) => {
                 let a = self.zonk(a);
@@ -578,6 +664,9 @@ impl Types {
     }
 
     fn capture_in(&mut self, mut t: Ty, k: &mut Known) -> Ty {
+        if self.is_plain(t) {
+            return t;
+        }
         let mut lit = None;
         while let TyK::Var(v) = self.terms[t.0 as usize] {
             let d = &self.vars[v as usize];
@@ -656,7 +745,7 @@ impl Types {
     }
 
     pub fn has_vars(&self, t: Ty) -> bool {
-        match self.kind_ref(t) {
+        !self.is_plain(t) && match self.kind_ref(t) {
             TyK::Var(_) => true,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.has_vars(*a),
             TyK::Dict(a, b) => self.has_vars(*a) || self.has_vars(*b),
@@ -667,7 +756,11 @@ impl Types {
     }
 
     pub fn has_error(&self, t: Ty) -> bool {
-        match self.kind_ref(t) {
+        let t = self.shallow(t);
+        if self.is_plain(t) {
+            return self.shapes[t.0 as usize].error;
+        }
+        match &self.terms[t.0 as usize] {
             TyK::Error => true,
             TyK::List(a) | TyK::Set(a) | TyK::Optional(a) | TyK::Weak(a) | TyK::Step(a) => self.has_error(*a),
             TyK::Dict(a, b) => self.has_error(*a) || self.has_error(*b),
@@ -694,6 +787,9 @@ impl Types {
 
     /// Unbound variables inside `t`, in order of appearance.
     pub fn free_vars(&self, t: Ty, out: &mut Vec<u32>) {
+        if self.is_plain(t) {
+            return;
+        }
         match self.kind_ref(t) {
             TyK::Var(v) => {
                 if !out.contains(v) {

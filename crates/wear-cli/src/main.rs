@@ -9,6 +9,8 @@ mod clock;
 mod commands;
 mod doc;
 mod front;
+#[cfg(target_os = "linux")]
+mod heap;
 mod json;
 mod kilat;
 mod lsp;
@@ -32,6 +34,10 @@ use args::{parse, Opts, Shape};
 use front::{EXIT_INTERNAL, EXIT_USAGE};
 use ui::tr;
 use wear_syntax::diag::Lang;
+
+#[cfg(target_os = "linux")]
+#[global_allocator]
+static PIECES: heap::Pieces = heap::Pieces;
 
 /// The parser and the later passes recurse over the program, so the compiler runs on a thread with a
 /// large stack. Only touched pages cost memory.

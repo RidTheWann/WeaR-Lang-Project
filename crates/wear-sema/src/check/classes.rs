@@ -651,7 +651,7 @@ impl<'a> Checker<'a> {
         let parent = self.ctxs.get(self.cur).map(|c| c.inst);
         let id = self.new_inst(Inst {
             kind: InstKind::Fn(f),
-            key: Some(key),
+            key: Some(Rc::new(key)),
             name: name.clone(),
             generics: env,
             self_ty,
@@ -1253,7 +1253,7 @@ impl<'a> Checker<'a> {
         let parent = self.ctxs.get(self.cur).map(|c| c.inst);
         let id = self.new_inst(Inst {
             kind: InstKind::Ctor { class, init },
-            key: Some(key),
+            key: Some(Rc::new(key)),
             name: self.show(class),
             generics,
             self_ty: Some(class),

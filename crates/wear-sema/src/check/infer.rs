@@ -68,6 +68,9 @@ impl<'a> Checker<'a> {
 
     /// The type as far as it is known, with an undecided literal fixed. May still be a variable.
     pub fn concrete(&mut self, t: Ty) -> Ty {
+        if self.t.is_plain(t) {
+            return t;
+        }
         if self.t.open_lit(t) {
             if let Some(v) = self.t.lit_var(t) {
                 self.default_lit(v);
@@ -88,6 +91,9 @@ impl<'a> Checker<'a> {
 
     /// Replaces all variables that are known, and fixes all literals inside.
     pub fn settle(&mut self, t: Ty) -> Ty {
+        if self.t.is_plain(t) {
+            return t;
+        }
         let mut vars = vec![];
         self.t.free_vars(t, &mut vars);
         for v in vars {

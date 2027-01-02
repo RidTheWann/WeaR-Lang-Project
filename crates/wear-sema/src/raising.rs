@@ -72,46 +72,45 @@ struct Walk<'c, 'a> {
     calls: Vec<(usize, usize, Kinds)>,
     values: Vec<usize>,
     any: Kinds,
+    /// The function that is looked at, and what is caught around the current place.
+    from: usize,
+    around: Kinds,
 }
 
 impl Walk<'_, '_> {
-    fn block(&mut self, b: &TBlock, from: usize, around: Kinds) {
-        b.iter().for_each(|s| self.stmt(s, from, around));
+    fn within(&mut self, b: &TBlock, around: Kinds) {
+        let before = std::mem::replace(&mut self.around, around);
+        self.block(b);
+        self.around = before;
+    }
+}
+
+impl<'t> Visit<'t> for Walk<'_, '_> {
+    fn stmt(&mut self, s: &'t TStmt) {
+        let TS::Try { body, catches, finally } = &s.kind else { return inside_stmt(self, s) };
+        let here = caught(self.c, catches, finally.is_some());
+        self.any |= here;
+        let around = self.around;
+        self.within(body, around | here);
+        let handler = if finally.is_some() { ALL } else { around };
+        catches.iter().for_each(|h| self.within(&h.body, handler));
+        finally.iter().for_each(|b| self.block(b));
     }
 
-    fn stmt(&mut self, s: &TStmt, from: usize, around: Kinds) {
-        if let TS::Try { body, catches, finally } = &s.kind {
-            let here = caught(self.c, catches, finally.is_some());
-            self.any |= here;
-            self.block(body, from, around | here);
-            let handler = if finally.is_some() { ALL } else { around };
-            catches.iter().for_each(|h| self.block(&h.body, from, handler));
-            finally.iter().for_each(|b| self.block(b, from, around));
-            return;
-        }
-        let (mut parts, mut blocks) = (vec![], vec![]);
-        walk_stmt(s, &mut |x| parts.push(x), &mut |b| blocks.push(b));
-        parts.into_iter().for_each(|x| self.expr(x, from, around));
-        blocks.into_iter().for_each(|b| self.block(b, from, around));
-    }
-
-    fn expr(&mut self, e: &TExpr, from: usize, around: Kinds) {
+    fn expr(&mut self, e: &'t TExpr) {
         match &e.kind {
-            TK::Call(i, _) | TK::CallMethod(i, _) => self.calls.push((from, i.ix(), around)),
+            TK::Call(i, _) | TK::CallMethod(i, _) => self.calls.push((self.from, i.ix(), self.around)),
             TK::Func(i) => self.values.push(i.ix()),
             TK::Cmp(how, a, _) => {
                 let ty = self.c.t.zonk(a.ty);
                 let op = if matches!(how, Cmp::Eq | Cmp::Ne) { Op::Eq } else { Op::Lt };
                 if let Some(Some(i)) = self.c.ops.get(&(op, ty)) {
-                    self.calls.push((from, i.ix(), around));
+                    self.calls.push((self.from, i.ix(), self.around));
                 }
             }
             _ => {}
         }
-        let (mut parts, mut stmts) = (vec![], vec![]);
-        walk_expr(e, &mut |x| parts.push(x), &mut |s| stmts.push(s));
-        parts.into_iter().for_each(|x| self.expr(x, from, around));
-        stmts.into_iter().for_each(|s| self.stmt(s, from, around));
+        inside_expr(self, e);
     }
 }
 
@@ -120,20 +119,20 @@ pub fn analyse(c: &mut Checker, lams: &LamBodies, canon: &[InstId]) -> Raising {
     let n = c.insts.len();
     // Closures share one node behind the instances.
     let closures = n;
-    let mut w = Walk { c, calls: vec![], values: vec![closures], any: 0 };
+    let mut w = Walk { c, calls: vec![], values: vec![closures], any: 0, from: 0, around: 0 };
     for i in 0..n {
         let Some(body) = w.c.insts[i].body.take() else { continue };
         let any = w.any;
-        w.block(&body.stmts, i, 0);
+        w.from = i;
+        w.block(&body.stmts);
         // The `try` of `__uncaught` is in every program.
         if w.c.uncaught.is_some_and(|u| u.ix() == i) {
             w.any = any;
         }
         w.c.insts[i].body = Some(body);
     }
-    for b in lams.values() {
-        w.block(b, closures, 0);
-    }
+    w.from = closures;
+    lams.values().for_each(|b| w.block(b));
     let Walk { c, calls, mut values, any, .. } = w;
     if any == 0 {
         return Raising { insts: vec![0; n], any };

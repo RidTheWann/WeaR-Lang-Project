@@ -20,81 +20,13 @@ pub enum Acts {
 
 impl<'a> Checker<'a> {
     pub fn acts(&mut self, e: &TExpr) -> Acts {
-        let own = match &e.kind {
-            TK::CallClosure(..) | TK::CallMethod(..) | TK::CallExtern(..) => Acts::Anything,
-            TK::Call(i, _) => self.inst_acts(*i),
-            TK::Cmp(_, a, _) | TK::ToStr(a) | TK::Repr(a) | TK::Hash(a) if self.may_run_code(a.ty, 0) => Acts::Anything,
-            TK::Builtin(b, _) => match b {
-                Builtin::ListPop
-                | Builtin::ListPush
-                | Builtin::ListInsert
-                | Builtin::ListRemoveAt
-                | Builtin::ListClear
-                | Builtin::ListExtend
-                | Builtin::ListReverse
-                | Builtin::ListSwap
-                | Builtin::DictRemove
-                | Builtin::DictClear
-                | Builtin::SetAdd
-                | Builtin::SetRemove
-                | Builtin::SetClear
-                | Builtin::Sleep
-                | Builtin::ReadLine
-                | Builtin::ReadFile
-                | Builtin::WriteFile
-                | Builtin::ReadBytes
-                | Builtin::WriteBytes
-                | Builtin::FileExists
-                | Builtin::RemoveFile
-                | Builtin::MakeDir
-                | Builtin::ListDir
-                | Builtin::Exit
-                | Builtin::Panic => Acts::Contents,
-                _ => Acts::No,
-            },
-            TK::Print(..) => Acts::Contents,
-            _ => Acts::No,
-        };
-        if own == Acts::Anything {
-            return own;
-        }
-        let (mut parts, mut stmts) = (vec![], vec![]);
-        walk_expr(e, &mut |x| parts.push(x), &mut |s| stmts.push(s));
-        let mut all = own;
-        for x in parts {
-            all = all.max(self.acts(x));
-        }
-        for s in stmts {
-            all = all.max(self.stmt_acts(s, false));
-        }
-        all
-    }
-
-    /// `fresh`: the first variable holds an object that is being built, which nobody else knows.
-    fn stmt_acts(&mut self, s: &TStmt, fresh: bool) -> Acts {
-        let mut all = match &s.kind {
-            TS::Assign(p, _) | TS::OpAssign(p, ..) | TS::StrAppend(p, _) => match &p.kind {
-                TK::Var(_) => Acts::No,
-                TK::Field(o, _) if fresh && matches!(o.kind, TK::Var(VarId(0))) => Acts::No,
-                TK::Index(..) | TK::DictIndex(..) => Acts::Contents,
-                _ => Acts::Anything,
-            },
-            TS::Raise(_) => Acts::Contents,
-            _ => Acts::No,
-        };
-        let (mut parts, mut blocks) = (vec![], vec![]);
-        walk_stmt(s, &mut |x| parts.push(x), &mut |b| blocks.push(b));
-        for x in parts {
-            all = all.max(self.acts(x));
-        }
-        for s in blocks.into_iter().flatten() {
-            all = all.max(self.stmt_acts(s, fresh));
-        }
-        all
+        let mut look = Look { c: self, all: Acts::No, fresh: false };
+        look.expr(e);
+        look.all
     }
 
     fn inst_acts(&mut self, i: InstId) -> Acts {
-        if let Some(a) = self.inst_acts.get(&i) {
+        if let Some(Some(a)) = self.inst_acts.get(i.ix()) {
             return *a;
         }
         let inst = &self.insts[i.ix()];
@@ -113,15 +45,20 @@ impl<'a> Checker<'a> {
             InstKind::Ctor { .. } => true,
             InstKind::Module(_) => false,
         };
-        let Some(b) = &inst.body else { return Acts::Anything };
-        let stmts = b.stmts.clone();
+        let Some(b) = &mut self.insts[i.ix()].body else { return Acts::Anything };
+        let stmts = std::mem::take(&mut b.stmts);
         // Recursion adds nothing.
-        self.inst_acts.insert(i, Acts::No);
-        let mut all = Acts::No;
-        for s in &stmts {
-            all = all.max(self.stmt_acts(s, fresh));
+        if self.inst_acts.len() <= i.ix() {
+            self.inst_acts.resize(i.ix() + 1, None);
         }
-        self.inst_acts.insert(i, all);
+        self.inst_acts[i.ix()] = Some(Acts::No);
+        let mut look = Look { c: self, all: Acts::No, fresh };
+        look.block(&stmts);
+        let all = look.all;
+        self.inst_acts[i.ix()] = Some(all);
+        if let Some(b) = &mut self.insts[i.ix()].body {
+            b.stmts = stmts;
+        }
         all
     }
 
@@ -139,7 +76,7 @@ impl<'a> Checker<'a> {
             TK::Global(_) | TK::Field(..) | TK::Index(..) | TK::DictIndex(..) | TK::Block(..) | TK::Builtin(..) | TK::WeakRead(_) => true,
             _ => {
                 let mut found = false;
-                walk_expr(e, &mut |x| found |= self.may_differ(x), &mut |_| {});
+                each_part(e, &mut |x| found = found || self.may_differ(x));
                 found
             }
         }
@@ -231,7 +168,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut found = false;
-        walk_expr(e, &mut |x| found |= self.has_narrowed(x), &mut |_| {});
+        each_part(e, &mut |x| found = found || self.has_narrowed(x));
         found
     }
 
@@ -253,5 +190,79 @@ fn same_place(a: &TExpr, b: &TExpr) -> bool {
         (TK::Global(x), TK::Global(y)) => x == y,
         (TK::Field(x, i), TK::Field(y, j)) => i == j && same_place(x, y),
         _ => false,
+    }
+}
+
+/// Finds out what some code does.
+struct Look<'c, 'a> {
+    c: &'c mut Checker<'a>,
+    all: Acts,
+    /// The first variable holds an object that is being built, which nobody else knows.
+    fresh: bool,
+}
+
+impl<'t> Visit<'t> for Look<'_, '_> {
+    fn expr(&mut self, e: &'t TExpr) {
+        let own = match &e.kind {
+            TK::CallClosure(..) | TK::CallMethod(..) | TK::CallExtern(..) => Acts::Anything,
+            TK::Call(i, _) => self.c.inst_acts(*i),
+            TK::Cmp(_, a, _) | TK::ToStr(a) | TK::Repr(a) | TK::Hash(a) if self.c.may_run_code(a.ty, 0) => Acts::Anything,
+            TK::Builtin(b, _) => match b {
+                Builtin::ListPop
+                | Builtin::ListPush
+                | Builtin::ListInsert
+                | Builtin::ListRemoveAt
+                | Builtin::ListClear
+                | Builtin::ListExtend
+                | Builtin::ListReverse
+                | Builtin::ListSwap
+                | Builtin::DictRemove
+                | Builtin::DictClear
+                | Builtin::SetAdd
+                | Builtin::SetRemove
+                | Builtin::SetClear
+                | Builtin::Sleep
+                | Builtin::ReadLine
+                | Builtin::ReadFile
+                | Builtin::WriteFile
+                | Builtin::ReadBytes
+                | Builtin::WriteBytes
+                | Builtin::FileExists
+                | Builtin::RemoveFile
+                | Builtin::MakeDir
+                | Builtin::ListDir
+                | Builtin::Exit
+                | Builtin::Panic => Acts::Contents,
+                _ => Acts::No,
+            },
+            TK::Print(..) => Acts::Contents,
+            _ => Acts::No,
+        };
+        self.all = self.all.max(own);
+        match &e.kind {
+            _ if own == Acts::Anything => {}
+            TK::Block(ss, x) => {
+                self.expr(x);
+                let fresh = std::mem::replace(&mut self.fresh, false);
+                self.block(ss);
+                self.fresh = fresh;
+            }
+            _ => inside_expr(self, e),
+        }
+    }
+
+    fn stmt(&mut self, s: &'t TStmt) {
+        let own = match &s.kind {
+            TS::Assign(p, _) | TS::OpAssign(p, ..) | TS::StrAppend(p, _) => match &p.kind {
+                TK::Var(_) => Acts::No,
+                TK::Field(o, _) if self.fresh && matches!(o.kind, TK::Var(VarId(0))) => Acts::No,
+                TK::Index(..) | TK::DictIndex(..) => Acts::Contents,
+                _ => Acts::Anything,
+            },
+            TS::Raise(_) => Acts::Contents,
+            _ => Acts::No,
+        };
+        self.all = self.all.max(own);
+        inside_stmt(self, s);
     }
 }

@@ -396,7 +396,7 @@ pub struct Body<'a> {
 
 pub struct Inst<'a> {
     pub kind: InstKind,
-    pub key: Option<InstKey>,
+    pub key: Option<Rc<InstKey>>,
     pub name: String,
     pub generics: Vec<(Name, Ty)>,
     pub self_ty: Option<Ty>,
@@ -525,8 +525,7 @@ pub struct Snapshot {
     pending: Vec<LamId>,
     constructed: usize,
     virt: usize,
-    /// Not a length: `drain` takes out some that were there before.
-    needs: Vec<(Op, Ty, Span)>,
+    needs: usize,
     op_log: usize,
     nom_log: usize,
     restarts: usize,
@@ -550,7 +549,7 @@ pub struct Checker<'a> {
     pub target: Target,
     pub t: Types,
     pub insts: Vec<Inst<'a>>,
-    pub keys: HashMap<InstKey, InstId>,
+    pub keys: HashMap<Rc<InstKey>, InstId>,
     queue: Vec<InstId>,
     pub lambdas: Vec<Lam<'a>>,
     lam_log: Vec<LamId>,
@@ -564,6 +563,7 @@ pub struct Checker<'a> {
     /// Classes of which objects are created.
     pub constructed: Vec<Ty>,
     pub virt: Vec<VirtReq>,
+    /// Operations on types that were not known yet. Only `drain` takes some out, when no function is being checked.
     needs: Vec<(Op, Ty, Span)>,
     /// Type-directed operations that are possible, with the method that implements them (if any).
     pub ops: HashMap<(Op, Ty), Option<InstId>>,
@@ -574,7 +574,7 @@ pub struct Checker<'a> {
     /// Literals of sets and dicts whose type is known from elsewhere: a mistake in it may have been reported there.
     told_keys: HashSet<Span>,
     op_log: Vec<(Op, Ty)>,
-    promo_cache: HashMap<InstKey, Promos>,
+    promo_cache: HashMap<Rc<InstKey>, Promos>,
     pub global_promos: HashSet<Span>,
     /// Where a variable gets `d.keys()`: `&` and the like take it as a set.
     pub view_vars: HashMap<Span, &'static str>,
@@ -771,7 +771,7 @@ pub struct Checker<'a> {
     /// Number of arguments that function names used as values are called with.
     arities: HashMap<(u64, Span), usize>,
     /// What the functions that are done do besides returning a value.
-    inst_acts: HashMap<InstId, order::Acts>,
+    inst_acts: Vec<Option<order::Acts>>,
     /// Functions to be checked again when all others are done.
     waiting: Vec<InstId>,
     /// Fields without a value in `__init__` that the program sets to none later: reading them is no mistake then.
@@ -978,7 +978,7 @@ impl<'a> Checker<'a> {
             hints: HashMap::default(),
             outdated: false,
             arities: HashMap::default(),
-            inst_acts: HashMap::default(),
+            inst_acts: vec![],
             waiting: vec![],
             closing: false,
             cls: None,
@@ -1070,7 +1070,7 @@ impl<'a> Checker<'a> {
             pending: self.pending.clone(),
             constructed: self.constructed.len(),
             virt: self.virt.len(),
-            needs: self.needs.clone(),
+            needs: self.needs.len(),
             op_log: self.op_log.len(),
             nom_log: self.nom_log.len(),
             restarts: self.t.restarts.len(),
@@ -1108,7 +1108,7 @@ impl<'a> Checker<'a> {
         self.pending = s.pending.clone();
         self.constructed.truncate(s.constructed);
         self.virt.truncate(s.virt);
-        self.needs.clone_from(&s.needs);
+        self.needs.truncate(s.needs);
         for k in self.op_log.drain(s.op_log..) {
             self.ops.remove(&k);
             self.failed_ops.remove(&k);
@@ -1119,7 +1119,7 @@ impl<'a> Checker<'a> {
         self.t.restarts.truncate(s.restarts);
         self.t.dynamic.truncate(s.dynamic);
         self.d.fns.truncate(s.fns);
-        self.inst_acts.retain(|i, _| i.ix() < s.insts);
+        self.inst_acts.truncate(s.insts);
         self.put_off.truncate(s.put_off);
         self.open_code.truncate(s.open_code);
         self.skipped.truncate(s.skipped);

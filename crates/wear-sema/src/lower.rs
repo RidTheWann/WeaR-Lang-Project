@@ -9,6 +9,7 @@ use crate::tir::*;
 use crate::ty::*;
 use crate::uses::{self, LamBodies, Uses};
 use crate::views::{Access, Views};
+use std::collections::hash_map::Entry;
 use std::collections::VecDeque;
 use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
@@ -202,33 +203,37 @@ fn runs_code(e: &TExpr) -> bool {
         &e.kind,
         TK::Call(..) | TK::CallMethod(..) | TK::CallClosure(..) | TK::CallExtern(..) | TK::Builtin(..) | TK::Block(..) | TK::Print(..)
     );
-    walk_expr(e, &mut |x| found |= runs_code(x), &mut |_| {});
+    each_part(e, &mut |x| found = found || runs_code(x));
     found
 }
 
 impl<'c, 'a> Lower<'c, 'a> {
     pub fn new(c: &'c mut Checker<'a>) -> Self {
         // Instances whose types turned out to be the same are one function.
-        let mut canon: Vec<InstId> = vec![];
-        let mut keys: HashMap<(InstKey, Ty), InstId> = HashMap::default();
+        let mut canon: Vec<InstId> = Vec::with_capacity(c.insts.len());
+        // Those that differ from the first one with the same arguments only in the result.
+        let mut others: HashMap<(Rc<InstKey>, Ty), InstId> = HashMap::default();
         c.keys.clear();
         for i in 0..c.insts.len() {
             let id = InstId(i as u32);
-            let Some(k) = c.insts[i].key.clone() else {
+            let Some(mut k) = c.insts[i].key.clone() else {
                 canon.push(id);
                 continue;
             };
-            let k = InstKey {
-                func: k.func,
-                init: k.init.map(|i| canon[i.ix()]),
-                self_ty: k.self_ty.map(|t| c.t.zonk(t)),
-                generics: c.t.zonk_all(&k.generics),
-                params: c.t.zonk_all(&k.params),
+            let same = |t: &Ty| c.t.is_plain(*t);
+            if !k.self_ty.iter().chain(&k.generics).chain(&k.params).all(same) || k.init.is_some_and(|i| canon[i.ix()] != i) {
+                let k = Rc::make_mut(&mut k);
+                k.init = k.init.map(|i| canon[i.ix()]);
+                k.self_ty.iter_mut().chain(&mut k.generics).chain(&mut k.params).for_each(|t| *t = c.t.zonk(*t));
+            }
+            let ret = c.t.zonk(c.insts[i].ret);
+            let first = match c.keys.entry(k) {
+                Entry::Vacant(e) => *e.insert(id),
+                Entry::Occupied(e) => {
+                    let first = *e.get();
+                    if c.t.zonk(c.insts[first.ix()].ret) == ret { first } else { *others.entry((e.key().clone(), ret)).or_insert(id) }
+                }
             };
-            let ret = c.insts[i].ret;
-            let ret = c.t.zonk(ret);
-            let first = *keys.entry((k.clone(), ret)).or_insert(id);
-            c.keys.entry(k).or_insert(first);
             canon.push(first);
         }
         // One of them may leave out loops, because its list stays empty.
@@ -1116,9 +1121,9 @@ impl<'c, 'a> Lower<'c, 'a> {
             TK::Binary(BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Shl | BinOp::Shr, ..) => return true,
             _ => {}
         }
-        let mut parts = vec![];
-        walk_expr(e, &mut |x| parts.push(x), &mut |_| {});
-        parts.into_iter().any(|x| self.may_raise(x))
+        let mut found = false;
+        each_part(e, &mut |x| found = found || self.may_raise(x));
+        found
     }
 
     /// Runs an expression whose value nobody wants.

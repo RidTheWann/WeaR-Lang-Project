@@ -382,18 +382,21 @@ fn exit_handler(p: &mut Program, name: &str) {
     let Some(exit) = p.classes.iter().position(|c| c.name == name) else { return };
     let exit = ClassId(exit as u32);
     let again = |c: &Catch| matches!(&c.body[..], [Stmt { kind: StmtKind::Raise(e), .. }] if matches!(e.kind, ExprKind::Local(v) if Some(v) == c.var));
-    let mut useless: HashMap<*const Stmt, usize> = HashMap::default();
-    let e = Errors::new(p);
+    let mut found: Vec<(&Stmt, &Block, usize)> = vec![];
     for f in &p.funcs {
         each_stmt(Node::Block(&f.body), &mut |s| {
             if let StmtKind::Try { body, catches, .. } = &s.kind {
                 let at = catches.iter().position(|c| c.class == exit && again(c)).filter(|_| catches.len() > 1);
-                if let Some(at) = at.filter(|_| e.block(body) & e.raised(exit) == 0) {
-                    useless.insert(s, at);
-                }
+                found.extend(at.map(|at| (s, body, at)));
             }
         });
     }
+    if found.is_empty() {
+        return;
+    }
+    let e = Errors::new(p);
+    found.retain(|(_, body, _)| e.block(body) & e.raised(exit) == 0);
+    let useless: HashMap<*const Stmt, usize> = found.into_iter().map(|(s, _, at)| (s as *const Stmt, at)).collect();
     struct Drop(HashMap<*const Stmt, usize>);
     impl Visit for Drop {
         fn stmt(&mut self, s: &mut Stmt) {
@@ -411,6 +414,9 @@ fn exit_handler(p: &mut Program, name: &str) {
 /// The runtime calls these where nobody could catch an error.
 fn quiet_functions(p: &Program) -> Vec<Diag> {
     let mut out: Vec<Diag> = vec![];
+    if p.key_ops.is_empty() && p.classes.iter().all(|c| c.del.is_none()) {
+        return out;
+    }
     let errors = Errors::new(p);
     let mut report = |f: FuncId, name: &str, en: &str, id: &str| {
         let (left, f) = (errors.funcs[f.0 as usize], &p.funcs[f.0 as usize]);
