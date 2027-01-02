@@ -82,9 +82,9 @@ impl<'a> Checker<'a> {
         let (module, generics) = (env.module, env.generics.clone());
         let at = f.name.span;
         let ret = match &f.ret {
-            _ if scan::yields(&f.body) => return self.generator_ret(f, module, &generics, (trace, at, u32::MAX)),
+            _ if f.body.yields() => return self.generator_ret(f, module, &generics, (trace, at, u32::MAX)),
             Some(te) => self.lower_ret_in(te, module, &generics),
-            None if scan::returns_value(&f.body) => self.open_at((trace, at, 0)),
+            None if f.body.returns_value() => self.open_at((trace, at, 0)),
             None => UNIT,
         };
         if f.is_async { self.coro_type(ret) } else { ret }
@@ -128,7 +128,7 @@ impl<'a> Checker<'a> {
         for g in given {
             let p = &def.params[g.param];
             let ty = params[g.param];
-            let why = Why::Arg { func: def.name.name.to_string(), param: p.name.name.clone() };
+            let why = Why::Arg { func: def.name.name, param: p.name.name };
             let x = match (g.x, &g.value) {
                 (Some(x), _) => x,
                 (None, Some(value)) => self.av(value, Some(ty)),
@@ -160,7 +160,7 @@ impl<'a> Checker<'a> {
     /// An argument for a parameter that has the type `want` in the first version: with its own type if it does not fit there.
     fn version_arg(&mut self, value: &Av<'a>, want: Ty, typed: bool) -> TExpr {
         let fixed = typed || self.cxr().env.is_std || self.t.open_var(want).is_some();
-        let func = matches!(self.t.get(want), TyK::Func(..));
+        let func = matches!(self.t.kind_ref(want), TyK::Func(..));
         // What such an expression gives does not depend on the type that is wanted.
         let plain = match value {
             Av::E(e) => !func && !matches!(
@@ -219,7 +219,7 @@ impl<'a> Checker<'a> {
         let first = self.version_params(v);
         let mut params = vec![];
         for (i, p) in def.params.iter().enumerate() {
-            let given = types.iter().find(|t| t.0 == i).map(|t| t.1).filter(|t| !typed(p) && self.t.get(*t) != TyK::NoneT);
+            let given = types.iter().find(|t| t.0 == i).map(|t| t.1).filter(|t| !typed(p) && *self.t.kind_ref(*t) != TyK::NoneT);
             params.push(match given {
                 Some(t) if self.t.open_var(first[i]).is_some() || self.apart(t, first[i]) => Some(self.settle(t)),
                 _ if self.t.open_var(first[i]).is_some() => None,

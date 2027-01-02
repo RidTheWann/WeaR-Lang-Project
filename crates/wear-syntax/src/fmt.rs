@@ -5,7 +5,7 @@
 //! again, so the program can never change its meaning.
 
 use crate::diag::Diag;
-use crate::parser::{mark, parse_source, ParseOptions, Parsed, NONE, TOP};
+use crate::parser::{mark, parse_source, ParseOptions, Parsed, Wanted, NONE, TOP};
 use crate::source::{FileId, Span};
 use crate::token::{Op, Token};
 
@@ -17,12 +17,12 @@ pub fn format(text: &str, opts: &ParseOptions) -> Result<String, Vec<Diag>> {
     let crlf = text.find('\n').is_some_and(|i| text[..i].ends_with('\r'));
     // Positions in messages stay right: diagnostics show lines and columns, and `\r` ends a line.
     let source = text.replace("\r\n", "\n");
-    let parsed = parse_source(&source, FileId(0), opts, false);
+    let parsed = parse_source(&source, FileId(0), opts, Wanted::Layout);
     if parsed.has_errors() {
-        return Err(if crlf { parse_source(text, FileId(0), opts, false).diags } else { parsed.diags });
+        return Err(if crlf { parse_source(text, FileId(0), opts, Wanted::Layout).diags } else { parsed.diags });
     }
     let out = Formatter::new(&source, &parsed).run();
-    let again = parse_source(&out, FileId(0), opts, false);
+    let again = parse_source(&out, FileId(0), opts, Wanted::Layout);
     if !same(&source, &parsed, &out, &again) {
         return Err(vec![Diag::error(
             Span::default(),
@@ -172,10 +172,10 @@ impl<'a> Formatter<'a> {
         }
     }
 
-    /// Updates the block a token stands in, before its line is laid out.
-    fn enter(&mut self, i: usize) {
+    /// The block that a token stands in; those of the tokens before it are known.
+    fn block_of(&self, i: usize) -> u32 {
         let parent = self.p.layout.parent[i];
-        self.block[i] = if parent != NONE {
+        if parent != NONE {
             parent
         } else if i > 0 {
             // Behind the brace of a block the surrounding one goes on.
@@ -185,7 +185,13 @@ impl<'a> Formatter<'a> {
             }
         } else {
             TOP
-        };
+        }
+    }
+
+    /// Updates the block a token stands in, before its line is laid out.
+    fn enter(&mut self, i: usize) {
+        self.block[i] = self.block_of(i);
+        let parent = self.p.layout.parent[i];
         if parent != NONE {
             let slot = self.slot(parent);
             self.last[slot] = Some(i);
@@ -233,7 +239,7 @@ impl<'a> Formatter<'a> {
             return n;
         }
         // Continues a statement: after an operator, a backslash, or with `.method`.
-        let start = self.last[self.slot(self.block[i])];
+        let start = self.last[self.slot(self.block_of(i))];
         start.map_or(0, |s| self.indent[s]) + STEP
     }
 
@@ -448,6 +454,9 @@ mod tests {
     #[test]
     fn comments_and_blank_lines() {
         formats! {
+            // Between the lines of one statement, also inside a block
+            "def f(xs):\n    return xs\n        # small\n        |> filter(g)\n  # in order\n        |> sorted" => "def f(xs):\n    return xs\n        # small\n        |> filter(g)\n        # in order\n        |> sorted\n",
+            "if a:\n    if b:\n        s\n            # first\n            .strip()\n    # second\n    c" => "if a:\n    if b:\n        s\n            # first\n            .strip()\n    # second\n    c\n",
             "#a\nx  #b\n" => "#a\nx  #b\n",
             "if a:\n  # one\n  b\n  # two\n# three\nc" => "if a:\n    # one\n    b\n    # two\n# three\nc\n",
             "\n\n\na\n\n\n\n\nb\n\n\n" => "a\n\n\nb\n",

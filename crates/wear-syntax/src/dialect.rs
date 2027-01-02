@@ -3,9 +3,10 @@
 //! English is always active; Indonesian too, unless the file selects another dialect.
 
 use crate::diag::Lang;
-use crate::token::{Kw, Tok};
-use std::collections::HashMap;
-use std::rc::Rc;
+use crate::lexer::{self, Lexed};
+use crate::map::HashMap;
+use crate::name::Name;
+use crate::token::Kw;
 use std::sync::OnceLock;
 
 /// One word of a table. Soft words are identifiers wherever the keyword reading does not fit.
@@ -43,6 +44,17 @@ impl Dialect {
     /// Canonical name of a localized library function or type.
     pub fn library_canonical(&self, word: &str) -> Option<&str> {
         self.library.iter().find(|(_, ws)| ws.iter().any(|w| w == word)).map(|(c, _)| c.as_str())
+    }
+
+    /// The ways to write a part of a program in this language: an English keyword or name of the library with the signs
+    /// around it, like `type(`. None if it has no words of its own for it.
+    pub fn spellings(&self, part: &str) -> Vec<String> {
+        let sign = |c: char| !lexer::is_ident_part(c);
+        let word = part.trim_matches(sign);
+        let Some(at) = part.find(word).filter(|_| !word.is_empty()) else { return vec![] };
+        let keyword = self.keywords.iter().filter(|(k, _)| k.canonical() == word).flat_map(|(_, ws)| ws.iter().map(|w| &w.text));
+        let name = self.library.iter().filter(|(c, _)| c == word).flat_map(|(_, ws)| ws);
+        keyword.chain(name).map(|w| format!("{}{w}{}", &part[..at], &part[at + word.len()..])).collect()
     }
 
     fn parse(text: &str) -> Result<Dialect, String> {
@@ -124,17 +136,25 @@ const TABLES: &[&str] = &[
 /// All dialects that ship with the compiler, English first.
 pub fn all() -> &'static [Dialect] {
     static ALL: OnceLock<Vec<Dialect>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        // The tables are part of the compiler; a unit test loads every one of them.
-        TABLES
-            .iter()
-            .map(|t| Dialect::parse(t).unwrap_or_else(|e| panic!("broken dialect table: {e}")))
-            .collect()
-    })
+    ALL.get_or_init(|| TABLES.iter().map(|t| table(t)).collect())
+}
+
+fn table(text: &str) -> Dialect {
+    // The tables are part of the compiler; a unit test loads every one of them.
+    Dialect::parse(text).unwrap_or_else(|e| panic!("broken dialect table: {e}"))
+}
+
+/// English and Indonesian: most programs need no other table.
+fn usual() -> &'static [Dialect; 2] {
+    static USUAL: OnceLock<[Dialect; 2]> = OnceLock::new();
+    USUAL.get_or_init(|| [table(TABLES[0]), table(TABLES[1])])
 }
 
 /// Finds a dialect by its code (`es`, `es-MX`) or by its name in English or in its own language.
 pub fn find(name: &str) -> Option<&'static Dialect> {
+    if let Some(d) = usual().iter().find(|d| d.code == name) {
+        return Some(d);
+    }
     let name = name.trim().to_lowercase();
     let short = name.split(['-', '_']).next().unwrap_or("");
     all()
@@ -151,51 +171,56 @@ pub fn codes() -> String {
 /// Guesses the language for diagnostics: Indonesian when the file mostly uses Indonesian (or Malay
 /// or Javanese) keywords.
 pub fn detect(text: &str) -> Lang {
-    let explicit = crate::lexer::directive(text).and_then(|(_, _, name)| find(name));
-    if let Some(d) = explicit {
-        return if matches!(d.code.as_str(), "id" | "ms" | "jv") { Lang::Id } else { Lang::En };
-    }
-    let words = Words::new(None);
-    let (id, en) = (find("id"), find("en"));
-    let has = |d: Option<&Dialect>, w: &str| {
-        d.is_some_and(|d| {
-            d.keywords.iter().any(|(_, ws)| ws.iter().any(|x| x.text == w)) || d.library_canonical(w).is_some()
-        })
-    };
-    let mut score = 0i64;
-    for t in crate::lexer::lex(text, Default::default(), &words).tokens {
-        if let Tok::Word { text, .. } = &t.kind {
-            match (has(id, text), has(en, text) || &**text == "print") {
-                (true, false) => score += 1,
-                (false, true) => score -= 1,
-                _ => {}
-            }
+    said(text).unwrap_or_else(|| of_words(&lexer::lex(text, Default::default(), &Words::new(None))))
+}
+
+/// The same for a file that says in which dialect it is written.
+pub(crate) fn said(text: &str) -> Option<Lang> {
+    let d = lexer::directive(text).and_then(|(_, _, name)| find(name))?;
+    Some(if matches!(d.code.as_str(), "id" | "ms" | "jv") { Lang::Id } else { Lang::En })
+}
+
+/// The same for a file that does not, read with the words of English and Indonesian.
+pub(crate) fn of_words(file: &Lexed) -> Lang {
+    /// 1 for the words that only Indonesian has, -1 for those that only English has.
+    static SIDES: OnceLock<HashMap<&'static str, i64>> = OnceLock::new();
+    let sides = SIDES.get_or_init(|| {
+        let [en, id] = usual().each_ref().map(|d| {
+            let keywords = d.keywords.iter().flat_map(|(_, ws)| ws.iter().map(|w| w.text.as_str()));
+            keywords.chain(d.library.iter().flat_map(|(_, ws)| ws.iter().map(String::as_str)))
+        });
+        let mut sides: HashMap<_, _> = id.map(|w| (w, 1)).collect();
+        for w in en.chain(["print"]) {
+            sides.entry(w).and_modify(|s| *s = 0.min(*s)).or_insert(-1);
         }
-    }
-    if score > 0 {
-        Lang::Id
-    } else {
-        Lang::En
-    }
+        sides
+    });
+    let score: i64 = file.words.iter().map(|(w, times)| sides.get(&**w).map_or(0, |s| s * *times as i64)).sum();
+    if score > 0 { Lang::Id } else { Lang::En }
 }
 
 /// The words that are active in one file.
 #[derive(Clone, Debug)]
 pub struct Words {
+    /// English and Indonesian.
+    pub(crate) usual: bool,
     keywords: HashMap<&'static str, (Kw, bool)>,
     /// Localized library names that the parser replaces by the canonical ones. Indonesian names are
     /// declared by the standard library itself, except for `cetak`, which has its own syntax.
-    library: HashMap<&'static str, Rc<str>>,
+    library: HashMap<&'static str, Name>,
+    /// Bit `n`: one of them is `n` bytes long. Without a dialect it is a single one, and every name asks.
+    lengths: u64,
 }
 
 impl Words {
     /// English and Indonesian, or English and the given dialect.
     pub fn new(extra: Option<&'static Dialect>) -> Words {
-        let mut w = Words { keywords: HashMap::new(), library: HashMap::new() };
-        w.add(&all()[0]);
+        let [english, indonesian] = usual();
+        let mut w = Words { usual: extra.is_none(), keywords: HashMap::default(), library: HashMap::default(), lengths: 0 };
+        w.add(english);
         match extra {
             None => {
-                w.add(&all()[1]);
+                w.add(indonesian);
                 w.library.insert("cetak", "print".into());
             }
             Some(d) => {
@@ -209,6 +234,7 @@ impl Words {
                 }
             }
         }
+        w.lengths = w.library.keys().fold(0, |all, k| all | 1 << k.len().min(63));
         w
     }
 
@@ -224,8 +250,8 @@ impl Words {
         self.keywords.get(word).copied()
     }
 
-    pub fn library(&self, word: &str) -> Option<&Rc<str>> {
-        self.library.get(word)
+    pub fn library(&self, word: &str) -> Option<&Name> {
+        if self.lengths >> word.len().min(63) & 1 == 0 { None } else { self.library.get(word) }
     }
 
     pub fn is_print(&self, word: &str) -> bool {
@@ -247,7 +273,7 @@ mod tests {
         let english: HashMap<&str, Kw> =
             all()[0].keywords.iter().flat_map(|(k, ws)| ws.iter().map(move |w| (w.text.as_str(), *k))).collect();
         for d in all() {
-            let mut seen: HashMap<&str, String> = HashMap::new();
+            let mut seen: HashMap<&str, String> = HashMap::default();
             for (kw, words) in &d.keywords {
                 for w in words {
                     let old = seen.insert(&w.text, kw.canonical().to_string());
@@ -267,6 +293,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn spellings() {
+        let es = find("es").unwrap();
+        assert_eq!(es.spellings("type("), ["tipo("]);
+        assert_eq!(es.spellings("(dict"), ["(diccionario"]);
+        assert_eq!(es.spellings("yield"), es.spellings(" yield ").iter().map(|w| w.trim()).collect::<Vec<_>>());
+        assert!(!es.spellings("yield").is_empty() && es.spellings("__dict__").is_empty() && es.spellings("|>").is_empty());
     }
 
     #[test]

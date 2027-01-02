@@ -1,6 +1,6 @@
 //! Compiles snippets and the test corpus; every program also passes through the IR verifier.
 
-use crate::{compile, Home, Loader, Options, Target};
+use crate::{compile, Home, Loader, Options, Target, Tests};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -57,7 +57,9 @@ fn messages(map: &SourceMap, diags: &[Diag]) -> Vec<Message> {
 fn run(path: &str, text: &str, loader: &dyn Loader, target: Target) -> (Option<Program>, Vec<Message>) {
     let mut map = SourceMap::default();
     let main = map.add(path, text);
-    let options = Options { target, dialect: None, strict: text.starts_with("# strict") };
+    // The runner gives the programs that must not compile to `wear check`.
+    let tests = if path.starts_with("tests/fail/") { Tests::Check } else { Tests::LeaveOut };
+    let options = Options { target, dialect: None, strict: text.starts_with("# strict"), tests };
     match compile(&mut map, main, loader, &options) {
         Ok(out) => {
             if let Err(e) = wear_ir::verify::verify(&out.program) {
@@ -543,7 +545,7 @@ fn structs_do_not_contain_themselves() {
 fn instance_errors_show_the_call() {
     let mut map = SourceMap::default();
     let main = map.add("t.wr", "def f(a, b): return a - b\nprint(f(1, \"x\"))");
-    let Err(diags) = compile(&mut map, main, &Files(vec![]), &Options { target: Target::Native, dialect: None, strict: false }) else { panic!("must be rejected") };
+    let Err(diags) = compile(&mut map, main, &Files(vec![]), &Options { target: Target::Native, dialect: None, strict: false, tests: Default::default() }) else { panic!("must be rejected") };
     assert_eq!(diags.len(), 1);
     assert!(diags[0].notes.iter().any(|n| n.1.en.contains("while compiling `f(int, str)`")), "{:?}", diags[0]);
 }
@@ -641,10 +643,10 @@ fn stops_raise_only_inside_try() {
 /// the subclass, so no test of a single class sees a mistake in the library.
 #[test]
 fn library_overrides_fit() {
-    use std::collections::HashMap;
+    use wear_syntax::map::HashMap;
     use wear_syntax::ast::{ClassDef, FuncDef, StmtKind, TypeExpr, TypeExprKind};
     let mut map = SourceMap::default();
-    let mut classes: HashMap<String, std::rc::Rc<ClassDef>> = HashMap::new();
+    let mut classes: HashMap<String, std::rc::Rc<ClassDef>> = HashMap::default();
     for name in crate::std_module_names().chain(["prelude"]) {
         let (module, _) = wear_syntax::parse_snippet(&mut map, name, crate::std_source(name).expect("a module"));
         for s in module.body {
@@ -746,7 +748,7 @@ fn packages() {
     let source = "import colors.indo\nexport def code() -> str: return colors.name() + colors.indo.nama()";
     let mut map = wear_syntax::source::SourceMap::new();
     let main = map.add("a/main.wr", source);
-    let p = compile(&mut map, main, &files, &Options { target: Target::Js, dialect: Some("en".into()), strict: false });
+    let p = compile(&mut map, main, &files, &Options { target: Target::Js, dialect: Some("en".into()), strict: false, tests: Default::default() });
     let p = p.unwrap_or_else(|ds| panic!("{}", ds[0].msg.en)).program;
     assert_eq!(p.funcs.iter().filter(|f| f.export.is_some()).count(), 1);
     let p = p.dump();

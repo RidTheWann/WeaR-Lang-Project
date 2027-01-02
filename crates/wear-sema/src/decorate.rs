@@ -26,7 +26,7 @@ mod two_ways;
 pub use counted::{caches_name, count_all};
 pub use second_name::second_names;
 
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -189,7 +189,7 @@ pub const PYTHON_NAMES: &[&str] = &[
 /// Simplifies the decorators of a module that has been parsed and whose imports are loaded.
 /// Whether `**kwargs` of inner functions were left out, see `ParseOptions::keep_names`, and whether they are missed.
 pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, ModId>, keep_names: bool, diags: &mut Vec<Diag>) -> (bool, bool) {
-    let mut own: HashMap<Name, What> = HashMap::new();
+    let mut own: HashMap<Name, What> = HashMap::default();
     let mut tasks = false;
     for s in &ast.body {
         if let StmtKind::Import(i) = &s.kind {
@@ -210,8 +210,8 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             _ => None,
         };
     }
-    let mut funcs = HashMap::new();
-    let mut classes = HashMap::new();
+    let mut funcs = HashMap::default();
+    let mut classes = HashMap::default();
     for s in &ast.body {
         if let StmtKind::Class(c) = &s.kind {
             classes.insert(c.name.name.clone(), c.clone());
@@ -220,7 +220,7 @@ pub fn run(mods: &mut [Parsed], ast: &mut Module, imports: &mut HashMap<Span, Mo
             funcs.insert(f.name.name.clone(), f.clone());
         }
     }
-    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::new(), roots: HashMap::new(), posts: HashMap::new(), with_init: HashSet::new(), enum_bases: HashMap::new(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, misses_names: false, calls: as_given::calls(&ast.body), slots: vec![], count: 0, tasks, attrs: Default::default(), replaced: vec![] };
+    let mut p = Pass { mods, imports, diags, own, scopes: vec![funcs], classes, extra: vec![], data: HashMap::default(), roots: HashMap::default(), posts: HashMap::default(), with_init: HashSet::default(), enum_bases: HashMap::default(), copied: vec![], inside: vec![], locals: vec![], makers: vec![], keep_names, drops_names: false, misses_names: false, calls: as_given::calls(&ast.body), slots: vec![], count: 0, tasks, attrs: Default::default(), replaced: vec![] };
     let mut body = std::mem::take(&mut ast.body);
     p.partial_defs(&[], &mut body, true);
     p.block(&mut body, true);
@@ -343,13 +343,13 @@ pub fn param(n: impl Into<Name>, ty: Option<TypeExpr>, span: Span) -> Param {
     Param { name: ident(n, span), ty, default: None, star: false, named: false, rest: false }
 }
 /// A method that the source does not contain: its name stands where the class has its own.
-pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: Block, span: Span) -> Rc<FuncDef> {
+pub fn method(n: &str, params: Vec<Param>, ret: Option<&str>, body: impl Into<Code>, span: Span) -> Rc<FuncDef> {
     Rc::new(FuncDef {
         name: ident(n, span),
         generics: vec![],
         params,
         ret: ret.map(|r| named_type(r, span)),
-        body,
+        body: body.into(),
         export: false,
         is_async: false,
         decorators: vec![],
@@ -399,7 +399,7 @@ fn named_tuple(c: &mut ClassDef) {
         }
         c.methods.push(make);
     }
-    let names = fields.iter().map(|f| Expr { kind: ExprKind::Str(f.name.clone()), span: at }).collect();
+    let names = fields.iter().map(|f| Expr { kind: ExprKind::Str(f.name.into()), span: at }).collect();
     let names = Expr { kind: ExprKind::Tuple(names), span: at };
     c.fields.push(FieldDef { name: ident("_fields", at), ty: Some(named_type("ClassVar", at)), default: Some(names) });
 }
@@ -420,17 +420,17 @@ fn named_tuple(c: &mut ClassDef) {
 /// `@asynccontextmanager` the steps are `async`, and so are the methods of the object.
 fn context_manager(f: &mut FuncDef) {
     fn yields(b: &Block) -> bool {
-        b.iter().any(|s| matches!(s.kind, StmtKind::Yield(_)) || crate::scan::child_blocks(s).into_iter().any(yields))
+        b.iter().any(|s| matches!(s.kind, StmtKind::Yield(_)) || crate::scan::child_blocks(s).any(yields))
     }
     fn returns(b: &Block) -> bool {
-        b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || crate::scan::child_blocks(s).into_iter().any(returns))
+        b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || crate::scan::child_blocks(s).any(returns))
     }
     fn swallows(b: &Block) -> bool {
         b.iter().any(|s| match &s.kind {
             StmtKind::Try { body, handlers, .. } if yields(body) => {
                 handlers.iter().any(|h| returns(&h.body) || !matches!(h.body.last().map(|s| &s.kind), Some(StmtKind::Raise(..)))) || swallows(body)
             }
-            _ => crate::scan::child_blocks(s).into_iter().any(swallows),
+            _ => crate::scan::child_blocks(s).any(swallows),
         })
     }
     fn check(b: &mut Block, some: &mut bool) {
@@ -472,7 +472,7 @@ fn context_manager(f: &mut FuncDef) {
     f.ret = None;
     let assign = StmtKind::Assign { targets: vec![name("__thrown", at)], value: call(name("__Thrown", at), vec![], at) };
     let object = call(name(class, at), vec![call(name("__steps", at), vec![], at), name("__thrown", at)], at);
-    f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)];
+    f.body = vec![stmt(assign, at), stmt(StmtKind::Func(steps), at), stmt(StmtKind::Return(Some(object)), at)].into();
 }
 
 /// `def __exit__(self, kind, error, trace)`: `kind` is a class in Python. Questions about it become
@@ -602,7 +602,7 @@ fn base_name(t: &TypeExpr) -> Option<&Name> {
 /// The type of a call of the function, if it is annotated: a coroutine for `async def`.
 fn call_type(f: &FuncDef) -> Option<TypeExpr> {
     let t = f.ret.clone()?;
-    if !f.is_async || scan::yields(&f.body) {
+    if !f.is_async || f.body.yields() {
         return Some(t);
     }
     let span = t.span;
@@ -613,14 +613,14 @@ pub fn no_result(f: &FuncDef) -> bool {
     match &f.ret {
         _ if f.is_async => false,
         Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
-        None => !scan::returns_value(&f.body) && !scan::yields(&f.body),
+        None => !f.body.returns_value() && !f.body.yields(),
     }
 }
 
 /// `name(...)` occurs in the block, nested functions excluded.
 fn block_calls(b: &Block, name: &str) -> bool {
     b.iter().any(|s| {
-        scan::stmt_exprs(s).into_iter().any(|e| scan::calls_name(e, name)) || scan::child_blocks(s).into_iter().any(|b| block_calls(b, name))
+        scan::stmt_exprs(s).any(|e| scan::calls_name(e, name)) || scan::child_blocks(s).any(|b| block_calls(b, name))
     })
 }
 
@@ -950,7 +950,7 @@ pub fn set_attributes(b: &mut Block) {
                     continue;
                 };
                 let obj = Box::new(call(name("object", obj.span), vec![on], obj.span));
-                let field = Ident { name: key_text.clone(), span: key.value.span };
+                let field = Ident { name: Name::new(key_text), span: key.value.span };
                 let target = Expr { kind: ExprKind::Attr { obj, name: field, optional: false }, span: *span };
                 s.kind = StmtKind::Assign { targets: vec![target], value: value.value.clone() };
             }
@@ -999,7 +999,7 @@ fn results<'b>(b: &'b Block, out: &mut Vec<Option<&'b Expr>>) {
         if let StmtKind::Return(e) = &s.kind {
             out.push(e.as_ref());
         }
-        scan::child_blocks(s).into_iter().for_each(|b| results(b, out));
+        scan::child_blocks(s).for_each(|b| results(b, out));
     }
 }
 
@@ -1241,7 +1241,7 @@ impl Pass<'_> {
             m.body = vec![
                 stmt(StmtKind::If { branches: vec![(empty, vec![fill])], orelse: None }, at),
                 stmt(StmtKind::Return(Some(Expr { kind: first, span: at })), at),
-            ];
+            ].into();
             raws.push(raw);
         }
         c.methods.append(&mut raws);
@@ -1356,7 +1356,7 @@ impl Pass<'_> {
         let has = |ds: &[Decorator], m: &str| ds.iter().any(|d| d.path() == m);
         if has(&outer, "abstract") && is_stub(&f.body) {
             let error = call(name("NotImplementedError", f.name.span), vec![], f.name.span);
-            f.body = vec![stmt(StmtKind::Raise(Some(error), None), f.name.span)];
+            f.body = vec![stmt(StmtKind::Raise(Some(error), None), f.name.span)].into();
         }
         if let Some(at) = outer.iter().position(|d| matches!(&*d.path(), "contextmanager" | "asynccontextmanager")) {
             outer.remove(at);
@@ -1447,7 +1447,11 @@ impl Pass<'_> {
             None if local => out.push(copy),
             None => self.extra.push(copy),
             Some(m) => {
-                self.mods[m.0 as usize].ast.body.push(copy);
+                let to = &mut self.mods[m.0 as usize];
+                if let Some(facts) = &mut to.facts {
+                    facts.add(std::slice::from_ref(&copy));
+                }
+                to.ast.body.push(copy);
                 // The import of the copy; nothing else in this file has the place of the decorator.
                 let at = Span { hi: at.lo, ..at };
                 let import = Import::From { path: vec![ident("decorator", at)], names: std::iter::once(copy_name).chain(kept).map(|n| (ident(n, at), None)).collect() };
@@ -1571,7 +1575,7 @@ impl Pass<'_> {
                     );
                     return None;
                 }
-                if scan::yields(&f.body) {
+                if f.body.yields() {
                     return Some(if waits { "asynccontextmanager" } else { "contextmanager" });
                 }
                 self.error(
@@ -1599,7 +1603,7 @@ impl Pass<'_> {
         let mut f = (**def).clone();
         let names: Vec<Expr> = f.params.iter().map(|p| name(&p.name.name, *span)).collect();
         let run = call(name(old, *span), names, *span);
-        f.body = vec![stmt(if no_result(def) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, *span)];
+        f.body = vec![stmt(if no_result(def) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, *span)].into();
         (f.name, f.decorators, f.export) = (ident(new.clone(), *span), vec![d], false);
         Some(f)
     }
@@ -1672,7 +1676,7 @@ impl Pass<'_> {
         };
         let raw = stmt(StmtKind::Func(Rc::new(raw)), span);
         let target = name(&key_name, at);
-        f.body = vec![stmt(StmtKind::Decl { kind: DeclKind::Var, target, ty: None, value: Some(key) }, at)];
+        f.body = vec![stmt(StmtKind::Decl { kind: DeclKind::Var, target, ty: None, value: Some(key) }, at)].into();
         if nested {
             out.push(assign(name(&store, at), Expr { kind: ExprKind::Dict(vec![]), span: at }));
             // Inside, because two closures cannot call each other.
@@ -1868,7 +1872,7 @@ impl Pass<'_> {
             run.body = vec![
                 stmt(StmtKind::Expr(call(name(&raw_name, at), args(&names, at), at)), at),
                 stmt(StmtKind::Return(Some(Expr { kind: ExprKind::None, span: at })), at),
-            ];
+            ].into();
             value = name(&run.name.name, at);
             defs.push(run);
         }
@@ -1942,7 +1946,7 @@ impl Pass<'_> {
             front.params = ps;
         }
         let run = call(name(&decorated, at), args(&names, at), at);
-        front.body = vec![stmt(if silent { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
+        front.body = vec![stmt(if silent { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)].into();
         front.ret = None;
         front.is_async = false;
         if cached {
@@ -1982,7 +1986,7 @@ impl Pass<'_> {
             front.params.extend(any_params(true, at));
         }
         let run = crate::callables::passed(name(&decorated.name, at), &front);
-        front.body = vec![stmt(if no_result(&front) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)];
+        front.body = vec![stmt(if no_result(&front) { StmtKind::Expr(run) } else { StmtKind::Return(Some(run)) }, at)].into();
         (front.ret, front.is_async) = (None, false);
         out.push(stmt(StmtKind::Func(Rc::new(front)), span));
     }
@@ -2022,7 +2026,7 @@ impl Pass<'_> {
     /// The function of this module can call itself, directly or through others.
     fn is_recursive(&self, f: &Name) -> bool {
         let mut todo = vec![f.clone()];
-        let mut seen: HashSet<Name> = HashSet::new();
+        let mut seen: HashSet<Name> = HashSet::default();
         while let Some(n) = todo.pop() {
             let Some(def) = self.scopes[0].get(&n) else { continue };
             for m in scan::free_names(&def.params, &def.body) {
@@ -2235,13 +2239,13 @@ fn returned_keep(b: &Block) -> bool {
 
 /// Functions of a block that it returns by name.
 fn returned(b: &mut Block) -> impl Iterator<Item = &mut FuncDef> {
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     fn collect(b: &Block, out: &mut HashSet<Name>) {
         for s in b {
             if let StmtKind::Return(Some(Expr { kind: ExprKind::Name(n), .. })) = &s.kind {
                 out.insert(n.clone());
             }
-            scan::child_blocks(s).into_iter().for_each(|b| collect(b, out));
+            scan::child_blocks(s).for_each(|b| collect(b, out));
         }
     }
     collect(b, &mut names);
@@ -2287,7 +2291,7 @@ fn specialise(deco: &mut FuncDef, sig: &Signature) -> Option<Wrapper> {
     rewrite(&mut deco.body, &mut |e| {
         let ExprKind::Attr { obj, name, .. } = &e.kind else { return };
         if matches!(&*name.name, "__name__" | "__qualname__") && matches!(&obj.kind, ExprKind::Name(n) if *n == func_name) {
-            e.kind = ExprKind::Str(sig.name.clone());
+            e.kind = ExprKind::Str(sig.name.into());
         }
     });
     let mut result = None;
@@ -2635,7 +2639,7 @@ impl Pass<'_> {
                 ("remove this `@dataclass`", "hapus `@dataclass` ini"),
             );
         }
-        let mut on: HashMap<&str, bool> = HashMap::from([("eq", true), ("repr", true)]);
+        let mut on: HashMap<&str, bool> = [("eq", true), ("repr", true)].into_iter().collect();
         const FLAGS: &[&str] = &["init", "repr", "eq", "order", "unsafe_hash", "frozen", "match_args", "kw_only", "slots", "weakref_slot"];
         for a in d.args() {
             let n = a.name.as_ref().map_or("", |n| &n.name);
@@ -2677,7 +2681,7 @@ impl Pass<'_> {
         // `case Token("num", n)`: fields that are no arguments by position have none here, those of any type do.
         let positions = c.fields.iter().any(|f| &*f.name.name == "__match_args__") || c.consts.iter().any(|k| &*k.0.name == "__match_args__");
         if !positions && all.iter().any(|f| f.named || !f.init || f.ty.is_none()) {
-            let names: Vec<_> = all.iter().filter(|f| f.init && !f.named).map(|f| Expr { kind: ExprKind::Str(f.name.name.clone()), span: at }).collect();
+            let names: Vec<_> = all.iter().filter(|f| f.init && !f.named).map(|f| Expr { kind: ExprKind::Str(f.name.name.into()), span: at }).collect();
             if !names.is_empty() {
                 c.consts.push((ident("__match_args__", at), None, Expr { kind: ExprKind::Tuple(names), span: at }));
             }
@@ -2735,7 +2739,7 @@ impl Pass<'_> {
             // The name of the class the object really has.
             let head = match c.generics.is_empty() {
                 true => FPart::Expr { expr: call(name("type", at), vec![name("self", at)], at), spec: None },
-                false => FPart::Lit(c.name.name.clone()),
+                false => FPart::Lit(c.name.name.into()),
             };
             let mut parts = vec![head];
             let mut text = "(".to_string();
@@ -2858,7 +2862,7 @@ impl Pass<'_> {
     fn own_post_init(&self, c: &ClassDef, base: Option<&Block>) -> Option<PostInit> {
         let f = c.methods.iter().find(|m| &*m.name.name == "__post_init__")?;
         fn returns(b: &Block) -> bool {
-            b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || scan::child_blocks(s).into_iter().any(returns))
+            b.iter().any(|s| matches!(s.kind, StmtKind::Return(_)) || scan::child_blocks(s).any(returns))
         }
         if returns(&f.body) {
             return Some(PostInit::Call);

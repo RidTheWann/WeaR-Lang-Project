@@ -11,6 +11,7 @@ wear-ir = { path = "../wear-ir" }
 wear-sema = { path = "../wear-sema" }
 wear-backend-c = { path = "../wear-backend-c" }
 wear-backend-js = { path = "../wear-backend-js" }
+wear-backend-native = { path = "../wear-backend-native" }
 
 [[bin]]
 name = "wear"

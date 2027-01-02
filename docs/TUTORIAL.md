@@ -3,7 +3,8 @@
 WeaR is a statically typed language that reads like Python, compiles to native programs, and also runs in the browser.
 Keywords can be English, Indonesian or a mix; more languages can be enabled per file.
 
-Every example on this page is run by `tools/test_docs.py` and compared with the "output" block below it.
+Follow a **Try in the playground** link and press **Run**. Compare the result with the example output, then edit the code.
+The browser saves each lesson separately. Use the local compiler for examples that need files or destructors.
 
 ## 1. First program
 
@@ -18,6 +19,8 @@ print(f"{name} has {len(name)} letters, pi is about {3.14159:.2f}")
 Hello, Ada!
 Ada has 3 letters, pi is about 3.14
 ```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-hello "First program")
 
 ## 2. Values, control flow, functions
 
@@ -43,6 +46,8 @@ print(total)
 3.5 3 2
 80
 ```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-fizzbuzz "FizzBuzz")
 
 Braces work too, so `if (x > 0) { ... }` is as good as an indented block.
 
@@ -74,6 +79,8 @@ print(s.pop(), s.pop(), s.pop())
 2 1 none
 ```
 
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-generics "Generic functions")
+
 ## 4. No null errors
 
 `T?` is a value or `none`. The compiler warns where you use one without a check; `wear run --strict` refuses the program.
@@ -96,6 +103,8 @@ Ada: 37 next year
 Bob: unknown
 0
 ```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-optionals "Optional values")
 
 One check is enough: `if`, `while`, `assert`, `and` and an early `return` count, also for fields such as `node.next`.
 A variable that starts with `None` becomes a `T?` by itself, and a list may hold objects of different subclasses.
@@ -126,6 +135,8 @@ Circle 12
 radius 2
 true
 ```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-shapes "Comparing shapes")
 
 ## 5. Structs, classes, enums
 
@@ -167,6 +178,8 @@ Fish ...
 Rex woof
 ```
 
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-types "Structs, classes and enums")
+
 Leave out a case in `match` and the compiler tells you which one.
 
 ## 6. Errors
@@ -188,6 +201,8 @@ for text in ["42", "-1", "abc"]:
 bad value: age cannot be negative
 bad value: invalid literal for int() with base 10: 'abc'
 ```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-errors "Handling errors")
 
 An index out of range or a missing key can be caught too, with `except IndexError` and `except KeyError`. When nobody catches it, the program stops with the file and line.
 
@@ -279,6 +294,8 @@ B Status.DONE ['open', 'done']
 </b>
 ```
 
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-python "Coming from Python")
+
 What is different:
 
 | In Python | In WeaR |
@@ -322,6 +339,8 @@ soup is ready
 all done: 30 minutes instead of 41
 the stew takes too long
 ```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-async "Async tasks")
 
 `async with`, `async for`, queues, locks, task groups and cancelling are there, too. If you forget the `await` in front of `cook(...)`,
 the compiler says so. `await asyncio.fetch(url)` asks a web server; on a page it does not block anything:
@@ -402,11 +421,16 @@ if __name__ == "__main__":
 2262
 ```
 
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-primes "Counting primes")
+
 `multiprocessing` has `Pool`, `Process`, `Queue` and `Pipe`. The processes share nothing: a task gets values and returns a value, and a global that it changes
 is not changed in the program. Give tasks that take milliseconds or more, not single additions. On Windows, in the browser and in Node the same program runs, on one core.
 `examples/v2/parallel.wr` measures how much faster several processes are.
 
 ## 12. Everywhere
+
+With the latest compiler, try `wear new app`, then `cd app`. Run `wear check`, `wear run` or `wear build` there.
+From the parent folder, `wear check app` checks the same `app/main.wr` and its imports.
 
 | Command | Result |
 |---|---|
@@ -417,6 +441,76 @@ is not changed in the program. Give tasks that take milliseconds or more, not si
 | `wear build app.wr --target wasm` | WebAssembly |
 | `wear new app` | a project of its own, which other programs can also use as a package |
 | `wear add owner/repo` | use a package from GitHub, another git address or a folder: [PACKAGES.md](PACKAGES.md) |
+| `wear test` | run the tests of the project |
 
 Games: `examples/v2/games/breakout.wr`. Web pages: `examples/v2/web/todo.wr`. Every function of the library: [LIBRARY.md](LIBRARY.md).
 Full rules: [language specification](spec/LANGUAGE.md).
+
+## 13. Pipes
+
+`x |> f` is `f(x)`, and `x |> f(2)` is `f(x, 2)`: the steps stand in the order in which the value passes through them. `_` puts the value in another place.
+
+```wear
+words = "the quick brown fox jumps over the lazy dog".split()
+
+words |> filter(w => len(w) > 3) |> map(w => w.title()) |> sorted |> ", ".join |> print
+
+def percent(part: float, whole: float) -> str:
+    return f"{100 * part / whole:.0f} %"
+
+words |> set |> len |> percent(len(words)) |> print
+9 |> percent(3, _) |> print
+```
+```output
+Brown, Jumps, Lazy, Over, Quick
+89 %
+33 %
+```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-pipes "Pipes")
+
+## 14. Tests
+
+Tests stand beside the code they are for. `wear run` and `wear build` leave them out of the program.
+
+```wear
+def slug(title: str) -> str:
+    return "-".join(title.lower().split())
+
+test "spaces become hyphens":
+    assert slug("Hello big World") == "hello-big-world"
+
+test "nothing stays nothing":
+    assert slug("  ") == ""
+
+print(slug("My first page"))
+```
+```output
+my-first-page
+```
+
+[Try in the playground](https://ridthewann.github.io/WeaR-Lang-Project/playground/?lesson=en-tests "Tests beside the code")
+
+`wear test` builds and runs the tests of all files below the current folder, each in a process of its own, on all cores at once:
+
+```
+✓ slug.wr  2 tests, 0.9 ms
+
+2 passed in 15 ms
+```
+
+If one fails, it shows what the program has printed, the condition, and the values that were compared. With `split(" ")` instead of `split()` in `slug`:
+
+```
+✗ slug.wr  2 tests, 0.4 ms
+  ✗ nothing stays nothing
+      my-first-page
+      panic: assertion failed: slug("  ") == ""
+        left:  '--'
+        at slug.wr:8
+
+1 passed, 1 failed in 12 ms
+```
+
+`wear test slug.wr spaces` runs the tests of a file whose names contain a word, `wear test --target native,js` runs them on both.
+Functions called `test_...` and classes of `unittest` are found, too, also in other folders such as `tests`.

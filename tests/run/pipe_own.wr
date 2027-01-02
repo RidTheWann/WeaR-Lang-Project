@@ -1,0 +1,7 @@
+# `filter`, `map` and `dropwhile` of other files of the program
+from lib_pipes.texts import filter
+from lib_pipes.stars import *
+import "lib_pipes/more.wr"
+print("a-b" |> filter("-"), 3 |> map(4), 9 |> dropwhile(2))
+# `first` is `takewhile` of the library
+print([1, 2, 5, 1] |> first(x => x < 3) |> list)

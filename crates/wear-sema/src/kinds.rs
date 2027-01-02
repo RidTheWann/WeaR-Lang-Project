@@ -16,14 +16,14 @@
 use crate::decorate::{blocks_mut, call, exprs_mut, ident, name, named_type, rewrite_expr, stmt};
 use crate::scan::{self, Name};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
 /// The module has something of its own with this name.
 pub fn defines(body: &Block, n: &str) -> bool {
-    let mut times: HashMap<Name, usize> = HashMap::new();
+    let mut times: HashMap<Name, usize> = HashMap::default();
     count(body, &mut times);
     times.contains_key(n) || declares(body, n)
 }
@@ -32,14 +32,14 @@ fn declares(b: &Block, n: &str) -> bool {
     b.iter().any(|s| match &s.kind {
         StmtKind::Func(f) => &*f.name.name == n || declares(&f.body, n),
         StmtKind::Class(c) => &*c.name.name == n || c.methods.iter().any(|m| declares(&m.body, n)),
-        _ => scan::child_blocks(s).into_iter().any(|b| declares(b, n)),
+        _ => scan::child_blocks(s).any(|b| declares(b, n)),
     })
 }
 
 pub fn module(body: &mut Block) {
-    let mut times: HashMap<Name, usize> = HashMap::new();
+    let mut times: HashMap<Name, usize> = HashMap::default();
     count(body, &mut times);
-    let mut consts: HashMap<Name, Vec<Expr>> = HashMap::new();
+    let mut consts: HashMap<Name, Vec<Expr>> = HashMap::default();
     for s in body.iter() {
         let StmtKind::Assign { targets, value } = &s.kind else { continue };
         let ([Expr { kind: ExprKind::Name(n), .. }], ExprKind::Tuple(parts)) = (&targets[..], &value.kind) else { continue };
@@ -47,7 +47,7 @@ pub fn module(body: &mut Block) {
             consts.insert(n.clone(), parts.clone());
         }
     }
-    let mut vars: HashSet<Name> = HashSet::new();
+    let mut vars: HashSet<Name> = HashSet::default();
     for s in body.iter() {
         if let StmtKind::Assign { targets, value } = &s.kind {
             // `Problem = ValueError` is another name for the class.
@@ -58,7 +58,7 @@ pub fn module(body: &mut Block) {
             }
         }
     }
-    let mut classes = HashMap::new();
+    let mut classes = HashMap::default();
     for s in body.iter() {
         if let StmtKind::Class(c) = &s.kind {
             classes.insert(c.name.name.clone(), c.fields.iter().map(|f| f.name.name.clone()).chain(c.consts.iter().map(|c| c.0.name.clone())).collect());
@@ -106,7 +106,7 @@ fn count(b: &Block, out: &mut HashMap<Name, usize>) {
             StmtKind::Class(c) => c.methods.iter().for_each(|m| count(&m.body, out)),
             _ => {}
         }
-        scan::child_blocks(s).into_iter().for_each(|b| count(b, out));
+        scan::child_blocks(s).for_each(|b| count(b, out));
     }
 }
 

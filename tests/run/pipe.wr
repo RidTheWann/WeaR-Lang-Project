@@ -1,0 +1,77 @@
+# `x |> f(a)` is `f(x, a)`
+from functools import reduce
+import functools
+import itertools
+import math
+import asyncio
+
+def add(a: int, b: int) -> int: return a + b
+def half(a: float, by: float = 2.0) -> float: return a / by
+
+data = [5, 3, 8, 1, 9, 2]
+
+# A line can start with it
+squares = data
+    |> filter(x => x > 2)
+    |> map(x => x * x)
+    |> sorted(reverse=true)
+print(squares)
+
+# A name, a name with a dot, a class, a method
+class Scale:
+    by: int
+    def apply(self, x: int) -> int: return x * self.by
+
+twice = Scale(2)
+print(data |> sum, data |> len |> str |> repr, 3 |> twice.apply, 2.0 |> math.sqrt |> round(3))
+print((4 |> Scale).by, "7" |> int |> float)
+
+# More arguments, and `_` for another place
+print(3 |> add(4), 10.0 |> half, 10.0 |> half(4.0), 10.0 |> half(by=5.0))
+print(10.0 |> half(1.0, _), 10.0 |> half(1.0, by=_), (1, 2) |> add(*_))
+
+# `_` in front: methods, elements
+print("  a, b ,c " |> _.strip().split(",") |> map(s => s.strip()) |> list)
+print(data |> _[1:4] |> sorted |> _[0])
+
+# `map`, `filter`, `reduce` and their relatives take the values last
+print(data |> reduce((a, b) => a + b), data |> functools.reduce((a, b) => a * b, 2))
+print(data |> itertools.takewhile(x => x != 1) |> list, data |> itertools.dropwhile(x => x != 1) |> list)
+
+# Functions in parentheses, lambdas
+def adder(n: int) -> fn(int) -> int: return x => x + n
+print(5 |> (adder(3)), 5 |> (v => v * v), 5 |> lambda v: v - 1)
+table = {"up": adder(1), "down": adder(-1)}
+print(5 |> table["up"], 5 |> table["down"])
+
+# It binds less than all other operators, but more than `if` ... `else`
+print(1 + 2 |> add(4) , 2 > 1 |> str |> len, none ?? 4 |> add(1))
+n = 7
+print(n |> add(1) if n > 3 else 0)
+print([x |> add(1) for x in data if (x |> add(0)) > 2])
+
+# A statement over several lines
+"one two three two one two".split()
+    |> set
+    |> len
+    |> print
+
+# One that the program defines itself takes its values in the usual order
+def own():
+    def starmap(xs: list[int], n: int) -> int: return len(xs) * n
+    print(data |> starmap(10))
+own()
+
+# The left side comes first
+def say(x: int) -> int:
+    print("say", x)
+    return x
+say(1) |> add(say(2)) |> print
+
+async def later(x: int, by: int = 1) -> int: return x + by
+async def main():
+    print(1 |> await later |> await later(10))
+asyncio.run(main())
+
+# `|` and `>` with a space in between are what they were
+print(6 | 1, 6 |1, 5 | 2 > 4)

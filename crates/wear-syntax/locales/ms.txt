@@ -46,6 +46,7 @@ export = eksport
 extend = perluas
 type = jenis
 weak = lemah
+test = uji
 
 [library]
 print = cetak papar

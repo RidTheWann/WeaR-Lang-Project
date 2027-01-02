@@ -64,7 +64,7 @@ impl<'a> Checker<'a> {
     pub(super) fn is_bound(&mut self, ty: Ty) -> bool {
         let mut at = Some(self.concrete(ty));
         while let Some(t) = at {
-            if matches!(self.t.get(t), TyK::Nom(d, _) if self.is_std_mod(self.d.ty(d).module) && BOUND.contains(&&*self.d.ty(d).name)) {
+            if matches!(self.t.kind_ref(t), &TyK::Nom(d, _) if self.is_std_mod(self.d.ty(d).module) && BOUND.contains(&&*self.d.ty(d).name)) {
                 return true;
             }
             at = self.base_type(t);

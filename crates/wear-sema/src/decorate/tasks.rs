@@ -73,7 +73,7 @@ impl Pass<'_> {
     fn names_in_dict(&mut self, args: &mut Vec<Arg>, f: usize, given: Option<usize>, names: usize) {
         let dict = args[names].value.clone();
         let named = |(k, v): &(Option<Expr>, Expr)| match k {
-            Some(Expr { kind: ExprKind::Str(n), span }) => Some(Arg { name: Some(ident(n.clone(), *span)), value: v.clone() }),
+            Some(Expr { kind: ExprKind::Str(n), span }) => Some(Arg { name: Some(ident(&**n, *span)), value: v.clone() }),
             _ => None,
         };
         let entries: Option<Vec<Arg>> = match &dict.kind {

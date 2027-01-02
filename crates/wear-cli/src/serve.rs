@@ -10,6 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use wear_sema::Tests;
 
 struct Server {
     file: PathBuf,
@@ -22,7 +23,7 @@ struct Server {
 const STAMP: &str = "/__wear/stamp";
 
 pub fn serve(opts: &Opts) -> Result<i32, i32> {
-    let file = run::main_file(opts)?;
+    let file = crate::project::main_file(opts, "serve")?;
     front::read_source(&file).map_err(|message| {
         ui::error(&message);
         front::EXIT_COMPILE_ERROR
@@ -211,10 +212,9 @@ fn page(server: &Server) -> String {
     let opts = &server.opts;
     let before = stamp(std::slice::from_ref(&server.file));
     let built = front::read_source(&server.file).map_err(|message| (message, vec![])).and_then(|text| {
-        front::note_language(&text);
         let kind = build::Kind::Web;
         let dialect = opts.dialect.as_deref();
-        let unit = front::analyse(&server.file, text, kind.sema_target(opts), dialect, Default::default());
+        let unit = front::analyse(&server.file, text, kind.sema_target(opts), dialect, Default::default(), Tests::LeaveOut);
         ui::err(&front::render_all(&unit.map, &unit.diags, ui::stderr_color()));
         if unit.program.is_none() {
             return Err((front::render_all(&unit.map, &unit.diags, false), unit.inputs));

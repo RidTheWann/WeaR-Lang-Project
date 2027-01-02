@@ -17,7 +17,7 @@ use crate::decorate::{attr, call, ident, method, name, param, stmt};
 use crate::decls::has_mark;
 use crate::modules::Loaded;
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -42,7 +42,7 @@ struct Uses {
 }
 
 pub fn run(l: &mut Loaded) {
-    let mut uses: HashMap<Name, Uses> = HashMap::new();
+    let mut uses: HashMap<Name, Uses> = HashMap::default();
     let classes = || l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body).filter_map(|s| if let StmtKind::Class(c) = &s.kind { Some(c) } else { None });
     for m in classes().flat_map(|c| c.methods.iter().map(move |m| (c, m))) {
         if has_mark(m.1, "property") && m.1.decorators.iter().all(|d| !matches!(&*d.path(), "static")) {
@@ -100,31 +100,29 @@ struct Plan {
 }
 
 fn plan(attrs: &ClassAttrs, n: &Name, u: &Uses) -> Option<Plan> {
-    let below = |a: &Name, b: &Name| a != b && attrs.inherits(a, b);
-    let related = |a: &Name, b: &Name| below(a, b) || below(b, a);
     let own = |c: &Name| u.properties.contains_key(c);
+    // One of the classes above `c`.
+    let above = |c: &Name, is: &dyn Fn(&Name) -> bool| attrs.above(*c)[1..].iter().any(is);
     // `self.size = 3` below the property calls its setter.
-    let plain = |c: &&Name| !own(c) && !u.properties.keys().any(|p| below(c, p)) && !u.fields.iter().any(|f| below(c, f));
-    let mut fields: HashSet<Name> = u.fields.iter().filter(|c| !own(c)).cloned().collect();
-    fields.extend(u.assigned.iter().filter(plain).cloned());
+    let plain = |c: &&Name| !own(c) && !above(c, &|a| own(a) || u.fields.contains(a));
+    let mut fields: HashSet<Name> = u.fields.iter().filter(|c| !own(c)).copied().collect();
+    fields.extend(u.assigned.iter().filter(plain));
     // Of the classes that only assign it the topmost has the field.
-    let top = |c: &Name| u.fields.contains(c) || !fields.iter().any(|f| below(c, f));
-    let fields: HashSet<Name> = fields.iter().filter(|c| top(c)).cloned().collect();
+    let top = |c: &&Name| u.fields.contains(*c) || !above(c, &|a| fields.contains(a));
+    let fields: HashSet<Name> = fields.iter().filter(top).copied().collect();
     // Everything that has to do with one of the conflicts.
-    let mut family: HashSet<Name> = fields.iter().filter(|c| u.properties.keys().any(|p| related(c, p))).cloned().collect();
-    loop {
-        let more: Vec<Name> = fields.iter().chain(u.properties.keys()).filter(|c| !family.contains(*c) && family.iter().any(|f| related(c, f))).cloned().collect();
-        if more.is_empty() {
-            break;
-        }
-        family.extend(more);
+    let mut todo: Vec<Name> = fields.iter().filter(|c| attrs.related(**c)[1..].iter().any(own)).copied().collect();
+    let mut family: HashSet<Name> = todo.iter().copied().collect();
+    while let Some(c) = todo.pop() {
+        let more = attrs.related(c).into_iter().filter(|c| (fields.contains(c) || own(c)) && family.insert(*c));
+        todo.extend(more);
     }
     if family.is_empty() || family.iter().any(|c| attrs.is_set_through(c, n)) {
         return None;
     }
-    let turned: HashSet<Name> = family.iter().filter(|c| fields.contains(*c)).cloned().collect();
+    let turned: HashSet<Name> = family.iter().filter(|c| fields.contains(*c)).copied().collect();
     let can_set = |c: &Name| turned.contains(c) || u.properties.get(c) == Some(&true);
-    let read_only = family.iter().filter(|c| !can_set(c) && family.iter().any(|a| below(c, a) && can_set(a))).cloned().collect();
+    let read_only = family.iter().filter(|c| !can_set(c) && above(c, &|a| family.contains(a) && can_set(a))).copied().collect();
     Some(Plan { turned, read_only })
 }
 

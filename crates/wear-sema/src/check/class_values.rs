@@ -40,7 +40,7 @@ impl<'a> Checker<'a> {
             all.sort();
             return all;
         }
-        let TyK::Func(_, made) = self.t.get(ty) else { return vec![] };
+        let &TyK::Func(_, made) = self.t.kind_ref(ty) else { return vec![] };
         let made = self.concrete(made);
         if !self.is_class(made) {
             return vec![];
@@ -78,7 +78,7 @@ impl<'a> Checker<'a> {
                         _ => None,
                     });
                 }
-                scan::child_blocks(s).into_iter().for_each(|b| calls(b, x, out));
+                scan::child_blocks(s).for_each(|b| calls(b, x, out));
             }
         }
         let ExprKind::Name(n) = &x.kind else { return false };

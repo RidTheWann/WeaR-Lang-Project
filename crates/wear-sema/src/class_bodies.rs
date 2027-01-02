@@ -14,7 +14,7 @@
 use crate::class_attrs::is_class_var;
 use crate::decorate::{attr, ident, stmt};
 use crate::scan::{self, each_child, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
@@ -69,7 +69,7 @@ fn as_method(f: &FieldDef) -> Option<FuncDef> {
         generics: vec![],
         params,
         ret: None,
-        body,
+        body: body.into(),
         export: false,
         decorators: vec![],
         cls: None,
@@ -87,7 +87,7 @@ pub fn once(b: &mut Block) {
         return;
     }
     let known = Known::collect(b);
-    let mut enums: HashSet<Name> = HashSet::new();
+    let mut enums: HashSet<Name> = HashSet::default();
     // Names that the program defines further down: `right = Right()` above `class Right` cannot be made yet.
     let mut below: Vec<Name> = b.iter().rev().filter_map(defined).collect();
     // Classes with such a value: their objects cannot be made yet either.
@@ -185,7 +185,7 @@ struct Known {
 impl Known {
     fn collect(b: &Block) -> Self {
         let mut k = Known::default();
-        let mut counts = HashMap::new();
+        let mut counts = HashMap::default();
         k.block(b, false, true, &mut counts);
         let mut globals = vec![];
         scan::declared_globals(b, &mut globals);
@@ -227,7 +227,7 @@ impl Known {
                 }
             }
             let in_loop = in_loop || matches!(s.kind, StmtKind::For { .. } | StmtKind::While { .. });
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b, in_loop, outside, counts));
+            scan::child_blocks(s).for_each(|b| self.block(b, in_loop, outside, counts));
         }
     }
 

@@ -6,7 +6,8 @@ use crate::decls::Decls;
 use crate::modules::ModId;
 use crate::scan::{each_child, Name};
 use crate::ty::DeclId;
-use std::collections::HashSet;
+use std::borrow::Cow;
+use wear_syntax::map::HashSet;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
@@ -20,7 +21,7 @@ struct Default<'a> {
 
 /// Reports such defaults and returns where they are.
 pub fn endless(d: &Decls, diags: &mut Vec<Diag>) -> HashSet<Span> {
-    let mut found = HashSet::new();
+    let mut found = HashSet::default();
     for i in 0..d.types.len() {
         for x in defaults(d, DeclId(i as u32)) {
             if found.contains(&x.value.span) {
@@ -96,7 +97,7 @@ fn makes<'e>(d: &Decls, m: ModId, e: &'e Expr) -> Option<(DeclId, &'e [Arg])> {
     let entry = match &name.kind {
         ExprKind::Name(n) => d.lookup(m, n)?,
         ExprKind::Attr { obj, name, optional: false } => match &obj.kind {
-            ExprKind::Name(n) => d.lookup(m, n)?.member(d, &name.name)?,
+            ExprKind::Name(n) => Cow::Owned(d.lookup(m, n)?.member(d, &name.name)?),
             _ => return None,
         },
         _ => return None,

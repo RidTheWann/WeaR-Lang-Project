@@ -7,8 +7,9 @@
 * `fail/*.wr` — must be rejected. A comment `# error: some text` on a line means that an error containing that text (English message) is reported for that line; `# warning: some text` stands for a warning. A file that begins with `# strict` is compiled with `--strict`.
 * `v1/*` — WeaR 1.x programs that must keep working, same layout as `run`.
 
-`cargo test -p wear-cli` or `wear selftest tests` runs everything on every target that the machine supports: `native`, `native-debug` (ASan/UBSan
-and the leak report when available), `js`, `wasm`.
+`cargo test -p wear-cli` or `wear selftest tests` runs everything on every target that the machine supports: `kilat` (the
+built-in code generator, on Linux and Windows with x86-64), `kilat-windows` (on Linux: its programs for Windows, run with Wine), `native` (C compiler, optimised), `native-debug` (ASan/UBSan and the leak report when available),
+`js`, `wasm`.
 
 ## Splitting the suite across runners
 

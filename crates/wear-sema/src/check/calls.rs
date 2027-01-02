@@ -7,6 +7,7 @@ use super::order::Acts;
 use super::spread::{inert, Piece, Shape};
 use super::expected::Raised;
 use super::*;
+use std::borrow::Cow;
 use wear_ir::dump::BUILTINS as INTRINSICS;
 use wear_ir::{BinOp, Builtin, IntKind};
 use wear_syntax::ast::{Expr, ExprKind, Ident, TypeExpr, TypeExprKind};
@@ -29,6 +30,16 @@ pub enum Av<'a> {
 pub struct CallArg<'a> {
     pub name: Option<&'a Ident>,
     pub value: Av<'a>,
+}
+
+/// The argument for every parameter, if there is nothing to find out: the call names no parameter, and neither side has
+/// a `*` or `**`.
+fn in_order(params: &[ast::Param], args: &[CallArg]) -> Option<Vec<Option<usize>>> {
+    let (given, others) = params.split_at_checked(args.len())?;
+    let simple = given.iter().chain(others).all(|p| !p.star && !p.named && !p.rest)
+        && args.iter().all(|a| a.name.is_none() && !matches!(a.value, Av::Rest(..)))
+        && others.iter().all(|p| p.default.is_some());
+    simple.then(|| (0..params.len()).map(|i| (i < args.len()).then_some(i)).collect())
 }
 
 /// For the values of `*args` and `**options` when a call gives none.
@@ -80,7 +91,10 @@ pub fn show_te(t: &TypeExpr) -> String {
     let all = |ts: &[TypeExpr]| ts.iter().map(show_te).collect::<Vec<_>>().join(", ");
     match &t.kind {
         TypeExprKind::Name { path, args } => {
-            let name = path.iter().map(|p| &*p.name).collect::<Vec<_>>().join(".");
+            let name = match &path[..] {
+                [one] => one.name.to_string(),
+                _ => path.iter().map(|p| &*p.name).collect::<Vec<_>>().join("."),
+            };
             match &*name {
                 "__Tuple" => format!("tuple[{}, ...]", all(args)),
                 _ if args.is_empty() => name,
@@ -96,6 +110,9 @@ pub fn show_te(t: &TypeExpr) -> String {
         TypeExprKind::Weak(t) => format!("weak {}", show_te(t)),
     }
 }
+
+/// Makes the text that shows the parameters of a function. Only messages need it.
+type Sig<'s, 'a> = &'s dyn Fn(&Checker<'a>) -> String;
 
 /// An expression without a value that does nothing.
 pub fn nothing(span: Span) -> TExpr {
@@ -130,7 +147,7 @@ impl<'a> Checker<'a> {
         if let ExprKind::Name(n) = &callee.kind {
             let is_test = match self.resolve(n) {
                 Res::Entry(en) => matches!(en.builtin, Some(Bi::IsInstance | Bi::HasAttr)) && args.len() == 2 || matches!(en.builtin, Some(Bi::Callable | Bi::IsData)) && args.len() == 1,
-                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__unpacks_data" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence" | "__may_be_data" | "__takes_none" | "__adds_zero" | "__some_have"),
+                Res::None => self.cxr().env.is_std && matches!(&**n, "__is_js_host" | "__is_js" | "__is_tested" | "__has_method" | "__is_object" | "__is_shared" | "__is_fixed" | "__is_flat" | "__is_parts" | "__is_sendable" | "__holds_any" | "__unpacks_data" | "__is_bound" | "__only_stops" | "__is_class" | "__is_whole" | "__is_function" | "__has_names" | "__has_any" | "__takes_int" | "__can_hash" | "__is_lazy" | "__is_sequence" | "__may_be_data" | "__takes_none" | "__adds_zero" | "__some_have"),
                 _ => false,
             };
             if is_test {
@@ -158,7 +175,7 @@ impl<'a> Checker<'a> {
             let args = args.iter().map(|a| CallArg { name: a.name.as_ref(), value: Av::E(&a.value) }).collect();
             self.call_args(e.span, callee, args, want)
         };
-        if self.t.get(r.ty) == TyK::Never {
+        if *self.t.kind_ref(r.ty) == TyK::Never {
             self.flow().dead = true;
         }
         r
@@ -203,7 +220,7 @@ impl<'a> Checker<'a> {
     /// `sorted(xs, key=key)` where `key` is a value of any kind: the library looks for the none of an optional type.
     fn key_or_none(&mut self, x: TExpr) -> TExpr {
         let span = x.span;
-        let inner = if let TyK::Optional(t) = self.t.get(x.ty) { Some(t) } else { None };
+        let inner = if let &TyK::Optional(t) = self.t.kind_ref(x.ty) { Some(t) } else { None };
         if !self.is_json(inner.unwrap_or(x.ty)) {
             return x;
         }
@@ -278,7 +295,7 @@ impl<'a> Checker<'a> {
                         return self.call_value(f, n, args, span);
                     }
                     // A variable and a function may share a name.
-                    match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()) {
+                    match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()).map(Cow::into_owned) {
                         Some(en) => self.call_entry(&en, n, &[], args, want, span, callee.span),
                         None => {
                             let f = self.read_var(v, callee.span, false);
@@ -286,7 +303,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                Res::Later(_) => match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()) {
+                Res::Later(_) => match self.d.lookup(self.cxr().env.module, n).filter(|e| e.is_callable()).map(Cow::into_owned) {
                     Some(en) => self.call_entry(&en, n, &[], args, want, span, callee.span),
                     None => {
                         self.check_only(&args);
@@ -378,7 +395,7 @@ impl<'a> Checker<'a> {
                         if let Some(a) = en.alias {
                             let (te, module) = (self.d.aliases[a.ix()].ty, self.d.aliases[a.ix()].module);
                             let t = self.lower_type_in(te, module, &[]);
-                            if let TyK::Nom(d, _) = self.t.get(t) {
+                            if let &TyK::Nom(d, _) = self.t.kind_ref(t) {
                                 return self.type_call(callee, d, name, args, want, span);
                             }
                         }
@@ -423,7 +440,7 @@ impl<'a> Checker<'a> {
                 let entry = match &obj.kind {
                     ExprKind::Name(n) => match self.resolve(n) {
                         Res::Entry(en) if en.var.is_none() => Some(en),
-                        Res::Fn(f) => Some(Entry { funcs: vec![f], ..Entry::default() }),
+                        Res::Fn(f) => Some(Entry { funcs: Funcs::One(f), ..Entry::default() }),
                         _ => None,
                     },
                     _ => self.static_entry(obj),
@@ -616,7 +633,7 @@ impl<'a> Checker<'a> {
     pub fn is_callable(&mut self, ty: Ty) -> bool {
         match self.t.get(ty) {
             TyK::Func(..) => true,
-            TyK::Optional(t) => matches!(self.t.get(t), TyK::Func(..)),
+            TyK::Optional(t) => matches!(self.t.kind_ref(t), TyK::Func(..)),
             TyK::Nom(..) => self.find_method(ty, "__call__", None).is_some() || self.each_below_has(ty, "__call__"),
             TyK::Var(_) => self.t.open_var(ty).is_some(),
             _ => false,
@@ -682,7 +699,7 @@ impl<'a> Checker<'a> {
                 // `UserId(7)` where `UserId = int`
                 _ if super::exprs::is_basic_type(&self.t.show(ty)) => {
                     let n = self.t.show(ty);
-                    let en = self.d.lookup(crate::modules::PRELUDE, &n).unwrap_or_default();
+                    let en = self.d.lookup(crate::modules::PRELUDE, &n).unwrap_or_default().into_owned();
                     self.call_entry(&en, &n, &[], args, want, span, at)
                 }
                 TyK::List(_) | TyK::Dict(..) | TyK::Set(_) => {
@@ -692,7 +709,7 @@ impl<'a> Checker<'a> {
                         TyK::Set(_) => "set",
                         _ => "dict",
                     };
-                    let en = self.d.lookup(crate::modules::PRELUDE, n).unwrap_or_default();
+                    let en = self.d.lookup(crate::modules::PRELUDE, n).unwrap_or_default().into_owned();
                     let x = self.call_entry(&en, n, &[], args, Some(ty), span, at);
                     self.coerce(x, ty, &Why::Value)
                 }
@@ -919,7 +936,7 @@ impl<'a> Checker<'a> {
         setup: &mut TBlock,
         defaults: bool,
         span: Span,
-        sig: &str,
+        sig: Sig<'_, 'a>,
         def: Option<Span>,
     ) -> Option<Vec<Option<usize>>> {
         // `def f(*args, **options)` inside a function: the parser may have dropped the second one.
@@ -947,7 +964,7 @@ impl<'a> Checker<'a> {
     fn pack_named(&mut self, params: &'a [ast::Param], m: ModId, env: &[(Name, Ty)], args: &mut Vec<CallArg<'a>>, span: Span) {
         let Some(last) = params.last().filter(|p| &*p.name.name == "__named") else { return };
         let Some(ty) = last.ty.as_ref().map(|t| self.lower_type_in(t, m, env)) else { return };
-        let TyK::Dict(_, item) = self.t.get(ty) else { return };
+        let &TyK::Dict(_, item) = self.t.kind_ref(ty) else { return };
         let fixed = |a: &CallArg| a.name.is_none_or(|n| params.iter().any(|p| p.name.name == n.name));
         let (known, extra): (Vec<_>, Vec<_>) = std::mem::take(args).into_iter().partition(fixed);
         *args = known;
@@ -956,7 +973,7 @@ impl<'a> Checker<'a> {
             let Some(n) = a.name else { continue };
             let x = self.av(&a.value, Some(item));
             let x = self.coerce(x, item, &Why::Value);
-            items.push((TExpr::new(TK::Str(n.name.clone()), STR, n.span), x));
+            items.push((TExpr::new(TK::Str(n.name.into()), STR, n.span), x));
         }
         if !items.is_empty() {
             args.push(CallArg { name: Some(&last.name), value: Av::T(TExpr::new(TK::DictLit(items), ty, span)) });
@@ -1015,7 +1032,7 @@ impl<'a> Checker<'a> {
         for a in &extra {
             let Some(n) = a.name else { continue };
             let x = self.av(&a.value, Some(item));
-            let x = self.coerce(x, item, &Why::Arg { func: param.name.name.to_string(), param: n.name.clone() });
+            let x = self.coerce(x, item, &Why::Arg { func: param.name.name, param: n.name });
             items.push((str_lit(&n.name, n.span), x));
         }
         Some(TExpr::new(TK::DictLit(items), ty, span))
@@ -1038,11 +1055,12 @@ impl<'a> Checker<'a> {
         args: &[CallArg<'a>],
         given: usize,
         span: Span,
-        sig: &str,
+        sig: Sig<'_, 'a>,
         def: Option<Span>,
     ) -> Option<Vec<Option<usize>>> {
         let mut slots: Vec<Option<usize>> = vec![None; params.len()];
-        let finish = |d: Diag| {
+        let finish = |s: &Self, d: Diag| {
+            let sig = sig(s);
             let d = d.help(format!("the signature is `{sig}`"), format!("bentuknya adalah `{sig}`"));
             match def {
                 Some(at) => d.note(at, "defined here", "didefinisikan di sini"),
@@ -1061,7 +1079,7 @@ impl<'a> Checker<'a> {
                 (false, _) => (format!("{need} to {n} arguments"), format!("menerima {need} sampai {n} argumen")),
             };
             let at = args.iter().filter(|a| a.name.is_none()).nth(n).map_or(span, |a| a.span());
-            let d = finish(Diag::error(
+            let d = finish(self, Diag::error(
                 at,
                 format!("`{name}` takes {en}, found {given}"),
                 format!("`{name}` {id}, ditemukan {given}"),
@@ -1082,11 +1100,12 @@ impl<'a> Checker<'a> {
                 Some(p) if slots[p].is_none() => slots[p] = Some(i),
                 Some(_) => {
                     ok = false;
-                    self.diag(finish(Diag::error(
+                    let d = Diag::error(
                         n.span,
                         format!("argument `{}` of `{name}` is given twice", n.name),
                         format!("argumen `{}` dari `{name}` diberikan dua kali", n.name),
-                    )));
+                    );
+                    self.diag(finish(self, d));
                 }
                 None => {
                     ok = false;
@@ -1095,7 +1114,7 @@ impl<'a> Checker<'a> {
                         format!("`{name}` has no parameter `{}`", n.name),
                         format!("`{name}` tidak punya parameter `{}`", n.name),
                     );
-                    d = finish(d);
+                    d = finish(self, d);
                     if let Some(b) = scan::best_match(&n.name, params.iter().map(|p| &*p.name)) {
                         d = d.help(format!("did you mean `{b}`?"), format!("maksud Anda `{b}`?"));
                     }
@@ -1117,7 +1136,7 @@ impl<'a> Checker<'a> {
                 (format!("`{name}` is missing the arguments {list}"), format!("`{name}` kekurangan argumen {list}"))
             };
             let text = self.missing_text(name, missing.iter().map(|m| m.trim_matches('`')).collect());
-            self.wrong_call(text, finish(Diag::error(span, en, id)), span);
+            self.wrong_call(text, finish(self, Diag::error(span, en, id)), span);
             return None;
         }
         Some(slots)
@@ -1125,11 +1144,13 @@ impl<'a> Checker<'a> {
 
     /// Puts evaluated arguments into parameter order. `order` lists them as they are evaluated.
     fn arrange(&mut self, order: Vec<(usize, TExpr)>, count: usize) -> (TBlock, Vec<TExpr>) {
-        let sorted = order.windows(2).all(|w| w[0].0 < w[1].0);
+        if order.windows(2).all(|w| w[0].0 < w[1].0) {
+            return (vec![], order.into_iter().map(|a| a.1).collect());
+        }
         let mut setup = vec![];
         let mut out: Vec<Option<TExpr>> = (0..count).map(|_| None).collect();
         for (p, x) in order {
-            let x = if sorted || x.is_literal() || matches!(x.kind, TK::Lambda(_) | TK::Func(_)) {
+            let x = if x.is_literal() || matches!(x.kind, TK::Lambda(_) | TK::Func(_)) {
                 x
             } else {
                 let (st, r) = self.temp("arg", x);
@@ -1144,7 +1165,7 @@ impl<'a> Checker<'a> {
     /// Uses the expected result type to fix type parameters.
     pub fn hint(&mut self, r: Ty, want: Ty) {
         let mut w = want;
-        if let (TyK::Optional(inner), false) = (self.t.get(want), matches!(self.t.get(r), TyK::Optional(_))) {
+        if let (TyK::Optional(inner), false) = (self.t.get(want), matches!(self.t.kind_ref(r), TyK::Optional(_))) {
             w = inner;
         }
         if let (Some(r), Some(w)) = (self.coro_result(r), self.coro_result(w)) {
@@ -1202,19 +1223,14 @@ impl<'a> Checker<'a> {
         let params: &'a [ast::Param] = &def.params[usize::from(has_self)..];
         let nested = decl.nested.as_ref().map(|n| n.generics.clone()).unwrap_or_default();
         let is_std = decl.is_std;
-        let name = match (&*def.name.name, owner) {
-            ("__init__", Some(o)) => match self.t.get(o) {
-                TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
-                _ => def.name.name.to_string(),
-            },
+        let name = match (&*def.name.name, owner.map(|o| self.t.kind_ref(o))) {
+            ("__init__", Some(TyK::Nom(d, _))) => self.d.ty(*d).name,
             // An object in the place of the function `add`, see `callables.rs`.
-            ("__call__", Some(o)) => match self.t.get(o) {
-                TyK::Nom(d, _) if self.d.ty(d).name.contains(crate::rebind::MARK) => {
-                    self.d.ty(d).name.split(crate::rebind::MARK).next().unwrap_or_default().to_string()
-                }
-                _ => "__call__".into(),
+            ("__call__", Some(TyK::Nom(d, _))) => match self.d.ty(*d).name.split_once(crate::rebind::MARK) {
+                Some((name, _)) => name.into(),
+                None => def.name.name,
             },
-            (n, _) => n.to_string(),
+            _ => def.name.name,
         };
         let mut env = match owner {
             Some(o) => self.owner_generics(f, o),
@@ -1236,7 +1252,6 @@ impl<'a> Checker<'a> {
         }
         let mut full = nested;
         full.extend(env.iter().cloned());
-        let sig = self.signature(f);
         let mut first = vec![];
         if is_std {
             self.pack_named(params, module, &full, &mut args, span);
@@ -1250,7 +1265,10 @@ impl<'a> Checker<'a> {
         }
         let at = (!is_std).then_some(def.name.span);
         self.cx().called = Some(f);
-        let slots = self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &sig, at);
+        let slots = match in_order(params, &args) {
+            Some(slots) => Some(slots),
+            None => self.match_args(&name, &Shape::of(params), &mut args, &mut first, true, span, &|s| s.signature(f), at),
+        };
         self.cx().called = None;
         let slots = slots?;
         let mut types: Vec<Option<Ty>> = vec![];
@@ -1258,7 +1276,7 @@ impl<'a> Checker<'a> {
             types.push(match (&p.ty, owner) {
                 // `*args`, `**options`: the call decides.
                 _ if any_values(p) => None,
-                (Some(te), _) => Some(self.lower_type_in(te, module, &full)),
+                (Some(te), _) => Some(self.written_type(te, module, &full)),
                 (None, Some(o)) => self.inherited_param(f, o, i),
                 (None, None) => None,
             });
@@ -1340,7 +1358,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             };
-            let why = Why::Arg { func: name.clone(), param: params[p].name.name.clone() };
+            let why = Why::Arg { func: name, param: params[p].name.name };
             let x = self.named_value(&a.value, x, types[p]);
             let x = if is_std && types[p].is_none() && &*params[p].name.name == "key" && params[p].default.is_some() { self.key_or_none(x) } else { x };
             let x = match &params[p].default {
@@ -1356,7 +1374,7 @@ impl<'a> Checker<'a> {
                 Some(t) => {
                     let x = match self.t.get(t) {
                         TyK::Dict(..) if module == crate::modules::PRELUDE => {
-                            let x = self.as_dict(x, name == "update");
+                            let x = self.as_dict(x, &*name == "update");
                             if matches!(&*name, "update" | "__or__") { self.wider_values(x, t) } else { x }
                         }
                         // An element (`rows.append("ab")`) stays what it is.
@@ -1373,7 +1391,7 @@ impl<'a> Checker<'a> {
                     let x = self.require_value(x);
                     let x = if is_std && NEED_VALUE.contains(&&*name) && !may_be_none(&name, p, &params[p].name.name) { self.needed(x, Use::of_function(&name)) } else { x };
                     let x = if is_std && self.only_walks(module, &name) { self.steps_of(x) } else { x };
-                    if self.t.get(x.ty) == TyK::Never {
+                    if *self.t.kind_ref(x.ty) == TyK::Never {
                         self.err(x.span, "this expression never gives a value", "ekspresi ini tidak pernah menghasilkan nilai");
                         TExpr::error(x.span)
                     } else {
@@ -1392,7 +1410,7 @@ impl<'a> Checker<'a> {
         }
         for (p, param) in params.iter().enumerate() {
             let (None, Some(default)) = (slots[p], &param.default) else { continue };
-            let why = Why::Arg { func: name.clone(), param: param.name.name.clone() };
+            let why = Why::Arg { func: name, param: param.name.name };
             types[p] = self.in_module(module, full.clone(), |s| s.named_param(param, default)).or(types[p]);
             let x = match types[p] {
                 Some(t) => self.in_module(module, full.clone(), |s| s.expr_to(default, t, &why)),
@@ -1531,7 +1549,7 @@ impl<'a> Checker<'a> {
         }
         let inst = &self.insts[i.ix()];
         // A declared result counts, even if the body can only raise so far.
-        let no_result = matches!(self.t.get(inst.ret), TyK::Unit | TyK::Var(_));
+        let no_result = matches!(self.t.kind_ref(inst.ret), TyK::Unit | TyK::Var(_));
         let ret = if inst.never_returns && !open && no_result { NEVER } else { linked.unwrap_or(inst.ret) };
         if !is_std || b.args.iter().any(|a| self.may_run_code(a.ty, 0)) {
             self.after_call();
@@ -1639,7 +1657,7 @@ impl<'a> Checker<'a> {
             TyK::Nom(..) if self.find_method(ty, "__call__", None).is_some() || self.each_below_has(ty, "__call__") => {
                 return self.method_call(f, "__call__", span, args, None, span);
             }
-            TyK::Optional(t) if matches!(self.t.get(t), TyK::Func(..)) => {
+            TyK::Optional(t) if matches!(self.t.kind_ref(t), TyK::Func(..)) => {
                 self.check_only(&args);
                 self.diag(
                     Diag::error(f.span, format!("`{name}` may be none"), format!("`{name}` mungkin kosong"))
@@ -1772,14 +1790,14 @@ impl<'a> Checker<'a> {
 
     pub(super) fn call_local(&mut self, f: TExpr, v: VarId, def: &'a ast::FuncDef, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let name = def.name.name.to_string();
-        let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
+        let sig: Sig<'_, 'a> = &|s| s.signature_of(&name, &def.params, def.ret.as_ref());
         let mut first = vec![];
         let shape = Shape::of(&def.params);
         let TyK::Func(ps, _) = self.t.get(f.ty) else { return TExpr::error(span) };
         let typed = |s: &Self, v: Ty| s.t.open_var(v).is_none() && (s.is_json(v) || !def.params.last().is_some_and(any_values));
-        let known = ps.last().copied().filter(|t| matches!(self.t.get(*t), TyK::Dict(_, v) if typed(self, v)));
+        let known = ps.last().copied().filter(|t| matches!(self.t.kind_ref(*t), &TyK::Dict(_, v) if typed(self, v)));
         self.pack_options(&def.params, known, &mut args, &mut first, span);
-        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, Some(def.name.span)) else {
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, true, span, sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
         let (w, order) = self.version_args(v, def, &args, &slots, span);
@@ -1797,7 +1815,7 @@ impl<'a> Checker<'a> {
     pub fn method_call(&mut self, o: TExpr, name: &str, at: Span, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> TExpr {
         let o = self.needed_object(o, Use::Attr(name.into()));
         let ty = self.concrete(o.ty);
-        if self.t.get(ty) == TyK::Error || self.is_mistake(&o) {
+        if *self.t.kind_ref(ty) == TyK::Error || self.is_mistake(&o) {
             self.check_only(&args);
             return if self.is_mistake(&o) { o } else { TExpr::error(span) };
         }
@@ -1870,7 +1888,7 @@ impl<'a> Checker<'a> {
             if self.d.func(f).marks.getter {
                 let read = self.call_fn(f, Some(owner), Some(o), &[], vec![], None, at);
                 let ty = self.concrete(read.ty);
-                if matches!(self.t.get(ty), TyK::Error) || matches!(self.t.get(ty), TyK::Func(..)) || self.is_callable(ty) {
+                if matches!(self.t.kind_ref(ty), TyK::Error) || matches!(self.t.kind_ref(ty), TyK::Func(..)) || self.is_callable(ty) {
                     return self.call_value(read, name, args, span);
                 }
                 self.check_only(&args);
@@ -1904,7 +1922,7 @@ impl<'a> Checker<'a> {
             }
         }
         if self.each_below_has(ty, name) {
-            let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+            let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return TExpr::error(span) };
             let below = self.d.real_children(d);
             return self.call_by_class(o, below, name, at, args, want, span);
         }
@@ -1923,7 +1941,7 @@ impl<'a> Checker<'a> {
     /// `ty` is the common base class that the compiler has made for some classes, see `unite.rs`, and all of them have
     /// the method, but not in the same form: with other default values.
     pub(super) fn each_below_has(&mut self, ty: Ty, name: &str) -> bool {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
         let below = self.d.real_children(d);
         let made = self.d.ty(d).name.contains(" | ") && !below.is_empty();
         made && below.iter().all(|c| {
@@ -1974,9 +1992,7 @@ impl<'a> Checker<'a> {
         });
         let made: Vec<GlobId> = names.collect();
         for g in made {
-            if !self.cxr().flow.globs.contains(&g) {
-                self.flow().globs.push(g);
-            }
+            self.flow().globs.insert(g.ix());
         }
     }
 
@@ -2018,7 +2034,7 @@ impl<'a> Checker<'a> {
         let (true, Some(te)) = (is_std, def.params.last().and_then(|p| p.ty.as_ref())) else { return (name, args) };
         let env = self.owner_generics(f, owner);
         let want = self.lower_type_in(te, module, &env);
-        if matches!(self.t.get(want), TyK::Optional(_)) || self.from_hook(want).is_some() {
+        if matches!(self.t.kind_ref(want), TyK::Optional(_)) || self.from_hook(want).is_some() {
             return (name, args);
         }
         args.pop();
@@ -2030,7 +2046,7 @@ impl<'a> Checker<'a> {
     /// `dist.get(node, float("inf"))`, `ages.get(name, "unknown")`: the default has another type than the values of
     /// the dict, which keep theirs.
     fn other_default(&mut self, o: &TExpr, ty: Ty, name: &str, args: Vec<CallArg<'a>>, want: Option<Ty>, span: Span) -> Result<TExpr, Vec<CallArg<'a>>> {
-        let TyK::Dict(_, v) = self.t.get(ty) else { return Err(args) };
+        let &TyK::Dict(_, v) = self.t.kind_ref(ty) else { return Err(args) };
         let [CallArg { name: None, value: key @ (Av::E(_) | Av::T(_)) }, CallArg { name: None, value: Av::E(e) }] = &args[..] else { return Err(args) };
         let (key, e) = (key.clone(), *e);
         // Only `float("inf")`: another text may be a mistake, which is one with every key.
@@ -2039,17 +2055,17 @@ impl<'a> Checker<'a> {
                 && matches!(&args[..], [ast::Arg { name: None, value: Expr { kind: ExprKind::Str(s), .. } }] if matches!(s.trim_start_matches('-'), "inf" | "nan")))
         };
         let simple = matches!(e.kind, ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::Attr { .. } | ExprKind::Index { .. });
-        let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
+        let scalar = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.kind_ref(t), TyK::Int(_) | TyK::Float(_) | TyK::Str | TyK::Bool);
         // `row.get(key, default)` with `default: str | None`
-        let plain = !self.t.has_vars(v) && !matches!(self.t.get(v), TyK::Optional(_)) && !self.is_json(v);
+        let plain = !self.t.has_vars(v) && !matches!(self.t.kind_ref(v), TyK::Optional(_)) && !self.is_json(v);
         if name != "get" || self.cxr().env.is_std || !simple && !is_float(e) || !scalar(self, v) && !plain {
             return Err(args);
         }
         let as_text = self.cxr().as_text == Some(span);
         let before = self.moment();
         let x = self.value(e, None);
-        let is_number = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.get(t), TyK::Int(_));
-        let is_real = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Float(_));
+        let is_number = |s: &Self, t: Ty| s.t.open_lit(t) || matches!(s.t.kind_ref(t), TyK::Int(_));
+        let is_real = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), TyK::Float(_));
         let fits = match (is_number(self, v), is_number(self, x.ty)) {
             (true, true) => true,
             (true, false) => false,
@@ -2249,7 +2265,7 @@ impl<'a> Checker<'a> {
         let (st, r) = self.temp("self", o);
         let mut ss = vec![st];
         let x = self.method_call(r.clone(), &name.name, name.span, args, want, span);
-        let result = if matches!(self.t.get(x.ty), TyK::Unit | TyK::Never) {
+        let result = if matches!(self.t.kind_ref(x.ty), TyK::Unit | TyK::Never) {
             ss.push(TStmt { kind: TS::Expr(x), span });
             nothing(span)
         } else {
@@ -2407,7 +2423,7 @@ impl<'a> Checker<'a> {
         }
         let mut at = Some(base);
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { break };
             if let Some(g) = self.d.ty(d).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
                 return Some(self.read_global(g, span, false));
             }
@@ -2585,8 +2601,8 @@ impl<'a> Checker<'a> {
     /// `name@own` of a class whose property `name` does not read it, see `attr_props.rs`.
     fn is_behind_property(&self, ty: Ty, field: &str) -> bool {
         let shown = crate::attr_props::shown(field);
-        let TyK::Nom(d, _) = self.t.get(ty) else { return false };
-        let reads = |f: &FnId| self.d.func(*f).def.body.iter().any(|s| scan::stmt_exprs(s).into_iter().any(|e| matches!(&e.kind, ExprKind::Attr { name, .. } if *name.name == *field)));
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return false };
+        let reads = |f: &FnId| self.d.func(*f).def.body.iter().any(|s| scan::stmt_exprs(s).any(|e| matches!(&e.kind, ExprKind::Attr { name, .. } if *name.name == *field)));
         shown != field && self.d.find_method(d, shown).is_some_and(|(_, fs)| fs.iter().all(|f| self.d.func(*f).marks.getter && !reads(f)))
     }
 
@@ -2597,28 +2613,33 @@ impl<'a> Checker<'a> {
         // Nobody reads `name: str` of a base class below a `@property def name(self)`, so nobody has to give it.
         let unread: Vec<bool> = (0..all.len()).map(|i| !self.has_default(ty, i as u32) && self.is_behind_property(ty, &all[i].0) && self.has_zero(all[i].1)).collect();
         let fields: Vec<(Name, Ty)> = all.into_iter().map(|f| (crate::attr_props::shown(&f.0).into(), f.1)).collect();
-        let name = match self.t.get(ty) {
-            TyK::Nom(d, _) => self.d.ty(d).name.to_string(),
-            _ => String::new(),
+        let name = match self.t.kind_ref(ty) {
+            TyK::Nom(d, _) => self.d.ty(*d).name,
+            _ => Name::default(),
         };
         let mut given = vec![];
         let mut shape = vec![];
-        let mut shown = vec![];
-        for (i, (n, t)) in fields.iter().enumerate() {
+        for (i, (n, _)) in fields.iter().enumerate() {
             let default = self.has_default(ty, i as u32);
             if !unread[i] && !super::errors::HIDDEN_FIELDS.contains(&&**n) {
                 given.push(i);
                 shape.push(Shape::plain(n.clone(), default));
-                shown.push(format!("{n}: {}{}", self.show(*t), if default { " = ..." } else { "" }));
             }
         }
-        let sig = format!("{name}({})", shown.join(", "));
+        let sig: Sig<'_, 'a> = &|s| {
+            let show = |(i, p): (&usize, &Shape)| {
+                let (n, t) = &fields[*i];
+                format!("{n}: {}{}", s.show(*t), if p.optional { " = ..." } else { "" })
+            };
+            let shown: Vec<String> = given.iter().zip(&shape).map(show).collect();
+            format!("{name}({})", shown.join(", "))
+        };
         let def = match self.t.get(ty) {
             TyK::Nom(d, _) if !self.is_std_mod(self.d.ty(d).module) => Some(self.d.ty(d).span),
             _ => None,
         };
         let mut first = vec![];
-        let found = self.match_args(&name, &shape, &mut args, &mut first, true, span, &sig, def)?;
+        let found = self.match_args(&name, &shape, &mut args, &mut first, true, span, sig, def)?;
         let mut slots = vec![None; fields.len()];
         given.into_iter().zip(found).for_each(|(i, s)| slots[i] = s);
         let mut order = vec![];
@@ -2628,7 +2649,7 @@ impl<'a> Checker<'a> {
             let t = fields[p].1;
             let x = self.av(&a.value, Some(t));
             let x = self.require_value(x);
-            let why = Why::Arg { func: name.clone(), param: fields[p].0.clone() };
+            let why = Why::Arg { func: name, param: fields[p].0 };
             let x = self.named_value(&a.value, x, Some(t));
             let x = self.or_default(&a.value, x, &mut Some(t), &why, |s, _| {
                 s.field_default(ty, p as u32).unwrap_or_else(|| TExpr::error(span))
@@ -2670,7 +2691,7 @@ impl<'a> Checker<'a> {
     }
 
     fn construct(&mut self, ty: Ty, args: Vec<CallArg<'a>>, _want: Option<Ty>, span: Span, at: Span) -> TExpr {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return TExpr::error(span) };
         let kind = self.d.ty(d).kind;
         if kind == TypeKind::Enum {
             let args = match self.enum_lookup(ty, "__of__", args, span) {
@@ -2791,27 +2812,25 @@ impl<'a> Checker<'a> {
     }
 
     fn construct_variant(&mut self, ty: Ty, v: usize, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return TExpr::error(span) };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return TExpr::error(span) };
         let decl = &self.d.ty(d).variants[v];
-        let name = decl.name.name.to_string();
+        let name = decl.name.name;
         let shape: Vec<Shape> = decl
             .fields
             .iter()
             .enumerate()
             .map(|(i, f)| Shape::plain(f.0.as_ref().map_or_else(|| (i + 1).to_string().into(), |n| n.name.clone()), false))
             .collect();
-        let shown: Vec<String> = decl
-            .fields
-            .iter()
-            .map(|f| match &f.0 {
+        let sig: Sig<'_, 'a> = &|_| {
+            let show = |f: &(Option<ast::Ident>, TypeExpr)| match &f.0 {
                 Some(n) => format!("{}: {}", n.name, show_te(&f.1)),
                 None => show_te(&f.1),
-            })
-            .collect();
-        let sig = format!("{name}({})", shown.join(", "));
+            };
+            format!("{name}({})", decl.fields.iter().map(show).collect::<Vec<_>>().join(", "))
+        };
         let def = decl.name.span;
         let mut first = vec![];
-        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, &sig, Some(def)) else {
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, sig, Some(def)) else {
             return TExpr { ty, ..TExpr::error(span) };
         };
         let types = self.variant_fields(ty, v);
@@ -2820,7 +2839,7 @@ impl<'a> Checker<'a> {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
             let x = self.av(&a.value, Some(types[p]));
             let x = self.require_value(x);
-            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name.clone(), param: shape[p].name.clone() })));
+            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name, param: shape[p].name })));
         }
         let (setup, values) = self.arrange(order, types.len());
         first.extend(setup);
@@ -2831,7 +2850,7 @@ impl<'a> Checker<'a> {
 
     fn call_extern(&mut self, x: ExtId, mut args: Vec<CallArg<'a>>, span: Span) -> TExpr {
         let (def, module): (&'a ast::ExternDef, _) = (self.d.externs[x.ix()].def, self.d.externs[x.ix()].module);
-        let name = def.name.name.to_string();
+        let name = def.name.name;
         let native = def.c.is_some();
         let runtime = def.c.as_ref().is_some_and(|c| c.starts_with("wr_"));
         let ok = match self.target {
@@ -2860,9 +2879,9 @@ impl<'a> Checker<'a> {
             self.diag(d);
         }
         let shape = Shape::of(&def.params);
-        let sig = self.signature_of(&name, &def.params, def.ret.as_ref());
+        let sig: Sig<'_, 'a> = &|s| s.signature_of(&name, &def.params, def.ret.as_ref());
         let mut first = vec![];
-        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, &sig, Some(def.name.span)) else {
+        let Some(slots) = self.match_args(&name, &shape, &mut args, &mut first, false, span, sig, Some(def.name.span)) else {
             return TExpr::error(span);
         };
         let mut types = vec![];
@@ -2878,11 +2897,11 @@ impl<'a> Checker<'a> {
             let Some(p) = slots.iter().position(|s| *s == Some(i)) else { continue };
             let x = self.av(&a.value, Some(types[p]));
             let x = self.require_value(x);
-            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name.clone(), param: shape[p].name.clone() })));
+            order.push((p, self.coerce(x, types[p], &Why::Arg { func: name, param: shape[p].name })));
         }
         for (p, param) in def.params.iter().enumerate() {
             if let (None, Some(default)) = (slots[p], &param.default) {
-                let why = Why::Arg { func: name.clone(), param: param.name.name.clone() };
+                let why = Why::Arg { func: name, param: param.name.name };
                 let t = types[p];
                 order.push((p, self.in_module(module, vec![], |s| s.expr_to(default, t, &why))));
             }
@@ -2991,8 +3010,9 @@ impl<'a> Checker<'a> {
             }
             args[0].value = Av::T(data);
         }
-        let (params, sig): (&[(&str, bool)], String) = match b {
-            Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], format!("{name}(x)")),
+        // The names of the parameters, and how they are shown in a message behind the name of the function.
+        let (params, shown): (&[(&str, bool)], &str) = match b {
+            Bi::Str | Bi::Repr | Bi::Type | Bi::Bool | Bi::Int(_) | Bi::Float | Bi::F32 => (&[("x", false)], "(x)"),
             Bi::Range => {
                 let as_text = std::mem::take(&mut self.cx().as_text) == Some(span);
                 let n = args.len();
@@ -3030,13 +3050,13 @@ impl<'a> Checker<'a> {
                 let mut src = self.range_iter(bounds, span);
                 return self.collect_list(&mut src, span);
             }
-            Bi::Args => (&[], format!("{name}() -> list[str]")),
-            Bi::Raises(_) => (&[], format!("{name}() -> bool")),
-            Bi::Exit => (&[("code", true)], format!("{name}(code: int = 0)")),
-            Bi::Panic | Bi::Stop(_) => (&[("message", false)], format!("{name}(message: str)")),
-            Bi::IsInstance => (&[("x", false), ("type", false)], format!("{name}(x, type)")),
-            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::DataFields | Bi::IsData | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody | Bi::Ask => (&[], String::new()),
-            Bi::Sendable | Bi::Send | Bi::Receive => (&[], String::new()),
+            Bi::Args => (&[], "() -> list[str]"),
+            Bi::Raises(_) => (&[], "() -> bool"),
+            Bi::Exit => (&[("code", true)], "(code: int = 0)"),
+            Bi::Panic | Bi::Stop(_) => (&[("message", false)], "(message: str)"),
+            Bi::IsInstance => (&[("x", false), ("type", false)], "(x, type)"),
+            Bi::Print | Bi::Eprint | Bi::DataReplace | Bi::DataDict | Bi::DataTuple | Bi::DataFields | Bi::IsData | Bi::HasAttr | Bi::Callable | Bi::Clone | Bi::Top | Bi::ClassOfAll | Bi::Parts | Bi::Refill | Bi::Ended | Bi::Handed | Bi::Step | Bi::Unstep | Bi::EachPart | Bi::Attrs(_) | Bi::DictOf | Bi::OwnAttrs(_) | Bi::OwnPut | Bi::MoreOf | Bi::ClassBody | Bi::Ask => (&[], ""),
+            Bi::Sendable | Bi::Send | Bi::Receive => (&[], ""),
         };
         if args.is_empty() {
             // `str()`, `int()`, ... give the zero value.
@@ -3057,7 +3077,7 @@ impl<'a> Checker<'a> {
         }
         let shape: Vec<Shape> = params.iter().map(|p| Shape::plain(p.0.into(), p.1)).collect();
         let mut first = vec![];
-        let Some(slots) = self.match_args(name, &shape, &mut args, &mut first, false, span, &sig, None) else {
+        let Some(slots) = self.match_args(name, &shape, &mut args, &mut first, false, span, &|_| if shown.is_empty() { String::new() } else { format!("{name}{shown}") }, None) else {
             return TExpr::error(span);
         };
         if !first.is_empty() {
@@ -3263,7 +3283,7 @@ impl<'a> Checker<'a> {
         if (0..last).any(|i| values[i].as_ref().is_some_and(|x| !self.is_fixed_text(x.ty))) {
             for v in &mut values[..=last] {
                 let Some(x) = v.take() else { continue };
-                *v = Some(if x.is_literal() || matches!(self.t.get(x.ty), TyK::Error | TyK::Never) {
+                *v = Some(if x.is_literal() || matches!(self.t.kind_ref(x.ty), TyK::Error | TyK::Never) {
                     x
                 } else {
                     let (st, r) = self.temp("p", x);
@@ -3305,12 +3325,12 @@ impl<'a> Checker<'a> {
                 }
                 Some(n) if matches!(&*n.name, "sep" | "end") => {
                     let x = self.av(&a.value, Some(STR));
-                    let x = self.coerce(x, STR, &Why::Arg { func: name.into(), param: n.name.clone() });
+                    let x = self.coerce(x, STR, &Why::Arg { func: name.into(), param: n.name });
                     if &*n.name == "sep" { sep = x } else { end = x }
                 }
                 Some(n) if !stderr && &*n.name == "file" => {
                     let x = self.av(&a.value, None);
-                    if self.t.get(x.ty) != TyK::NoneT {
+                    if *self.t.kind_ref(x.ty) != TyK::NoneT {
                         let (ss, x) = self.hoist(x, "file");
                         setup.extend(ss);
                         file = Some(x);
@@ -3320,7 +3340,7 @@ impl<'a> Checker<'a> {
                 }
                 Some(n) if &*n.name == "flush" => {
                     let x = self.av(&a.value, Some(BOOL));
-                    let x = self.coerce(x, BOOL, &Why::Arg { func: name.into(), param: n.name.clone() });
+                    let x = self.coerce(x, BOOL, &Why::Arg { func: name.into(), param: n.name });
                     let (ss, x) = self.hoist(x, "flush");
                     setup.extend(ss);
                     flush = Some(x);
@@ -3386,14 +3406,14 @@ impl<'a> Checker<'a> {
         let p = match file.clone() {
             // `contextlib.redirect_stdout`
             None if !stderr && self.loaded.redirects && !self.writes_out() => {
-                let parts = out.into_iter().map(|x| if self.t.get(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
+                let parts = out.into_iter().map(|x| if *self.t.kind_ref(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
                 let text = TExpr::new(TK::Concat(parts), STR, span);
                 self.prelude_call("__put", vec![text], span)
             }
             None => TExpr::new(TK::Print(out, stderr), UNIT, span),
             // Everything that has a method `write` can be the file.
             Some(file) => {
-                let parts = out.into_iter().map(|x| if self.t.get(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
+                let parts = out.into_iter().map(|x| if *self.t.kind_ref(x.ty) == TyK::Str { x } else { self.to_str(x) }).collect();
                 let text = TExpr::new(TK::Concat(parts), STR, span);
                 let x = self.method_call_typed(file, "write", vec![text], span);
                 setup.push(TStmt { kind: TS::Expr(x), span });
@@ -3448,7 +3468,7 @@ impl<'a> Checker<'a> {
             return TExpr::error(span);
         }
         // Element types: T, K, V.
-        let mut vars: HashMap<char, Ty> = HashMap::new();
+        let mut vars: HashMap<char, Ty> = HashMap::default();
         let mut out = vec![];
         for (c, a) in params.chars().zip(&args) {
             let want = self.code_type(c, &mut vars);
@@ -3456,10 +3476,10 @@ impl<'a> Checker<'a> {
             let ty = self.concrete(x.ty);
             let good = |ok: bool| ok.then_some(());
             let checked = match c {
-                'n' => good(matches!(self.t.get(ty), TyK::Int(_) | TyK::Bool)),
-                'x' => good(matches!(self.t.get(ty), TyK::Float(_))),
+                'n' => good(matches!(self.t.kind_ref(ty), TyK::Int(_) | TyK::Bool)),
+                'x' => good(matches!(self.t.kind_ref(ty), TyK::Float(_))),
                 'R' => good(true),
-                'F' => good(matches!(self.t.get(ty), TyK::Func(..))),
+                'F' => good(matches!(self.t.kind_ref(ty), TyK::Func(..))),
                 'C' => good(self.is_class(ty)),
                 'W' => good(true),
                 _ => None,
@@ -3532,7 +3552,8 @@ pub fn same_literal(a: &Expr, b: &Expr) -> bool {
     match (&a.kind, &b.kind) {
         (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
         (ExprKind::Float(x), ExprKind::Float(y)) => x == y,
-        (ExprKind::Str(x), ExprKind::Str(y)) | (ExprKind::Name(x), ExprKind::Name(y)) => x == y,
+        (ExprKind::Str(x), ExprKind::Str(y)) => x == y,
+        (ExprKind::Name(x), ExprKind::Name(y)) => x == y,
         (ExprKind::Bool(x), ExprKind::Bool(y)) => x == y,
         (ExprKind::None, ExprKind::None) => true,
         (ExprKind::Unary(x, a), ExprKind::Unary(y, b)) => x == y && same_literal(a, b),

@@ -61,3 +61,4 @@ fn = fn
 div = div
 with = with
 nonlocal = nonlocal
+test = test

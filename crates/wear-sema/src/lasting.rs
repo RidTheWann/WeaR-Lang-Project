@@ -19,9 +19,10 @@
 use crate::decorate::{attr, blocks_mut, ident, name, rewrite_expr, stmt};
 use crate::scan::{self, each_child, Name};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::{Mark, Marks};
 use wear_syntax::source::Span;
 
 /// Methods that change a list, set, dict or deque.
@@ -40,10 +41,14 @@ const PLAIN: &[&str] = &["float", "int", "str", "bool", "abs", "len", "min", "ma
 const OF: &str = ".of.";
 
 pub fn module(b: &mut Block) {
+    // Nothing else has a value to keep.
+    if !Marks::of(b).has(Mark::DEFAULT) {
+        return;
+    }
     let mut defs = Defs::default();
     defs.block(b, false);
     let top = RefCell::new(vec![]);
-    let mut early = HashSet::new();
+    let mut early = HashSet::default();
     for s in std::mem::take(b) {
         let own = match &s.kind {
             StmtKind::Func(f) => Some(&f.name.name),
@@ -97,8 +102,8 @@ fn calls(s: &Stmt, out: &mut HashSet<Name>) {
         each_child(e, &mut |c| expr(c, out));
     }
     if !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) {
-        scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, out));
-        scan::child_blocks(s).into_iter().flatten().for_each(|s| calls(s, out));
+        scan::stmt_exprs(s).for_each(|e| expr(e, out));
+        scan::child_blocks(s).flatten().for_each(|s| calls(s, out));
     }
 }
 
@@ -163,12 +168,12 @@ impl Defs {
                 }
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| scan::walrus_names(e, &mut found));
+            scan::stmt_exprs(s).for_each(|e| scan::walrus_names(e, &mut found));
             for (n, _) in found {
                 *self.writes.entry(n).or_insert(0) += times;
             }
             let is_loop = in_loop || matches!(s.kind, StmtKind::For { .. } | StmtKind::While { .. });
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b, is_loop));
+            scan::child_blocks(s).for_each(|b| self.block(b, is_loop));
         }
     }
 
@@ -370,7 +375,7 @@ fn block_names(b: &Block, out: &mut HashSet<Name>) {
             _ => {}
         }
         out.extend(found.into_iter().map(|n| n.0));
-        scan::child_blocks(s).into_iter().for_each(|b| block_names(b, out));
+        scan::child_blocks(s).for_each(|b| block_names(b, out));
     }
 }
 
@@ -423,7 +428,7 @@ impl Defs {
 }
 
 fn has_functions(b: &Block) -> bool {
-    b.iter().any(|s| matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || scan::child_blocks(s).into_iter().any(has_functions))
+    b.iter().any(|s| matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) || scan::child_blocks(s).any(has_functions))
 }
 
 /// What a function does with the value of its parameter `name`.
@@ -496,8 +501,8 @@ impl Use<'_> {
                 StmtKind::Func(f) if !f.params.iter().any(|p| p.name.name == *self.name) => self.block(&f.body),
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e));
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+            scan::stmt_exprs(s).for_each(|e| self.expr(e));
+            scan::child_blocks(s).for_each(|b| self.block(b));
         }
     }
 

@@ -409,7 +409,7 @@ impl<'a> Checker<'a> {
                     if self.find_method(t, "__next__", Some(0)).is_some() {
                         return self.next_walk(it, span);
                     }
-                    if !matches!(self.t.get(t), TyK::Nom(..)) {
+                    if !matches!(self.t.kind_ref(t), TyK::Nom(..)) {
                         return self.iter_value(it);
                     }
                     let shown = self.show(t);
@@ -665,7 +665,7 @@ impl<'a> Checker<'a> {
                 let name = &c.vars[v.ix()].name;
                 p.fields.is_empty()
                     && w.names.contains_key(name)
-                    && !c.writes.in_closures.contains(name)
+                    && !c.writes().in_closures.contains(name)
                     && !c.promos.loops.contains(&(at, name.clone()))
             })
             .cloned()
@@ -703,7 +703,7 @@ impl<'a> Checker<'a> {
         // An object that is iterated ends with the loop, also in the middle of a function.
         let walks = matches!(i.src, Src::Walk { .. });
         let mut out = i.setup;
-        self.frame().scopes.push(HashMap::new());
+        self.frame().scopes.push(HashMap::default());
         let head = self.cxr().flow.clone();
         let own = std::mem::take(&mut self.cx().next_loop);
         self.push_loop(own, orelse.is_some(), span);
@@ -953,7 +953,7 @@ impl<'a> Checker<'a> {
     ) -> TBlock {
         let mut src = self.iter_any(iter);
         let left = src.as_mut().filter(|_| matches!(iter.kind, ExprKind::AsyncIter(_))).and_then(|i| self.closed_later(i));
-        let w = scan::writes(body);
+        let w = self.cxr().writes_in(body);
         let sure = self.never_empty(iter);
         self.cx().next_loop = LoopCx { sure, ..self.start_loop(&w, span) };
         match src {
@@ -966,7 +966,7 @@ impl<'a> Checker<'a> {
             }
             None => {
                 // Look for more mistakes with loop variables of unknown type.
-                self.frame().scopes.push(HashMap::new());
+                self.frame().scopes.push(HashMap::default());
                 let own = std::mem::take(&mut self.cx().next_loop);
                 self.cx().loops.push(own);
                 let mut out = vec![];
@@ -1046,17 +1046,20 @@ impl<'a> Checker<'a> {
     /// Remembers `n = 100`.
     pub fn note_fixed(&mut self, target: &Expr, value: &Expr) {
         let ExprKind::Name(n) = &target.kind else { return };
-        if self.cxr().writes.names.get(n) != Some(&1) {
+        let Some(v) = self.fixed_int(value) else { return };
+        let global = match self.at_module_top().then(|| self.resolve(n)) {
+            None => None,
+            Some(Res::Entry(Entry { var: Some(g), .. })) if !self.d.globals[g.ix()].assigned_in_funcs => Some(g),
+            Some(_) => return,
+        };
+        // Only now: to know what the code of a module writes, all its functions have to be read.
+        if self.cxr().writes().names.get(n) != Some(&1) {
             return;
         }
-        let Some(v) = self.fixed_int(value) else { return };
-        if !self.at_module_top() {
-            self.cx().fixed.insert(n.clone(), v);
-        } else if let Res::Entry(Entry { var: Some(g), .. }) = self.resolve(n) {
-            if !self.d.globals[g.ix()].assigned_in_funcs {
-                self.fixed_globals.insert(g, v);
-            }
-        }
+        match global {
+            Some(g) => self.fixed_globals.insert(g, v),
+            None => self.cx().fixed.insert(*n, v),
+        };
     }
 
     // ------------------------------------------------------- comprehensions
@@ -1068,7 +1071,7 @@ impl<'a> Checker<'a> {
             CompClause::For { target, iter } => match self.iter_any(iter) {
                 Some(i) => self.run_loop(i, target, &mut |s| s.clauses(rest, inner), None, iter.span),
                 None => {
-                    self.frame().scopes.push(HashMap::new());
+                    self.frame().scopes.push(HashMap::default());
                     let mut out = vec![];
                     self.bind_target(target, TExpr::error(iter.span), &mut out);
                     self.clauses(rest, inner);
@@ -1128,7 +1131,7 @@ impl<'a> Checker<'a> {
 
     /// `map(print, xs)`: for the library a call without a result gives none.
     pub(super) fn or_none(&mut self, x: TExpr) -> TExpr {
-        if !self.cxr().env.is_std || self.t.get(x.ty) != TyK::Unit {
+        if !self.cxr().env.is_std || *self.t.kind_ref(x.ty) != TyK::Unit {
             return self.require_value(x);
         }
         let (span, ty) = (x.span, self.t.optional(BOOL));

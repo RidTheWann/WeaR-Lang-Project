@@ -7,6 +7,7 @@ mod argparse;
 mod asked_none;
 mod attr_hooks;
 mod attr_props;
+mod bits;
 mod branch_defs;
 mod callables;
 mod check;
@@ -26,6 +27,7 @@ mod gen_use;
 mod hoist;
 mod imported;
 mod dispatch;
+mod draft;
 mod enums;
 mod generators;
 mod implied;
@@ -40,6 +42,7 @@ mod lower;
 mod logging;
 mod lasting;
 mod late_fields;
+mod letters;
 mod modules;
 mod named_lambdas;
 mod namespaces;
@@ -47,6 +50,7 @@ mod nested;
 mod open_attrs;
 mod outlive;
 mod own_new;
+mod pipes;
 mod raising;
 mod rebind;
 mod reflect;
@@ -54,11 +58,11 @@ mod refusal;
 mod replaced;
 mod replaced_classes;
 mod regex;
-mod scan;
 mod sends;
 mod sites;
 mod star_args;
 mod star_lambdas;
+mod test_blocks;
 #[cfg(test)]
 mod tests;
 mod tir;
@@ -73,9 +77,13 @@ mod ways;
 
 pub use check::MAY_BE_NONE;
 pub use modules::{module_files, normalize, std_module_names, std_source};
+pub use test_blocks::{list as list_tests, list_unittest, Test};
 
+use draft::Draft;
 use wear_ir::Program;
 use wear_syntax::diag::Diag;
+use wear_syntax::lexer::Lexed;
+use wear_syntax::scan;
 use wear_syntax::source::{FileId, SourceMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +100,19 @@ pub struct Options {
     pub dialect: Option<String>,
     /// Rejects programs that use a value which may be none without a test, instead of testing it at run time.
     pub strict: bool,
+    pub tests: Tests,
+}
+
+/// What happens to the tests in the main file, `test "...": ...`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tests {
+    /// They are not a part of the program.
+    #[default]
+    LeaveOut,
+    /// They are checked like the functions of the program.
+    Check,
+    /// The program runs the one whose number is in the variable `WEAR_TEST` of its environment.
+    Run,
 }
 
 /// Gives sema access to source files, so the same code runs on disk and in the browser.
@@ -149,10 +170,21 @@ pub fn compile(
     loader: &dyn Loader,
     options: &Options,
 ) -> Result<Output, Vec<Diag>> {
+    compile_read(map, main, None, loader, options)
+}
+
+/// The same for who has asked for the [language](SourceMap::language) of the main file before, which gives `read`.
+pub fn compile_read(
+    map: &mut SourceMap,
+    main: FileId,
+    mut read: Option<Lexed>,
+    loader: &dyn Loader,
+    options: &Options,
+) -> Result<Output, Vec<Diag>> {
     let files = map.files.len();
-    let mut sets = ClassSets::new();
+    let mut sets = ClassSets::default();
     loop {
-        match compile_with(map, main, loader, options, &mut sets) {
+        match compile_with(map, main, read.take(), loader, options, &mut sets) {
             Some(result) => return result,
             // The files get the same numbers again, so the places in `sets` stay right.
             None => map.files.truncate(files),
@@ -162,12 +194,19 @@ pub fn compile(
 
 /// Assignments to an attribute of a class that is a value, `cls.title = name` in a decorator, and the classes that
 /// do not have the attribute. Only the types of the program tell them from those to an object, see `class_vars.rs`.
-pub(crate) type ClassSets = std::collections::HashMap<wear_syntax::source::Span, Vec<std::rc::Rc<str>>>;
+pub(crate) type ClassSets = wear_syntax::map::HashMap<wear_syntax::source::Span, Vec<wear_syntax::name::Name>>;
 
 /// None: `sets` has grown, and the program has to be read once more.
-fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options: &Options, sets: &mut ClassSets) -> Option<Result<Output, Vec<Diag>>> {
+fn compile_with(
+    map: &mut SourceMap,
+    main: FileId,
+    read: Option<Lexed>,
+    loader: &dyn Loader,
+    options: &Options,
+    sets: &mut ClassSets,
+) -> Option<Result<Output, Vec<Diag>>> {
     let mut diags = vec![];
-    let mut loaded = modules::load(map, main, loader, options, false, sets, &mut diags);
+    let mut loaded = modules::load(map, main, read, loader, options, false, sets, &mut diags);
     if diags.iter().any(Diag::is_error) {
         if loaded.syntax_ok {
             // A module is missing: the other imports can still be checked.
@@ -180,7 +219,7 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
     let mut named = false;
     if loaded.misses_names {
         diags.clear();
-        loaded = modules::load(map, main, loader, options, true, sets, &mut diags);
+        loaded = modules::load(map, main, None, loader, options, true, sets, &mut diags);
         named = true;
     }
     diags.iter_mut().for_each(rebind::plain_names);
@@ -200,16 +239,16 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
     let mut mix_variables = false;
     let mut share = true;
     // Copies that are noticed only through the container, see `check/shares.rs`, and whether sharing them makes no errors.
-    let (mut placed, mut share_placed) = (std::collections::HashSet::new(), true);
+    let (mut placed, mut share_placed) = (wear_syntax::map::HashSet::default(), true);
     let mut callables = false;
     let mut any_functions = false;
     // The program without the `**kwargs` of inner functions, if it is being checked with them.
     let mut dropped = None;
     let mut wraps = false;
-    let mut any_parts = std::collections::HashSet::new();
+    let mut any_parts = wear_syntax::map::HashSet::default();
     // Parameters that get functions as values of any kind, and what there was without them, if it had no errors.
-    let mut named_params = std::collections::HashSet::new();
-    let mut valid: Option<(Program, Vec<Diag>)> = None;
+    let mut named_params = wear_syntax::map::HashSet::default();
+    let mut valid: Option<(Draft, Vec<Diag>)> = None;
     let mut rounds = 0;
     let mut error_values = false;
     // Whether records make errors is tried out once in the beginning and once when nothing else helps.
@@ -370,7 +409,7 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
     };
     let result = match result {
         // Not before: a program that is checked once more with what was learned may be half-done.
-        Ok((program, _)) if cfg!(debug_assertions) && wear_ir::verify::verify(&program).is_err() => Err(vec![inconsistent(&program)]),
+        Ok((draft, warnings)) if cfg!(debug_assertions) => consistent(draft).map(|d| (d, warnings)).map_err(|e| vec![e]),
         r => r,
     };
     let shown = |mut ds: Vec<Diag>| {
@@ -378,12 +417,12 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
         ds
     };
     Some(match result {
-        Ok((mut program, warnings)) => {
-            inline::inline(&mut program, &|f| sites::is_std(map, f));
-            finish::prune(&mut program);
-            sites::sites(&mut program, map);
+        Ok((mut draft, warnings)) => {
+            inline::inline(&mut draft, &|f| sites::is_std(map, f));
+            draft.trim();
+            sites::sites(&mut draft, map);
             diags.extend(shown(warnings));
-            Ok(Output { program, warnings: diags })
+            Ok(Output { program: draft.done(), warnings: diags })
         }
         Err(more) => {
             diags.extend(shown(more));
@@ -393,14 +432,20 @@ fn compile_with(map: &mut SourceMap, main: FileId, loader: &dyn Loader, options:
 }
 
 /// What an earlier round gave, if the later ones found nothing better. It was given up because something was missing.
-fn earlier(valid: Option<(Program, Vec<Diag>)>, worst: Option<Vec<Diag>>) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
+fn earlier(valid: Option<(Draft, Vec<Diag>)>, worst: Option<Vec<Diag>>) -> Result<(Draft, Vec<Diag>), Vec<Diag>> {
     match valid {
-        Some((program, _)) if wear_ir::verify::verify(&program).is_err() => {
-            Err(worst.filter(|w| w.iter().any(Diag::is_error)).unwrap_or_else(|| vec![inconsistent(&program)]))
-        }
-        Some(r) => Ok(r),
+        Some((draft, warnings)) => match consistent(draft) {
+            Ok(draft) => Ok((draft, warnings)),
+            Err(e) => Err(worst.filter(|w| w.iter().any(Diag::is_error)).unwrap_or_else(|| vec![e])),
+        },
         None => Err(worst.unwrap_or_default()),
     }
+}
+
+/// The same program if it is consistent, and otherwise a message about a mistake in the compiler.
+fn consistent(draft: Draft) -> Result<Draft, Diag> {
+    let program = draft.done();
+    if wear_ir::verify::verify(&program).is_err() { Err(inconsistent(&program)) } else { Ok(Draft::new(program)) }
 }
 
 fn inconsistent(program: &Program) -> Diag {
@@ -426,7 +471,7 @@ fn with_names(
         return None;
     }
     let mut diags = vec![];
-    let mut l = modules::load(map, main, loader, options, true, sets, &mut diags);
+    let mut l = modules::load(map, main, None, loader, options, true, sets, &mut diags);
     if diags.iter().any(Diag::is_error) {
         return None;
     }
@@ -501,7 +546,7 @@ struct Wishes {
     may_share: bool,
     share: bool,
     /// The same for lists that change only as a part of such a value: `state["rows"].append(x)`.
-    placed: std::collections::HashSet<wear_syntax::source::Span>,
+    placed: wear_syntax::map::HashSet<wear_syntax::source::Span>,
     share_placed: bool,
     /// A function value is called with names or with another number of arguments, see `callables.rs`.
     callables: bool,
@@ -510,13 +555,13 @@ struct Wishes {
     any_functions: bool,
     /// `def command(f): COMMANDS[f.__name__] = f`: a function without the names and the default values of its parameters gets
     /// into a value of any kind here. The caller has to give it as such a value.
-    named_params: std::collections::HashSet<wear_syntax::source::Span>,
-    loses_names: std::collections::HashSet<wear_syntax::source::Span>,
+    named_params: wear_syntax::map::HashSet<wear_syntax::source::Span>,
+    loses_names: wear_syntax::map::HashSet<wear_syntax::source::Span>,
     /// A function inside another one is called with names for its `**kwargs`.
     names: bool,
     /// Functions in literals that get or give values of other types, see `check/tables.rs`.
-    parts: std::collections::HashSet<wear_syntax::source::Span>,
-    any_parts: std::collections::HashSet<wear_syntax::source::Span>,
+    parts: wear_syntax::map::HashSet<wear_syntax::source::Span>,
+    any_parts: wear_syntax::map::HashSet<wear_syntax::source::Span>,
     /// A function inside another one that is given away is called with values of other types, see `check/versions.rs`.
     wraps: bool,
     wrap_locals: bool,
@@ -532,9 +577,9 @@ struct Wishes {
     class_sets: ClassSets,
 }
 
-fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Program, Vec<Diag>), Vec<Diag>> {
-    let mut floats = std::collections::HashSet::new();
-    let mut dynamic = std::collections::HashSet::new();
+fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &mut Wishes) -> Result<(Draft, Vec<Diag>), Vec<Diag>> {
+    let mut floats = wear_syntax::map::HashSet::default();
+    let mut dynamic = wear_syntax::map::HashSet::default();
     let mut last: Option<check::Checker> = None;
     loop {
         let mut diags = vec![];
@@ -603,8 +648,8 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
             wishes.placed.extend(unshared);
             return Err(diags);
         }
-        let program = match finish::finish(&mut c, loaded.std_modules.clone()) {
-            Ok(p) => p,
+        let draft = match finish::finish(&mut c, loaded.std_modules.clone()) {
+            Ok(d) => d,
             Err(more) => {
                 diags.extend(more);
                 return Err(diags);
@@ -618,6 +663,6 @@ fn analyze(loaded: &modules::Loaded, options: &Options, stack: usize, wishes: &m
         c.judge_unsure_counts();
         wishes.loses_names.extend(&c.loses_names);
         wishes.wants_any_functions |= c.wants_any_functions;
-        return Ok((program, diags));
+        return Ok((draft, diags));
     }
 }

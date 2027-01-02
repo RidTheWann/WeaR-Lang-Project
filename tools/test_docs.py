@@ -33,4 +33,5 @@ def main():
     print(f"{total - failed} of {total} examples ok on {a.target}")
     sys.exit(failed > 0)
 
-main()
+if __name__ == "__main__":
+    main()

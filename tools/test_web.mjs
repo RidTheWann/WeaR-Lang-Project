@@ -305,10 +305,13 @@ web.body().add(web.create("button", "go").on("click", lambda: asyncio.create_tas
 asyncio.run(main())
 print("the page goes on")
 `);
-  equal(await printed(page), "the page goes on\na\nb\n['b', 'a']\nno answer\nend\nleft behind\n", "output");
+  // A busy browser can take more than 300 ms for the 1,000 yields and the fetch.
+  const output = page.locator("#wear-output");
+  await output.filter({ hasText: "left behind" }).waitFor({ state: "attached", timeout: 10000 });
+  equal(await output.textContent(), "the page goes on\na\nb\n['b', 'a']\nno answer\nend\nleft behind\n", "output");
   await page.locator("button", { hasText: "go" }).click();
-  await page.waitForTimeout(100);
-  equal((await printed(page)).split("\n").at(-2), "saved 200 true true", "after the click");
+  await output.filter({ hasText: "saved " }).waitFor({ state: "attached", timeout: 10000 });
+  equal((await output.textContent()).split("\n").at(-2), "saved 200 true true", "after the click");
 }, [/ERR_|Failed to load/]);
 
 await test("errors of asyncio on a page", async (page) => {
@@ -399,6 +402,124 @@ pages.close();
 
 if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
   const docs = await serve(join(root, "docs"));
+  await test("playground lessons", async (page) => {
+    const url = docs.url + "/playground/";
+    const editor = page.locator("#source");
+    await page.goto(url);
+    await editor.fill("print(123)");
+    await page.locator("#examples").selectOption("en-hello");
+    await page.waitForURL(url + "?lesson=en-hello");
+    equal(await page.locator("html").getAttribute("lang"), "en", "English tutorial");
+    await page.goto(url + "?lesson=id-halo");
+    await page.locator("#run:enabled").waitFor();
+    equal(await page.locator("html").getAttribute("lang"), "id", "Indonesian tutorial");
+    const original = await editor.inputValue();
+    equal(original.startsWith('nama = "Budi"'), true, "linked program");
+    equal(await page.locator("#output").textContent(), "Tekan Jalankan atau Ctrl+Enter.\n", "no automatic execution");
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.locator("#run").click();
+    await page.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Selesai"));
+    equal(await page.locator("#output").textContent(), await page.locator("#expected-text").textContent(), "lesson output");
+    equal(await page.locator("#matches").isVisible(), true, "output matches the lesson");
+    equal(await page.evaluate(() => document.body.scrollWidth), 360, "mobile width");
+    await page.locator('button[data-pane="code"]').click();
+    const edited = original.replace("Budi", "José");
+    await editor.fill(edited);
+    const download = page.waitForEvent("download");
+    await page.locator("#download").click();
+    const file = await download;
+    equal(file.suggestedFilename(), "main.wr", "project file");
+    equal(readFileSync(await file.path(), "utf8"), edited, "download keeps edits");
+    await page.locator("#next-lesson").click();
+    await page.waitForURL(url + "?lesson=id-tipe");
+    await page.locator("#lessons").selectOption("id-halo");
+    await page.waitForURL(url + "?lesson=id-halo");
+    equal(await editor.inputValue(), edited, "lesson draft");
+    await page.locator("#reset-lesson").click();
+    equal(await editor.inputValue(), original, "reset lesson");
+    await page.locator("#my-program").click();
+    await page.waitForURL(url);
+    equal(await editor.inputValue(), "print(123)", "main draft unaffected");
+    await page.goto(url + "?lesson=unknown");
+    equal(await editor.inputValue(), "print(123)", "unknown lesson");
+    equal(await page.locator("#lesson-bar").isVisible(), false, "unknown lesson uses normal editor");
+  });
+  await test("playground pipes and tests", async (page) => {
+    for (const [id, word, explanation] of [
+      ["en-pipes", "|>", "calls"], ["en-tests", "test", "test blocks"],
+      ["id-pipa", "|>", "memanggil"], ["id-uji", "uji", "blok uji"],
+    ]) {
+      await page.goto(docs.url + "/playground/?lesson=" + id);
+      await page.locator("#run:enabled").waitFor();
+      equal(await page.locator("#lessons").inputValue(), id, "lesson link");
+      equal((await page.locator("#highlight .k").allTextContents()).includes(word), true, id + " highlight");
+      equal(await page.locator("#syntax-word").innerText(), word, id + " syntax help");
+      const hint = await page.locator("#explanation").innerText();
+      equal(hint.includes(word === "|>" ? "f(x, 2)" : "wear test"), true, id + " explanation");
+      equal(hint.includes(explanation), true, id + " explanation language");
+      await page.locator("#run").click();
+      await page.locator("#matches").waitFor();
+      equal(await page.locator("#output").textContent(), await page.locator("#expected-text").textContent(), id);
+    }
+  });
+  await test("playground completions", async (page) => {
+    await page.goto(docs.url + "/playground/");
+    await page.locator("#run:enabled").waitFor();
+    const editor = page.locator("#source"), suggestion = page.locator("#complete");
+    equal(await page.locator("#syntax-help").isVisible(), false, "no help for unrelated code");
+    await editor.fill('test = 1\nuji = test | 2\nobj.test("abc")\n# test "abc" |>\nprint("uji |>")');
+    equal(await page.locator("#highlight .k").count(), 0, "ordinary names, bitwise OR, comments and strings");
+    for (const text of ['# te', '"unfinished |', '"""\nuj', 'x.te', 'x ||', '#lang en\nuj']) {
+      await editor.fill(text);
+      equal(await suggestion.isVisible(), false, "no suggestion in " + text);
+    }
+    await editor.fill("9 |");
+    await editor.press("Tab");
+    equal(await editor.inputValue(), "9 |> ", "complete pipe");
+    await editor.press("ArrowLeft");
+    await page.locator("#syntax-word").waitFor();
+    equal(await page.locator("#syntax-word").textContent(), "|>", "pipe at the caret");
+    await editor.fill("tes");
+    await editor.press("Tab");
+    equal(await editor.inputValue(), 'test "name":', "complete test");
+    await page.keyboard.type("example");
+    equal(await editor.inputValue(), 'test "example":', "replace selected test name");
+    // The English keyword and all aliases for the selected dialect remain ordinary names outside declarations.
+    for (const [dialect, word] of [
+      ["id", "uji"], ["jv", "uji"], ["ms", "uji"], ["en", "test"], ["de", "prüfung"], ["de", "pruefung"],
+      ["nl", "proef"], ["es", "prueba"], ["fr", "essai"], ["pt", "teste"], ["ja", "テスト"],
+    ]) {
+      await editor.fill(`#lang ${dialect}\n${word} = 1\n${word.slice(0, -1)}`);
+      equal(await suggestion.locator("code").textContent(), word, dialect + " suggestion");
+      await editor.press("Tab");
+      equal((await page.locator("#highlight .k").allTextContents()).join(), word, dialect + " soft keyword");
+    }
+    await page.locator("#language").click();
+    await page.setViewportSize({ width: 360, height: 720 });
+    await editor.fill("uj");
+    equal(await suggestion.getAttribute("aria-label"), "Sisipkan uji dengan Tab", "translated suggestion");
+    await suggestion.click();
+    equal(await editor.inputValue(), 'uji "nama":', "tap to complete uji");
+    await editor.press("Control+z");
+    equal(await editor.inputValue(), "uj", "undo completion");
+    equal(await page.evaluate(() => document.body.scrollWidth), 360, "mobile suggestion width");
+    await editor.press("Escape");
+    equal(await suggestion.isVisible(), false, "dismiss suggestion");
+  });
+  await test("playground GPU", async (page) => {
+    // A GPU program needs the page's canvas even without importing web or game.
+    await page.goto(docs.url + "/playground/");
+    await page.locator("#examples").selectOption({ label: "GPU: sunset at sea" });
+    await page.locator("#run").click();
+    const canvas = page.frameLocator("#page-view iframe").locator("#wear-gpu");
+    await canvas.waitFor({ state: "visible", timeout: 10000 });
+    equal(await canvas.evaluate((el) => {
+      const gl = el.getContext("webgl2");
+      return !!gl.getParameter(gl.CURRENT_PROGRAM) && gl.getError() === gl.NO_ERROR;
+    }), true, "sunset shader linked and active");
+    await page.locator("#run").click();
+    equal(await page.locator("#page-view iframe").count(), 0, "stop removes the graphics page");
+  });
   await test("playground", async (page) => {
     await page.goto(docs.url + "/playground/");
     const run = page.locator("#run");
@@ -415,6 +536,19 @@ if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
     await page.waitForSelector("#problems li", { timeout: 10000 });
   });
   docs.close();
+  const offline = resolve(process.env.CARGO_TARGET_DIR ?? join(root, "target"), "WeaR-Playground.html");
+  if (existsSync(offline)) await test("offline playground", async (page) => {
+    // Supply just the HTML document. No access to the web compiler, lesson or example files.
+    await page.context().setOffline(true);
+    const url = "http://127.0.0.1/WeaR-Playground.html";
+    await page.route(url + "*", (route) => route.fulfill({ path: offline }));
+    await page.goto(url + "?lesson=en-hello");
+    await page.locator("#run").click();
+    await page.locator("#matches").waitFor();
+    await page.locator("#my-program").click();
+    await page.waitForURL(url);
+    await page.locator("#run:enabled").waitFor();
+  });
 } else {
   console.log("skip  playground (run tools/build_playground.sh first)");
 }

@@ -2,7 +2,7 @@
 //! `Number = Union[int, float]`, `Symbol = str`. Such an assignment at the top level of a file becomes a type alias.
 
 use crate::scan;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_syntax::ast::*;
 
 /// Names that take types in brackets.
@@ -14,8 +14,8 @@ const GENERIC: &[&str] = &[
 const BASIC: &[&str] = &["int", "float", "str", "bool", "bulat", "desimal", "teks", "logika"];
 
 pub fn aliases(body: &mut Block) {
-    let mut types: HashSet<&str> = HashSet::new();
-    let mut count: HashMap<&str, usize> = HashMap::new();
+    let mut types: HashSet<&str> = HashSet::default();
+    let mut count: HashMap<&str, usize> = HashMap::default();
     for s in body.iter() {
         match &s.kind {
             StmtKind::Class(c) => drop(types.insert(&c.name.name)),
@@ -79,7 +79,7 @@ fn assigned<'a>(s: &'a Stmt, count: &mut HashMap<&'a str, usize>) {
         _ => {}
     }
     if !matches!(s.kind, StmtKind::Func(_) | StmtKind::Class(_)) {
-        scan::child_blocks(s).into_iter().flatten().for_each(|s| assigned(s, count));
+        scan::child_blocks(s).flatten().for_each(|s| assigned(s, count));
     }
 }
 

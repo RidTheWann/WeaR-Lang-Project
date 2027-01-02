@@ -17,7 +17,7 @@ impl<'a> Checker<'a> {
         };
         let x = self.av(&args.remove(i).value, None);
         let ty = self.concrete(x.ty);
-        if matches!(self.t.get(ty), TyK::Error) {
+        if matches!(self.t.kind_ref(ty), TyK::Error) {
             self.check_only(args);
             return None;
         }
@@ -100,7 +100,7 @@ impl<'a> Checker<'a> {
     /// data class. For other classes all of them.
     pub(super) fn data_fields(&mut self, ty: Ty) -> Vec<(Name, Ty)> {
         let all: Vec<(Name, Ty)> = self.fields(ty);
-        let TyK::Nom(d, _) = self.t.get(ty) else { return all };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return all };
         if self.d.find_method(d, "__is_data").is_none() {
             return all;
         }
@@ -264,7 +264,7 @@ impl<'a> Checker<'a> {
             TyK::Nom(..) => {
                 // `class Settings(dict)` has the method of its base class.
                 let owner = self.find_method(ty, method, None).map_or(ty, |f| f.1);
-                let TyK::Nom(d, _) = self.t.get(owner) else { return false };
+                let &TyK::Nom(d, _) = self.t.kind_ref(owner) else { return false };
                 let t = self.d.ty(d);
                 matches!(&*t.name, "Counter" | "OrderedDict" | "defaultdict" | "ChainMap" | "UserDict" | "_Dict") && self.loaded.mods[t.module.0 as usize].is_std
             }
@@ -326,7 +326,7 @@ impl<'a> Checker<'a> {
             }
             let v = self.data_part("__data_value", v, span);
             let t = self.concrete(v.ty);
-            if matches!(self.t.get(t), TyK::Error) {
+            if matches!(self.t.kind_ref(t), TyK::Error) {
                 return TExpr::error(span);
             }
             let joined = match common {
@@ -400,7 +400,7 @@ impl<'a> Checker<'a> {
     /// The value of a field in the result; none stays none.
     fn data_part(&mut self, with: &str, v: TExpr, span: Span) -> TExpr {
         let ty = self.concrete(v.ty);
-        let TyK::Optional(t) = self.t.get(ty) else {
+        let &TyK::Optional(t) = self.t.kind_ref(ty) else {
             let part = self.prelude_call(with, vec![v], span);
             self.settle_data(&part, ty);
             return part;
@@ -409,7 +409,7 @@ impl<'a> Checker<'a> {
         let part = self.prelude_call(with, vec![unwrap(v.clone(), t, false)], span);
         self.settle_data(&part, t);
         let to = self.concrete(part.ty);
-        if matches!(self.t.get(to), TyK::Error) {
+        if matches!(self.t.kind_ref(to), TyK::Error) {
             return part;
         }
         let ty = self.t.optional(to);

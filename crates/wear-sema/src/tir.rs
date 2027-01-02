@@ -215,11 +215,24 @@ impl TExpr {
     }
 }
 
-/// Walkers over the direct children, once for shared and once for mutable trees.
-macro_rules! walkers {
-    ($expr:ident, $stmt:ident, $iter:ident $(, $m:tt)?) => {
-        /// Calls `f` on all direct child expressions and statements of an expression.
-        pub fn $expr<'t>(e: &'t $($m)? TExpr, f: &mut dyn FnMut(&'t $($m)? TExpr), g: &mut dyn FnMut(&'t $($m)? TStmt)) {
+/// A way through a tree, once for shared and once for mutable ones: override the methods for what is of interest, and
+/// call the other two functions to go on inside. Children come in the order in which they are evaluated. Closures are
+/// not entered.
+macro_rules! visitor {
+    ($Visit:ident $(<$t:lifetime>)?, $expr:ident, $stmt:ident, $iter:ident $(, $m:tt)?) => {
+        pub trait $Visit $(<$t>)? {
+            fn expr(&mut self, e: &$($t)? $($m)? TExpr) {
+                $expr(self, e);
+            }
+            fn stmt(&mut self, s: &$($t)? $($m)? TStmt) {
+                $stmt(self, s);
+            }
+            fn block(&mut self, b: &$($t)? $($m)? TBlock) {
+                b.$iter().for_each(|s| self.stmt(s));
+            }
+        }
+
+        pub fn $expr<$($t,)? V: $Visit $(<$t>)? + ?Sized>(w: &mut V, e: &$($t)? $($m)? TExpr) {
             match &$($m)? e.kind {
                 TK::Error
                 | TK::Int(_)
@@ -258,24 +271,24 @@ macro_rules! walkers {
                 | TK::GenStep(a)
                 | TK::StepValue(a)
                 | TK::Step(a)
-                | TK::Await(a) => f(a),
+                | TK::Await(a) => w.expr(a),
                 TK::Binary(_, a, b)
                 | TK::And(a, b)
                 | TK::Or(a, b)
                 | TK::Index(a, b, _)
                 | TK::DictIndex(a, b)
                 | TK::Cmp(_, a, b) => {
-                    f(a);
-                    f(b);
+                    w.expr(a);
+                    w.expr(b);
                 }
                 TK::Cond(a, b, c) => {
-                    f(a);
-                    f(b);
-                    f(c);
+                    w.expr(a);
+                    w.expr(b);
+                    w.expr(c);
                 }
                 TK::Block(ss, v) => {
-                    ss.$iter().for_each(g);
-                    f(v);
+                    w.block(ss);
+                    w.expr(v);
                 }
                 TK::Call(_, xs)
                 | TK::CallMethod(_, xs)
@@ -287,76 +300,77 @@ macro_rules! walkers {
                 | TK::ListLit(xs)
                 | TK::SetLit(xs)
                 | TK::Concat(xs)
-                | TK::Print(xs, _) => xs.$iter().for_each(f),
+                | TK::Print(xs, _) => xs.$iter().for_each(|x| w.expr(x)),
                 TK::CallClosure(c, xs) => {
-                    f(c);
-                    xs.$iter().for_each(f);
+                    w.expr(c);
+                    xs.$iter().for_each(|x| w.expr(x));
                 }
                 TK::DictLit(kvs) => kvs.$iter().for_each(|(k, v)| {
-                    f(k);
-                    f(v);
+                    w.expr(k);
+                    w.expr(v);
                 }),
             }
         }
 
-        /// Direct child expressions and blocks of a statement.
-        pub fn $stmt<'t>(s: &'t $($m)? TStmt, f: &mut dyn FnMut(&'t $($m)? TExpr), b: &mut dyn FnMut(&'t $($m)? TBlock)) {
+        pub fn $stmt<$($t,)? V: $Visit $(<$t>)? + ?Sized>(w: &mut V, s: &$($t)? $($m)? TStmt) {
             match &$($m)? s.kind {
-                TS::Let(_, v) => v.$iter().for_each(f),
+                TS::Let(_, v) | TS::Return(v) => v.$iter().for_each(|v| w.expr(v)),
                 TS::Assign(p, v) | TS::OpAssign(p, _, v) | TS::StrAppend(p, v) => {
-                    f(p);
-                    f(v);
+                    w.expr(p);
+                    w.expr(v);
                 }
-                TS::Expr(e) | TS::Raise(e) => f(e),
+                TS::Expr(e) | TS::Raise(e) | TS::Yield(e) => w.expr(e),
                 TS::If(c, x, y) => {
-                    f(c);
-                    b(x);
-                    b(y);
+                    w.expr(c);
+                    w.block(x);
+                    w.block(y);
                 }
                 TS::Loop { cond, body, step } => {
-                    f(cond);
-                    b(body);
-                    b(step);
+                    w.expr(cond);
+                    w.block(body);
+                    w.block(step);
                 }
                 TS::ForRange { start, end, body, .. } => {
-                    f(start);
-                    f(end);
-                    b(body);
+                    w.expr(start);
+                    w.expr(end);
+                    w.block(body);
                 }
                 TS::Break | TS::Continue | TS::Pause => {}
-                TS::Return(e) => e.$iter().for_each(f),
-                TS::Yield(e) => f(e),
                 TS::Try { body, catches, finally } => {
-                    b(body);
-                    catches.$iter().for_each(|c| b(&$($m)? c.body));
-                    finally.$iter().for_each(b);
+                    w.block(body);
+                    catches.$iter().for_each(|c| w.block(&$($m)? c.body));
+                    finally.$iter().for_each(|b| w.block(b));
                 }
-                TS::Block(x) => b(x),
+                TS::Block(x) => w.block(x),
             }
         }
     };
 }
-walkers!(walk_expr, walk_stmt, iter);
-walkers!(walk_expr_mut, walk_stmt_mut, iter_mut, mut);
+visitor!(Visit<'t>, inside_expr, inside_stmt, iter);
+visitor!(VisitMut, inside_expr_mut, inside_stmt_mut, iter_mut, mut);
 
-/// Calls `f` on every block inside `b`, also on those inside expressions, and on `b` itself. Closures are not entered.
-pub fn each_block(b: &mut TBlock, f: &mut dyn FnMut(&mut TBlock)) {
-    fn expr(e: &mut TExpr, f: &mut dyn FnMut(&mut TBlock)) {
-        if let TK::Block(ss, x) = &mut e.kind {
-            each_block(ss, f);
-            return expr(x, f);
+/// Calls `f` for every direct part of an expression, but not for those of statements in it.
+pub fn each_part<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr)) {
+    struct Parts<'f, 't>(&'f mut dyn FnMut(&'t TExpr));
+    impl<'t> Visit<'t> for Parts<'_, 't> {
+        fn expr(&mut self, e: &'t TExpr) {
+            (self.0)(e);
         }
-        let mut inner = vec![];
-        walk_expr_mut(e, &mut |x| inner.push(x), &mut |_| {});
-        inner.into_iter().for_each(|x| expr(x, f));
+        fn block(&mut self, _: &'t TBlock) {}
     }
-    for s in b.iter_mut() {
-        let (mut es, mut bs) = (vec![], vec![]);
-        walk_stmt_mut(s, &mut |e| es.push(e), &mut |b| bs.push(b));
-        es.into_iter().for_each(|e| expr(e, f));
-        bs.into_iter().for_each(|b| each_block(b, f));
+    inside_expr(&mut Parts(f), e);
+}
+
+/// Calls `f` on every block inside `b`, also on those inside expressions, and on `b` itself, the inner ones first.
+pub fn each_block(b: &mut TBlock, f: &mut dyn FnMut(&mut TBlock)) {
+    struct Blocks<'f>(&'f mut dyn FnMut(&mut TBlock));
+    impl VisitMut for Blocks<'_> {
+        fn block(&mut self, b: &mut TBlock) {
+            b.iter_mut().for_each(|s| self.stmt(s));
+            (self.0)(b);
+        }
     }
-    f(b);
+    Blocks(f).block(b);
 }
 
 /// The variable in `{ if not set: raise UnboundLocalError(...); x }`, see `check/unset.rs`: still the same place.

@@ -17,12 +17,15 @@ const listen = (name) => (f) => { events[name] = f; return { dispose() {} }; };
 const record = (name) => (language, provider, ...triggers) => { providers[name] = { provider, triggers }; return { dispose() {} }; };
 const terminal = { name: "WeaR", show() {}, sendText: (line) => sent.push(line) };
 const vscode = {
-  Range: class { constructor(line, character) { Object.assign(this, { line, character }); } },
+  Range: class { constructor(line, character, endLine, endCharacter) { Object.assign(this, { line, character, endLine, endCharacter }); } },
   Location: class { constructor(uri, range) { Object.assign(this, { uri, range }); } },
   Diagnostic: class { constructor(range, message) { Object.assign(this, { range, message }); } },
-  CompletionItem: class { constructor(label) { this.label = label; } },
+  CompletionItem: class { constructor(label, kind) { Object.assign(this, { label, kind }); } },
+  CompletionItemKind: { Operator: 11, Keyword: 17 },
   MarkdownString: class { constructor(value) { this.value = value; } },
-  Hover: class { constructor(contents) { this.contents = contents; } },
+  Hover: class { constructor(contents, range) { Object.assign(this, { contents, range }); } },
+  SemanticTokensLegend: class { constructor(tokenTypes) { this.tokenTypes = tokenTypes; } },
+  SemanticTokens: class { constructor(data) { this.data = data; } },
   DocumentSymbol: class { constructor(name) { this.name = name; } },
   TextEdit: { replace: (range, text) => ({ range, text }) },
   Uri: { parse: (s) => s },
@@ -45,6 +48,7 @@ const vscode = {
     registerCompletionItemProvider: record("completion"),
     registerDefinitionProvider: record("definition"),
     registerDocumentFormattingEditProvider: record("formatting"),
+    registerDocumentSemanticTokensProvider: record("semantic"),
     registerDocumentSymbolProvider: record("symbols"),
     registerHoverProvider: record("hover"),
   },
@@ -68,6 +72,15 @@ const until = async (test, what) => {
 
 const context = { subscriptions: [] };
 try {
+  // The TextMate fallback is active before the server starts.
+  const { repository } = createRequire(import.meta.url)("../editors/vscode/syntaxes/wear.tmLanguage.json");
+  const testKeyword = (line) => repository.keywords.patterns.some(p => new RegExp(p.match, "u").test(line));
+  for (const word of ["test", "uji", "prueba", "teste", "essai", "prüfung", "pruefung", "テスト", "proef"]) {
+    check(testKeyword(`${word} "ok":`) && testKeyword(`${word} r'ok':`), `highlight ${word}`);
+    check(!testKeyword(`${word}()`) && !testKeyword(`x.${word}`), `${word} stays a name`);
+  }
+  check(new RegExp(repository.operators.patterns[0].match).exec("|>")?.[0] === "|>", "highlight the whole pipe");
+
   const util = file("util.wr", "def f() -> int:\n    return 'x'\n");
   const main = file("main.wr", "import util\nprint(util.f())\n");
   vscode.workspace.textDocuments.push(main, util);
@@ -87,6 +100,24 @@ try {
   const place = await definition.provider.provideDefinition(main, { line: 1, character: 11 });
   check(basename(place.uri) === "util.wr" && place.range.line === 0 && place.range.character === 4, "definition of util.f");
   check((await definition.provider.provideDefinition(main, { line: 1, character: 2 })) === null, "`print` has no definition");
+
+  const tests = file("uji.wr", '#lang id\r\nuji "angka":\r\n    pastikan (12 |> str) == "12"\r\n');
+  events.open(tests);
+  const { semantic, hover } = providers;
+  const colors = await semantic.provider.provideDocumentSemanticTokens(tests);
+  check(semantic.triggers[0].tokenTypes.join() === "keyword,operator", "semantic token legend");
+  check(colors.data.join() === "1,0,3,0,0,1,17,2,1,0", `test/pipe highlighting: ${colors.data}`);
+  const pipe = await hover.provider.provideHover(tests, { line: 2, character: 18 });
+  check(pipe.contents.value.includes("f(x, a)") && pipe.range.character === 17 && pipe.range.endCharacter === 19, "pipe hover");
+  const keywords = await completion.provider.provideCompletionItems(tests, { line: 3, character: 0 });
+  const uji = keywords.find(i => i.label === "uji");
+  check(uji.kind === vscode.CompletionItemKind.Keyword && uji.documentation.value.includes("wear test"), "named test");
+  const partial = file("uji.wr", '#lang id\r\n"😀" |');
+  events.change({ document: partial });
+  check(completion.triggers.includes("|"), "a bar starts the pipe completion");
+  const [bar] = await completion.provider.provideCompletionItems(partial, { line: 1, character: 6 });
+  check(bar.kind === vscode.CompletionItemKind.Operator && bar.label === "|>" && bar.insertText === "|>", "pipe completion");
+  check(bar.range.line === 1 && bar.range.character === 5 && bar.range.endCharacter === 6, "replace the bar once");
 
   // The terminal gets the names of files as they are.
   vscode.window.activeTextEditor = { document: file("a $HOME `id` it's.wr", "") };

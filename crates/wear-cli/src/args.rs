@@ -41,16 +41,18 @@ pub struct Opts {
     pub no_run: bool,
     pub quiet: bool,
     pub verbose: bool,
+    /// Shows how long every step took.
+    pub time: bool,
     pub help: bool,
 }
 
 /// Options that are accepted everywhere.
-const GLOBAL: &[&str] = &["--msg", "--lang", "--strict", "--quiet", "--verbose"];
+const GLOBAL: &[&str] = &["--msg", "--lang", "--strict", "--quiet", "--verbose", "--time"];
 
 const ALL: &[&str] = &[
     "--msg", "--lang", "--strict", "--quiet", "--verbose", "--target", "--release", "--debug", "--out", "--lib", "--cc", "--cflags",
     "--link", "--native-cpu", "--minimal", "--wasm", "--json", "--check", "--to", "--port", "--count", "--timeout", "--shard",
-    "--no-run", "--stdio", "--hir", "--ast", "--c", "--js",
+    "--no-run", "--stdio", "--hir", "--ast", "--c", "--js", "--mir", "--mir-c", "--time",
 ];
 
 /// How many positional arguments a command takes.
@@ -156,7 +158,8 @@ pub fn parse(words: &[String], allowed: &[&str], shape: Shape) -> Result<Opts, S
             "--strict" => crate::front::set_strict(),
             "--quiet" => opts.quiet = true,
             "--verbose" => opts.verbose = true,
-            "--hir" | "--ast" | "--c" | "--js" => opts.emit = Some(name[2..].to_string()),
+            "--time" => opts.time = true,
+            "--hir" | "--ast" | "--c" | "--js" | "--mir" | "--mir-c" => opts.emit = Some(name[2..].to_string()),
             _ => flag = false,
         }
         if flag {

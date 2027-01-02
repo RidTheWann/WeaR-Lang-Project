@@ -9,9 +9,12 @@ use crate::decorate::{blocks_mut, exprs_mut, ident, name, parts_mut, stmt};
 use crate::rebind::MARK;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::{Mark, Marks};
 
 pub fn module(b: &mut Block) {
-    block(b, &mut Names { count: &mut 0, before: "", wanted: has_star, top: true });
+    if Marks::of(b).has(Mark::LAMBDA) {
+        block(b, &mut Names { count: &mut 0, before: "", wanted: has_star, top: true });
+    }
 }
 
 /// The same for `lambda x, y=2: x + y`, for a program that calls it with one value and with two. False: there is none.
@@ -56,9 +59,11 @@ fn function(f: &mut FuncDef, first: &mut Block, count: &mut Names) {
     // `@timed(log=lambda *a: seen.append(a))`
     f.decorators.iter_mut().for_each(|d| expr(&mut d.expr, first, count));
     f.params.iter_mut().filter_map(|p| p.default.as_mut()).for_each(|e| expr(e, first, count));
-    let top = std::mem::replace(&mut count.top, false);
-    block(&mut f.body, count);
-    count.top = top;
+    if f.body.marks().has(Mark::LAMBDA) {
+        let top = std::mem::replace(&mut count.top, false);
+        block(&mut f.body, count);
+        count.top = top;
+    }
 }
 
 /// The name that the program shows for a function.
@@ -110,7 +115,7 @@ fn expr(e: &mut Expr, first: &mut Block, count: &mut Names) {
         generics: vec![],
         params: std::mem::take(params),
         ret: None,
-        body,
+        body: body.into(),
         export: false,
         decorators: vec![],
         cls: None,

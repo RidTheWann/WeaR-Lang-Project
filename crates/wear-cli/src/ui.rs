@@ -1,13 +1,17 @@
 //! Language of messages and small output helpers.
 
+use std::cell::Cell;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
 use wear_syntax::diag::Lang;
 
 /// 0 = not decided by the user or the environment, 1 = English, 2 = Indonesian.
 static LANG: AtomicU8 = AtomicU8::new(0);
-/// Language of the program text, used for diagnostics when nothing else decides.
-static SOURCE_LANG: AtomicU8 = AtomicU8::new(0);
+
+thread_local! {
+    /// Language of the program text that this thread works on, used for messages when nothing else decides.
+    static SOURCE_LANG: Cell<Lang> = const { Cell::new(Lang::En) };
+}
 
 pub fn set_lang(lang: Lang) {
     LANG.store(code(lang), Ordering::Relaxed);
@@ -15,7 +19,7 @@ pub fn set_lang(lang: Lang) {
 
 /// Records that the main file is written mostly in `lang`.
 pub fn set_source_lang(lang: Lang) {
-    SOURCE_LANG.store(code(lang), Ordering::Relaxed);
+    SOURCE_LANG.set(lang);
 }
 
 fn code(lang: Lang) -> u8 {
@@ -27,11 +31,11 @@ fn code(lang: Lang) -> u8 {
 
 /// Order: `--msg`, `WEAR_LANG`, an Indonesian locale, the language of the main file, English.
 pub fn lang() -> Lang {
-    let decided = match LANG.load(Ordering::Relaxed) {
-        0 => SOURCE_LANG.load(Ordering::Relaxed),
-        n => n,
-    };
-    if decided == 2 { Lang::Id } else { Lang::En }
+    match LANG.load(Ordering::Relaxed) {
+        0 => SOURCE_LANG.get(),
+        1 => Lang::En,
+        _ => Lang::Id,
+    }
 }
 
 pub fn parse_lang(name: &str) -> Option<Lang> {
@@ -77,6 +81,10 @@ pub fn stderr_color() -> bool {
     color(std::io::stderr().is_terminal())
 }
 
+pub fn stdout_color() -> bool {
+    color(std::io::stdout().is_terminal())
+}
+
 /// Writes to stdout. A closed pipe (`wear help | head`) ends the program quietly.
 pub fn out(text: &str) {
     let mut stdout = std::io::stdout().lock();
@@ -94,22 +102,23 @@ pub fn err(text: &str) {
     let _ = std::io::stderr().lock().write_all(text.as_bytes());
 }
 
-fn tagged(label: &str, tint: &str, text: &str) {
-    if stderr_color() {
-        err(&format!("\x1b[1m{tint}{label}\x1b[0m\x1b[1m: {text}\x1b[0m\n"));
-    } else {
-        err(&format!("{label}: {text}\n"));
-    }
+fn tagged(label: &str, tint: &str, text: &str, color: bool) -> String {
+    if color { format!("\x1b[1m{tint}{label}\x1b[0m\x1b[1m: {text}\x1b[0m\n") } else { format!("{label}: {text}\n") }
+}
+
+/// An error as a line of a report.
+pub fn error_line(text: &str, color: bool) -> String {
+    tagged(&tr!("error", "galat"), "\x1b[31m", text, color)
 }
 
 pub fn error(text: &str) {
-    tagged(&tr!("error", "galat"), "\x1b[31m", text);
+    err(&error_line(text, stderr_color()));
 }
 
 pub fn note(text: &str) {
-    tagged(&tr!("note", "catatan"), "\x1b[34m", text);
+    err(&tagged(&tr!("note", "catatan"), "\x1b[34m", text, stderr_color()));
 }
 
 pub fn help(text: &str) {
-    tagged(&tr!("help", "saran"), "\x1b[34m", text);
+    err(&tagged(&tr!("help", "saran"), "\x1b[34m", text, stderr_color()));
 }

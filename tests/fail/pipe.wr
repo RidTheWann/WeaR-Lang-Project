@@ -1,0 +1,18 @@
+def add(a: int, b: int) -> int: return a + b
+xs = [3, 1, 2]
+print(xs |> 5)  # error: `|>` needs a function on its right side
+print(xs |> len + 1)  # error: `|>` needs a function on its right side
+print(1 |> add(_, _))  # error: the value of `|>` can have only one place
+print("a-b" |> _.replace("-", _))  # error: the value of `|>` can have only one place
+print(1 |> add(_, _ + 1))  # error: the value of `|>` can have only one place
+print(1 |> add(2, _ + 1))  # error: `|>` cannot put its value here
+print(xs |> sum(x for x in _))  # error: `|>` cannot put its value here
+print(1 |> add(2, _).bit_length())  # error: `|>` cannot put its value here
+1 |> print(f"{_}")  # error: `|>` cannot put its value here
+print(0 |> xs[_])  # error: `|>` cannot put its value here
+xs |> _[0] = 5  # error: the result of `|>` is a value, it cannot be changed
+xs |> _[0] += 5  # error: the result of `|>` is a value, it cannot be changed
+xs |> _ = [1]  # error: the result of `|>` is a value, it cannot be changed
+del xs |> _[0]  # error: the result of `|>` is a value, it cannot be changed
+xs |> sorted = [1]  # error: cannot assign to the result of a call
+print(xs |>)  # error: `|>` needs a value on its right side

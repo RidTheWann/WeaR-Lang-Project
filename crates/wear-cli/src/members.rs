@@ -28,7 +28,7 @@ impl File {
         let id = map.add("", text);
         let (module, diags) = front::parse(&map, id, dialect);
         let broken = diags.iter().any(|d| d.is_error());
-        File { path, std, text: std::mem::take(&mut map.files[0].text), module, broken }
+        File { path, std, text: std::mem::take(&mut map.files[0].text).into_owned(), module, broken }
     }
 }
 
@@ -291,8 +291,8 @@ impl<'a> World<'a> {
                 out.extend(self.exports(m));
             }
         }
-        // The parser adds names of its own.
-        out.retain(|f| f.decl.name == self.written(f) || !f.decl.name.starts_with("__"));
+        // The parser adds names of its own. Named test blocks are not callable functions.
+        out.retain(|f| !f.decl.name.starts_with(TEST) && (f.decl.name == self.written(f) || !f.decl.name.starts_with("__")));
         out
     }
 
@@ -305,7 +305,7 @@ impl<'a> World<'a> {
     fn exports(&self, m: usize) -> Vec<Found<'a>> {
         let public = |d: &&Decl| {
             let own = !matches!(d.what, What::Module { .. } | What::From(..)) || self.file(m).std.is_some();
-            own && !d.name.starts_with('_')
+            own && !d.name.starts_with('_') && !d.name.starts_with(TEST)
         };
         self.index(m).top().iter().filter(public).map(|d| Found::new(m, d.clone())).collect()
     }
@@ -835,7 +835,9 @@ impl<'a> World<'a> {
         let iter = |t| self.builtin("iter", vec![t]);
         match name {
             "int" | "float" | "str" | "bool" => self.builtin(name, vec![]),
-            "list" | "sorted" | "reversed" | "filter" => self.list(element((name == "filter") as usize)),
+            "list" | "sorted" | "reversed" => self.list(element(0)),
+            // `xs |> filter(f)`: what comes through a pipe stands in front.
+            "filter" => self.list(element(args.first().is_none_or(|a| a.value.span.lo > callee.span.lo) as usize)),
             "set" | "frozenset" => self.builtin(name, vec![element(0)]),
             "range" => iter(self.builtin("int", vec![])),
             "enumerate" => iter(Some(Ty::Tuple(vec![self.builtin("int", vec![]), element(0)]))),
@@ -896,7 +898,7 @@ impl<'a> World<'a> {
 /// The modules that an `import` can name: the library, the packages and the files next to this one.
 pub fn importable(path: &Path) -> Vec<String> {
     let mut out: Vec<String> = std_module_names().map(|m| m.replace('/', ".")).collect();
-    out.extend(Lookup::new(path).names());
+    out.extend(Lookup::new(path, None).names());
     let own = path.file_stem().map(|s| s.to_os_string());
     for entry in path.parent().and_then(|p| std::fs::read_dir(p).ok()).into_iter().flatten().flatten() {
         let file = entry.path();

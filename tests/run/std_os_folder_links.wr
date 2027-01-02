@@ -1,0 +1,34 @@
+# A link to a folder is used like the folder and removed like a file: what it leads to stays as it is.
+import os, shutil
+from pathlib import Path
+
+os.makedirs("fl/real/inner")
+Path("fl/real/inner/deep.txt").write_text("deep")
+os.symlink("real", "fl/link")
+print(os.path.isdir("fl/link"), os.path.islink("fl/link"), os.listdir("fl/link"), open("fl/link/inner/deep.txt").read())
+os.symlink("later", "fl/early", target_is_directory=True)
+print(os.path.lexists("fl/early"), os.path.exists("fl/early"))
+os.mkdir("fl/later")
+print(os.path.isdir("fl/early"), os.listdir("fl/early"))
+
+os.remove("fl/link")
+print(os.path.lexists("fl/link"), os.listdir("fl/real"))
+Path("fl/path").symlink_to("real")
+print(Path("fl/path").is_dir(), sorted(p.name for p in Path("fl/path").iterdir()))
+Path("fl/path").unlink()
+print(os.path.lexists("fl/path"), os.listdir("fl/real"))
+
+# a folder with links inside: one to another folder, one to its own parent, one that leads nowhere
+os.symlink(os.path.abspath("fl/real"), "fl/later/out")
+os.symlink("..", "fl/later/up")
+os.symlink("none", "fl/later/broken")
+print(sorted(os.listdir("fl/later")))
+shutil.rmtree("fl/later")
+print(os.path.exists("fl/later"), os.path.exists("fl/early"), os.listdir("fl/real/inner"))
+os.unlink("fl/early")
+try:
+    os.remove("fl/real")
+except OSError:
+    print("a folder itself is not removed")
+shutil.rmtree("fl")
+print(os.path.exists("fl"))

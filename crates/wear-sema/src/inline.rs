@@ -4,7 +4,9 @@
 //! the call in between the backends recognise more patterns, the C compiler has less to do, and a
 //! panic shows the line of the program instead of a line of the library.
 
+use crate::draft::Draft;
 use crate::walk::{walk_expr, Visit};
+use wear_ir::uses::Use;
 use wear_ir::*;
 use wear_syntax::source::{FileId, Span};
 
@@ -12,17 +14,31 @@ use wear_syntax::source::{FileId, Span};
 const SIZE: usize = 8;
 
 /// `is_std` tells which files belong to the library.
-pub fn inline(p: &mut Program, is_std: &dyn Fn(FileId) -> bool) {
+pub fn inline(d: &mut Draft, is_std: &dyn Fn(FileId) -> bool) {
+    let Draft { program: p, uses, .. } = d;
+    let small = |f: &Func| if is_std(f.span.file) { small_body(f) } else { None };
+    let mut v = Inliner { small: p.funcs.iter().map(small).collect(), changed: false, locals: vec![] };
     // Wrappers of wrappers: once for each level.
     for _ in 0..4 {
-        let small = p.funcs.iter().map(|f| if is_std(f.span.file) { small_body(f) } else { None }).collect();
-        let mut v = Inliner { small, changed: false, locals: vec![] };
-        for f in &mut p.funcs {
-            v.locals = f.locals.iter().map(|l| !l.boxed && !l.mutated).collect();
+        let mut changed = vec![];
+        for (i, f) in p.funcs.iter_mut().enumerate() {
+            if !uses.of(i).iter().any(|u| matches!(u, Use::Call(f) if v.small[f.0 as usize].is_some())) {
+                continue;
+            }
+            v.locals.clear();
+            v.locals.extend(f.locals.iter().map(|l| !l.boxed && !l.mutated));
+            v.changed = false;
             v.block(&mut f.body);
+            if v.changed {
+                changed.push(i);
+            }
         }
-        if !v.changed {
+        if changed.is_empty() {
             break;
+        }
+        for f in changed {
+            uses.update(p, f);
+            v.small[f] = small(&p.funcs[f]);
         }
     }
 }

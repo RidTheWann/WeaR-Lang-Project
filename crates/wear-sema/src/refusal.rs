@@ -138,7 +138,7 @@ fn is_it(s: &Stmt) -> bool {
 }
 
 fn returns_it(b: &Block) -> bool {
-    b.iter().any(|s| is_it(s) || crate::scan::child_blocks(s).into_iter().any(returns_it))
+    b.iter().any(|s| is_it(s) || crate::scan::child_blocks(s).any(returns_it))
 }
 
 /// The method says about some operands that it does not know them.
@@ -147,7 +147,7 @@ pub fn refuses(f: &FuncDef) -> bool {
         b.iter().any(|s| {
             let here = matches!(&s.kind, StmtKind::Raise(Some(Expr { kind: ExprKind::Call { callee, .. }, .. }), _)
                 if matches!(&callee.kind, ExprKind::Name(n) if &**n == REFUSE));
-            here || crate::scan::child_blocks(s).into_iter().any(block)
+            here || crate::scan::child_blocks(s).any(block)
         })
     }
     block(&f.body)

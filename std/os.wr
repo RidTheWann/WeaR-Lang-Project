@@ -378,9 +378,14 @@ def utime(path, times: (float, float)? = none):
     access, change = times ?? (now, now)
     if not _host.utime(__path(path), access, change):
         _host.fail(__path(path))
+# Windows has a kind of links for files and one for folders. A target that exists tells which one is right;
+# `target_is_directory` is for a folder that comes later.
 def symlink(src, dst, target_is_directory: bool = false):
-    if not _host.symlink(__path(src), __path(dst), target_is_directory):
-        _host.fail(__path(src), __path(dst))
+    target = __path(src)
+    link = __path(dst)
+    folder = target_is_directory or _host.windows and isdir(join(dirname(link), target))
+    if not _host.symlink(target, link, folder):
+        _host.fail(target, link)
 def readlink(path) -> str:
     text = _host.readlink(__path(path))
     if text == "":

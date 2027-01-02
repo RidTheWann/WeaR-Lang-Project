@@ -4,7 +4,7 @@
 
 use crate::scan::{self, Name};
 use crate::ways::{Key, Ways};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
@@ -80,7 +80,7 @@ struct Order {
 
 pub fn find<'a>(modules: impl Iterator<Item = &'a Block>) -> Aliases {
     let mut found = Aliases::default();
-    let (mut fields, mut changed) = (vec![], HashSet::new());
+    let (mut fields, mut changed) = (vec![], HashSet::default());
     for m in modules {
         function(&[], m, &mut found, &mut |o| {
             fields.append(&mut o.fields);
@@ -93,7 +93,7 @@ pub fn find<'a>(modules: impl Iterator<Item = &'a Block>) -> Aliases {
 
 /// The variables of the surrounding functions that the functions in `body` change.
 fn changed_inside(body: &Block) -> HashSet<Name> {
-    let mut all = HashSet::new();
+    let mut all = HashSet::default();
     each_inner(body, &mut |params, b| {
         let mut o = Order::default();
         o.block(b);
@@ -106,7 +106,7 @@ fn changed_inside(body: &Block) -> HashSet<Name> {
 
 /// The variables that functions in `body` mention without having them.
 fn mentioned_inside(body: &Block) -> HashSet<Name> {
-    let mut all = HashSet::new();
+    let mut all = HashSet::default();
     each_inner(body, &mut |params, b| all.extend(scan::free_names(params, b)));
     all
 }
@@ -170,7 +170,7 @@ fn returned(b: &Block, out: &mut Vec<(Name, Span)>) {
         match &s.kind {
             StmtKind::Return(Some(e)) => expr(e, out),
             StmtKind::Func(_) | StmtKind::Class(_) => {}
-            _ => scan::child_blocks(s).into_iter().for_each(|b| returned(b, out)),
+            _ => scan::child_blocks(s).for_each(|b| returned(b, out)),
         }
     }
 }
@@ -188,8 +188,8 @@ fn each_inner(b: &Block, f: &mut dyn FnMut(&[Param], &Block)) {
             StmtKind::Func(d) => f(&d.params, &d.body),
             StmtKind::Class(c) => c.methods.iter().for_each(|m| f(&m.params, &m.body)),
             _ => {
-                scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, f));
-                scan::child_blocks(s).into_iter().for_each(|b| each_inner(b, f));
+                scan::stmt_exprs(s).for_each(|e| expr(e, f));
+                scan::child_blocks(s).for_each(|b| each_inner(b, f));
             }
         }
     }
@@ -281,8 +281,8 @@ impl Order {
                 orelse.iter().for_each(|b| self.block(b));
             }
             _ => {
-                scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e, Kept::Yes));
-                scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+                scan::stmt_exprs(s).for_each(|e| self.expr(e, Kept::Yes));
+                scan::child_blocks(s).for_each(|b| self.block(b));
             }
         }
     }

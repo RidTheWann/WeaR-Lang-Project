@@ -16,9 +16,11 @@
 use crate::decorate::{blocks_mut, exprs_mut, parts_mut};
 use crate::modules::ModId;
 use crate::scan::{self, Name};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
 
@@ -58,13 +60,11 @@ pub fn plain_names(d: &mut Diag) {
 /// reads the variable of the outer one (`count += 1`; Python has an error there, here it means the outer one).
 pub fn own_variables(b: &mut Block, diags: &mut Vec<Diag>) {
     let mut count = 0;
-    each_function(b, &mut |f| own(f, &HashSet::new(), &mut count, diags));
+    each_function(b, &mut |f| own(f, &HashSet::default(), &mut count, diags));
 }
 
 fn own(f: &mut FuncDef, outer: &HashSet<Name>, count: &mut usize, diags: &mut Vec<Diag>) {
-    let mut inside = false;
-    each_function(&mut f.body, &mut |_| inside = true);
-    if outer.is_empty() && !inside {
+    if outer.is_empty() && !f.body.marks().own.has(Mark::FUNC | Mark::TYPE) {
         return;
     }
     let mut made = Made::default();
@@ -132,13 +132,13 @@ impl Made {
                 StmtKind::Global(names) | StmtKind::Nonlocal(names) => self.outer.extend(names.iter().map(|n| n.name.clone())),
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| scan::walrus_names(e, &mut found));
+            scan::stmt_exprs(s).for_each(|e| scan::walrus_names(e, &mut found));
             for f in found {
                 if !self.names.iter().any(|n| n.0 == f.0) {
                     self.names.push(f);
                 }
             }
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+            scan::child_blocks(s).for_each(|b| self.block(b));
         }
     }
 }
@@ -436,7 +436,7 @@ fn apply(body: &mut Block, params: Option<&[Param]>, name: &Name, at_once: bool,
     let Some(&first) = webs.first().filter(|_| webs.len() > 1) else { return false };
     let keep = end.unwrap_or(first);
     let base = name.split(MARK).next().unwrap_or(name);
-    let mut titles: HashMap<usize, Name> = HashMap::new();
+    let mut titles: HashMap<usize, Name> = HashMap::default();
     for i in webs.into_iter().filter(|&i| i != keep) {
         *count += 1;
         titles.insert(i, format!("{base}{MARK}{count}").into());
@@ -526,7 +526,7 @@ fn binds(target: &Expr, name: &Name) -> bool {
 
 impl<'n> Webs<'n> {
     fn new(name: &'n Name) -> Self {
-        Webs { name, ids: HashMap::new(), nodes: vec![], now: Flow { live: true, ..Flow::default() }, loops: vec![], tries: vec![], whole: false, at_once: false, bad: false }
+        Webs { name, ids: HashMap::default(), nodes: vec![], now: Flow { live: true, ..Flow::default() }, loops: vec![], tries: vec![], whole: false, at_once: false, bad: false }
     }
 
     fn node(&mut self, at: usize) -> usize {
@@ -1005,8 +1005,8 @@ impl Found {
                 }
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e, name));
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b, name));
+            scan::stmt_exprs(s).for_each(|e| self.expr(e, name));
+            scan::child_blocks(s).for_each(|b| self.block(b, name));
         }
     }
 

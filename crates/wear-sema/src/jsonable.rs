@@ -13,7 +13,7 @@ use crate::decorate::{blocks_mut, call, exprs_mut, ident, method, name, named_ty
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -119,7 +119,7 @@ impl Pass {
     /// An object with the method `default`. Variables of the functions around become its fields.
     fn encoder(&mut self, mut f: Expr, at: Span) -> Expr {
         let free = scan::free_in_expr(&f);
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let kept: Vec<Name> = self.locals.iter().filter(|n| free.contains(*n) && seen.insert((*n).clone())).cloned().collect();
         rewrite_expr(&mut f, &mut |e| {
             if let ExprKind::Name(n) = &e.kind {

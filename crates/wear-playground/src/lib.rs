@@ -91,7 +91,7 @@ pub unsafe extern "C" fn format(ptr: *const u8, len: usize, flags: u32) -> *mut 
     give(text_json(&text, wear_syntax::fmt::format(&text, &Default::default()), language(flags)))
 }
 
-/// `[{"code", "name", "native", "keywords": [string], "library": [string]}]`
+/// `[{"code", "name", "native", "keywords": [string], "testWords": [string], "library": [string]}]`
 #[no_mangle]
 pub extern "C" fn dialects() -> *mut u8 {
     give(array(dialect::all().iter().map(dialect_json)))
@@ -142,7 +142,7 @@ fn language(flags: u32) -> Lang {
 fn compile_json(text: &str, lang: Lang) -> String {
     let mut map = SourceMap::new();
     let main = map.add(FILE, text);
-    let options = Options { target: Target::Js, dialect: None, strict: false };
+    let options = Options { target: Target::Js, dialect: None, strict: false, tests: Default::default() };
     match wear_sema::compile(&mut map, main, &NoFiles, &options) {
         Ok(mut output) => {
             let problems = wear_backend_js::gpu::check(&mut output.program);
@@ -199,9 +199,11 @@ fn diagnostics_json(map: &SourceMap, diags: &[Diag], lang: Lang) -> String {
 
 fn dialect_json(d: &Dialect) -> String {
     let keywords = array(d.keywords.iter().flat_map(|(_, words)| words).map(|w| quote(&w.text)));
+    // The editor needs every spelling to distinguish a named test from an ordinary identifier.
+    let test_words = array(d.spellings("test").iter().map(|w| quote(w)));
     let library = array(d.library.iter().flat_map(|(_, words)| words).map(|w| quote(w)));
     format!(
-        "{{\"code\":{},\"name\":{},\"native\":{},\"keywords\":{keywords},\"library\":{library}}}",
+        "{{\"code\":{},\"name\":{},\"native\":{},\"keywords\":{keywords},\"testWords\":{test_words},\"library\":{library}}}",
         quote(&d.code),
         quote(&d.name),
         quote(&d.native)
@@ -249,6 +251,14 @@ mod tests {
         assert_eq!(read(version()), format!("\"{}\"", env!("CARGO_PKG_VERSION")));
         assert_eq!(read(give(quote("a\"\\\n\u{1}é"))), "\"a\\\"\\\\\\n\\u0001é\"");
         assert!(read(dialects()).contains("\"fungsi\""));
+    }
+
+    #[test]
+    fn test_words_include_localized_aliases() {
+        let table = read(dialects());
+        assert!(table.contains(r#""testWords":["test"]"#));
+        assert!(table.contains(r#""testWords":["uji"]"#));
+        assert!(table.contains(r#""testWords":["prüfung","pruefung"]"#));
     }
 
     #[test]

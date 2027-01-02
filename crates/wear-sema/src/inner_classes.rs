@@ -15,9 +15,10 @@ use crate::decls::Decls;
 use crate::decorate::{blocks_mut, rewrite, rewrite_expr};
 use crate::modules::Loaded;
 use crate::scan::Name;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::diag::Diag;
 
 /// The last part of the name: `__name__` in Python.
@@ -98,7 +99,7 @@ fn collect(b: &mut Block, out: &mut Classes) {
                 (c.name.name.clone(), c.bases().map(|b| path(b).into()).collect())
             }
             StmtKind::Enum(e) => (e.name.name.clone(), vec![]),
-            StmtKind::Func(f) if f.body.iter().any(has_class) => {
+            StmtKind::Func(f) if has_class(&f.body) => {
                 collect(&mut Rc::make_mut(f).body, out);
                 continue;
             }
@@ -109,7 +110,7 @@ fn collect(b: &mut Block, out: &mut Classes) {
         };
         if let StmtKind::Class(c) = &mut s.kind {
             for i in 0..c.methods.len() {
-                if c.methods[i].body.iter().any(has_class) {
+                if has_class(&c.methods[i].body) {
                     collect(&mut Rc::make_mut(&mut Rc::make_mut(c).methods[i]).body, out);
                 }
             }
@@ -121,15 +122,19 @@ fn collect(b: &mut Block, out: &mut Classes) {
     }
 }
 
-fn has_class(s: &Stmt) -> bool {
-    matches!(s.kind, StmtKind::Class(_) | StmtKind::Enum(_)) || crate::scan::child_blocks(s).into_iter().flatten().any(has_class)
+/// Classes in functions inside do not count.
+fn has_class(c: &Code) -> bool {
+    fn has(s: &Stmt) -> bool {
+        matches!(s.kind, StmtKind::Class(_) | StmtKind::Enum(_)) || crate::scan::child_blocks(s).flatten().any(has)
+    }
+    c.marks().own.has(Mark::TYPE) && c.iter().any(has)
 }
 
 impl Classes {
     /// The class `name` in the body of `class` or of one above it.
     fn find(&self, class: &str, name: &str) -> Option<Name> {
         let mut todo = vec![Name::from(class)];
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         while let Some(c) = todo.pop() {
             if let Some(n) = self.inner.get(&*format!("{c}.{name}")) {
                 return Some(n.clone());
@@ -145,7 +150,7 @@ impl Classes {
     fn replaced(&self, class: &Name, name: &str) -> Option<&Name> {
         let is_below = |c: &&Name| {
             let mut todo = vec![*c];
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             while let Some(c) = todo.pop() {
                 if seen.insert(c) {
                     todo.extend(self.bases.get(c).into_iter().flatten());

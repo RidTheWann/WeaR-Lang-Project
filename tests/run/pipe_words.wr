@@ -1,0 +1,13 @@
+# Functions that the compiler treats in a special way, without a parenthesis behind the name
+print({int: "number", str: "text"}[3 |> type], {str: 1}.get("a" |> type))
+pairs = zip([1, 2], "ab")
+pairs |> next |> print
+pairs |> next |> print
+
+class P:
+    def __init__(self): self.x = 1
+P() |> vars |> print
+print("x" in (P() |> dir))
+
+"<{}>".format |> map(_, [1, 2]) |> list |> print
+"{}-{}".format |> map(_, [1, 2], [3, 4]) |> list |> print

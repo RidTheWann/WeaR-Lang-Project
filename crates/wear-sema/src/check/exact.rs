@@ -10,7 +10,7 @@ const LARGEST: i128 = 1 << 53;
 impl<'a> Checker<'a> {
     /// `for i in range(n)`: no loop has so many rounds that `i` gets beyond 2**53.
     pub(super) fn note_counter(&mut self, var: VarId, start: &TExpr, step: i64) {
-        let w = &self.cxr().writes;
+        let w = self.cxr().writes();
         let name = &self.cxr().vars[var.ix()].name;
         let only_counts = w.names.get(name) == w.loops.get(name);
         if only_counts && step.abs() <= 16 && matches!(start.kind, TK::Int(n) if n.abs() < 1 << 40) {

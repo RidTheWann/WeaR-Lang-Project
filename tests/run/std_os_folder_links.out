@@ -1,0 +1,10 @@
+true true ['inner'] deep
+true false
+true []
+false ['inner']
+true ['inner']
+false ['inner']
+['broken', 'out', 'up']
+false false ['deep.txt']
+a folder itself is not removed
+false

@@ -39,12 +39,12 @@ impl<'a> Checker<'a> {
         if self.d.ty(da).children.is_empty() || !self.is_class(a) || !self.is_class(b) || self.cxr().env.is_std {
             return (None, vec![]);
         }
-        let own = |s: &Self, t: Ty| matches!(s.t.get(t), TyK::Nom(d, _) if s.d.ty(d).methods.contains_key(reflected));
+        let own = |s: &Self, t: Ty| matches!(s.t.kind_ref(t), &TyK::Nom(d, _) if s.d.ty(d).methods.contains_key(reflected));
         let mut first = Some(b);
         while let Some(t) = first.filter(|t| !own(self, *t)) {
             first = self.base_type(t);
         }
-        let first = first.filter(|t| *t != a && self.is_subtype(*t, a) && !matches!(self.t.get(*t), TyK::Nom(d, _) if d == da || self.d.is_a(da, d)));
+        let first = first.filter(|t| *t != a && self.is_subtype(*t, a) && !matches!(self.t.kind_ref(*t), &TyK::Nom(d, _) if d == da || self.d.is_a(da, d)));
         let related = self.d.is_a(da, db) || self.d.is_a(db, da);
         let mut below = if related { self.classes_below(b) } else { vec![] };
         below.retain(|t| own(self, *t) && *t != a && self.is_subtype(*t, a) && self.may_have_objects(*t));
@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
     /// in those below it.
     fn always_refuses(&mut self, r: &TExpr, ty: Ty, method: &str) -> bool {
         let refuses = matches!(r.kind, TK::Call(i, _) | TK::CallMethod(i, _) if self.insts[i.ix()].only_raises);
-        let TyK::Nom(d, _) = self.t.get(ty) else { return refuses };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return refuses };
         let mut below = self.d.ty(d).children.clone();
         while let Some(c) = below.pop() {
             if self.d.ty(c).methods.contains_key(method) {
@@ -121,7 +121,7 @@ impl<'a> Checker<'a> {
             return Ok(self.right_operator(a, b, reflected, span));
         }
         // Two objects of the same class: Python does not ask the second one.
-        let alone = |s: &Self, t: Ty| !s.is_class(t) || matches!(s.t.get(t), TyK::Nom(d, _) if s.d.ty(d).children.is_empty());
+        let alone = |s: &Self, t: Ty| !s.is_class(t) || matches!(s.t.kind_ref(t), &TyK::Nom(d, _) if s.d.ty(d).children.is_empty());
         if self.t.zonk(a.ty) == self.t.zonk(b.ty) && alone(self, a.ty) {
             return Err((a, b));
         }

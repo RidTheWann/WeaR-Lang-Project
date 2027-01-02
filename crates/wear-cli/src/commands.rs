@@ -6,9 +6,10 @@ use crate::front::{self, DiskLoader, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::json::Json;
 use crate::support::Os;
 use crate::ui::{self, tr};
-use crate::{packages, wasm, web};
+use crate::{clock, kilat, packages, project, wasm, web};
 use std::path::{Path, PathBuf};
 use wear_backend_c::CTarget;
+use wear_sema::Tests;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::SourceMap;
 
@@ -28,16 +29,19 @@ fn one_file<'a>(opts: &'a Opts, command: &str) -> Result<&'a str, i32> {
 // -------------------------------------------------------------------- build
 
 pub fn build(opts: &Opts) -> Result<i32, i32> {
-    let file = one_file(opts, "build")?;
+    let path = project::main_file(opts, "build")?;
     let kind = Kind::parse(opts.target.as_deref()).map_err(usage)?;
-    let path = Path::new(file);
-    let out = output_path(path, &kind, opts)?;
+    let out = output_path(&path, &kind, opts)?;
     let mode = opts.mode.unwrap_or(Mode::Release);
-    let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    clock::step("check");
     let program = unit.program()?;
     let mut made = vec![out.clone()];
     let mut hint = None;
+    // Without an option: as fast as possible where that works, otherwise as fast a program as possible.
+    let code = opts.mode.is_none().then(|| kilat::build(program, &unit.map, &kind, Mode::Quick, opts)).flatten();
     match &kind {
+        _ if code.is_some() => build::write_program(&out, &code.unwrap_or_default())?,
         Kind::Native | Kind::System(_) => {
             let cc = build::need_cc(&kind, opts)?;
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, opts.lib)?;
@@ -83,6 +87,7 @@ pub fn build(opts: &Opts) -> Result<i32, i32> {
             build::write_file(&out, html.as_bytes())?;
         }
     }
+    clock::step("write");
     if !opts.quiet {
         for path in made {
             let size = path.metadata().map(|m| m.len()).unwrap_or(0);
@@ -183,9 +188,10 @@ fn default_name(stem: &str, kind: &Kind, os: Os, lib: bool) -> String {
 // -------------------------------------------------------------------- check
 
 pub fn check(opts: &Opts) -> Result<i32, i32> {
-    if opts.files.is_empty() {
-        return Err(usage(tr!("usage: wear check <file.wr>...", "pemakaian: wear check <berkas.wr>...")));
-    }
+    let paths: Vec<_> = match opts.files.as_slice() {
+        [] => vec![project::main_file(opts, "check")?],
+        files => files.iter().map(|name| project::entry_path(name)).collect(),
+    };
     let target = match opts.target.as_deref() {
         // Test targets of `wear selftest` differ only in flags.
         Some("native-debug") => wear_sema::Target::Native,
@@ -193,18 +199,16 @@ pub fn check(opts: &Opts) -> Result<i32, i32> {
     };
     let mut ok = true;
     let mut all = vec![];
-    for file in &opts.files {
-        let path = Path::new(file);
+    for path in &paths {
         let (map, diags) = match front::read_source(path) {
             Ok(text) => {
-                front::note_language(&text);
-                let unit = front::analyse(path, text, target, opts.dialect.as_deref(), DiskLoader::default());
+                let unit = front::analyse(path, text, target, opts.dialect.as_deref(), DiskLoader::default(), Tests::Check);
                 (unit.map, unit.diags)
             }
             Err(message) => {
                 ok = false;
                 if opts.json {
-                    let position = [("file", Json::str(file.as_str())), ("line", Json::num(1)), ("col", Json::num(1))];
+                    let position = [("file", Json::str(path.to_string_lossy())), ("line", Json::num(1)), ("col", Json::num(1))];
                     let mut pairs = vec![("severity", Json::str("error"))];
                     pairs.extend(position);
                     pairs.extend([("message", Json::str(message.clone())), ("en", Json::str(message.clone())), ("id", Json::str(message))]);
@@ -357,6 +361,7 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
         _ => Kind::Native,
     };
     let unit = front::compile_file(path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    clock::step("check");
     let program = unit.program()?;
     match what {
         "js" => ui::out(&build::emit_js(program, &unit.map, opts.lib).code),
@@ -364,6 +369,34 @@ pub fn emit(opts: &Opts) -> Result<i32, i32> {
             let target = if kind == Kind::Wasm { CTarget::Wasm } else { CTarget::Native };
             let mode = opts.mode.unwrap_or(Mode::Release);
             ui::out(&build::emit_c(program, &unit.map, target, mode, opts.lib)?.source);
+        }
+        "mir" | "mir-c" => {
+            let names = std::cell::RefCell::new(vec![]);
+            let external = |name: &str| {
+                let mut names = names.borrow_mut();
+                let at = names.iter().position(|n| n == name).unwrap_or(names.len());
+                if at == names.len() {
+                    names.push(name.to_string());
+                }
+                Some(at as u32)
+            };
+            let Some(mut module) = wear_backend_native::lower::program(program, &unit.map, &external) else {
+                ui::error("this program needs a C compiler");
+                return Err(EXIT_COMPILE_ERROR);
+            };
+            clock::step("lower");
+            if opts.mode != Some(Mode::Debug) {
+                let code = wear_backend_native::encode(&module, &Default::default());
+                clock::step("code");
+                ui::note(&format!("{} bytes of code", code.iter().map(|c| c.bytes.len()).sum::<usize>()));
+                module.funs = wear_backend_native::optimized(&module);
+                clock::step("optimise");
+            }
+            if what == "mir" {
+                module.funs.iter().for_each(|f| ui::out(&wear_backend_native::mir::dump(f)));
+            } else {
+                ui::out(&wear_backend_native::mirc::program(&module, &names.borrow()));
+            }
         }
         _ => ui::out(&program.dump()),
     }

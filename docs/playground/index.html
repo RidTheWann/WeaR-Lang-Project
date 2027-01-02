@@ -53,6 +53,16 @@ h1 span { color: var(--soft); font-weight: 400; }
 .primary:hover { background: var(--accent); filter: brightness(1.1); }
 .primary.stop { background: var(--error); color: var(--bg); }
 #examples { max-width: 220px; }
+#my-program { color: var(--accent); font-weight: 600; text-underline-offset: 3px; }
+#lesson-bar {
+  display: flex; align-items: center; padding: 6px 10px; gap: 6px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+#lessons { min-width: 0; flex: 1; font-weight: 600; }
+#expected { overflow: auto; max-height: 40%; border-top: 1px solid var(--line); }
+#expected summary { padding: 8px 12px; cursor: pointer; background: var(--panel); color: var(--soft); }
+#matches { color: var(--accent); font-weight: 600; margin-left: 10px; }
+#expected pre { margin: 0; font: 13.5px/1.55 var(--mono); padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 section { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -81,6 +91,13 @@ section + section { border-left: 1px solid var(--line); }
 .editor:focus-within #gutter { border-right-color: var(--accent); }
 .k { color: var(--keyword); font-weight: 600; } .s { color: var(--string); } .n { color: var(--number); }
 .c { color: var(--comment); font-style: italic; } .b { color: var(--builtin); } .t { color: var(--type); }
+
+#syntax-help {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+#syntax-help code { color: var(--keyword); font: 600 14px var(--mono); }
+#complete kbd { margin-left: 8px; color: var(--soft); font: inherit; }
 
 #problems {
   border-top: 1px solid var(--line); background: var(--panel); max-height: 34%; overflow: auto;
@@ -120,8 +137,16 @@ section + section { border-left: 1px solid var(--line); }
 }
 .pane-switch { display: none; }
 
+@media (max-width: 1000px) {
+  .tabs { flex-wrap: wrap; padding: 0 4px; }
+  .tabs button { padding: 0 6px; font-size: 13px; }
+  #status { padding: 3px 6px; }
+}
 @media (max-width: 760px) {
   header { gap: 6px; padding: 8px; }
+  header button, header select { padding: 0 6px; font-size: 13px; }
+  #translate { max-width: 100%; }
+  #more-dialects { min-width: 0; }
   h1 span, .space { display: none; }
   h1 { margin-right: auto; }
   #run { order: -1; } h1 { order: -2; }
@@ -135,6 +160,7 @@ section + section { border-left: 1px solid var(--line); }
   /* Smaller text would make iOS zoom in when the field gets the focus. */
   .editor, #stdin { font-size: 16px; }
   #examples { max-width: 150px; }
+  #lesson-bar { padding: 6px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   button { transition: background .12s; }
@@ -148,12 +174,14 @@ section + section { border-left: 1px solid var(--line); }
     WeaR <span>playground</span>
   </h1>
   <select id="examples" data-label="examples"></select>
+  <a href="./" id="my-program" data-text="myProgram" hidden></a>
   <div class="group" id="translate" role="group" data-label="translate">
     <button type="button" data-dialect="en" aria-pressed="false">English</button>
     <button type="button" data-dialect="id" aria-pressed="false">Indonesia</button>
     <select id="more-dialects" data-label="more"></select>
   </div>
   <button type="button" id="format" data-text="format"></button>
+  <button type="button" id="download" data-text="download"></button>
   <button type="button" id="share" data-text="share"></button>
   <span class="space"></span>
   <button type="button" id="language"></button>
@@ -166,6 +194,11 @@ section + section { border-left: 1px solid var(--line); }
 </div>
 <main data-pane="code">
   <section class="left">
+    <div id="lesson-bar" hidden>
+      <select id="lessons" data-label="learn"></select>
+      <button id="reset-lesson" type="button" data-text="reset"></button>
+      <button id="next-lesson" type="button" data-text="next"></button>
+    </div>
     <div class="editor">
       <pre id="gutter" aria-hidden="true">1</pre>
       <div class="code">
@@ -173,6 +206,11 @@ section + section { border-left: 1px solid var(--line); }
         <pre id="marks" aria-hidden="true"></pre>
         <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off" data-label="editor"></textarea>
       </div>
+    </div>
+    <div id="syntax-help" hidden>
+      <button type="button" id="complete" aria-keyshortcuts="Tab" aria-describedby="explanation"><code></code><kbd>Tab</kbd></button>
+      <code id="syntax-word"></code>
+      <span id="explanation" role="status"></span>
     </div>
     <ul id="problems" hidden aria-live="polite"></ul>
   </section>
@@ -185,6 +223,10 @@ section + section { border-left: 1px solid var(--line); }
       <span id="status" role="status"></span>
     </div>
     <div class="view" id="output-view"><pre id="output"></pre></div>
+    <details id="expected" hidden open>
+      <summary><span data-text="expected"></span><span id="matches" data-text="matches" hidden></span></summary>
+      <pre id="expected-text"></pre>
+    </details>
     <div class="view" id="page-view" hidden></div>
     <div class="view" id="js-view" hidden><pre id="js" tabindex="0"></pre></div>
     <div class="view" id="input-view" hidden>
@@ -289,17 +331,21 @@ post({ ready: true });
 </script>
 
 <script src="examples.js"></script>
+<script src="lessons.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
 const store = {
   get(key) { try { return localStorage.getItem("wear-playground-" + key); } catch { return null; } },
   set(key, value) { try { localStorage.setItem("wear-playground-" + key, value); } catch {} },
+  remove(key) { try { localStorage.removeItem("wear-playground-" + key); } catch {} },
 };
 
 // ---------------------------------------------------------------- texts
 const TEXT = {
   en: {
+    learn: "Learn WeaR", myProgram: "My program", reset: "Reset", next: "Next →", download: "Save .wr",
+    expected: "Example output", matches: "✓ Matches", missing: "Lesson unavailable. Showing your program.",
     examples: "Examples", translate: "Rewrite keywords in", more: "Other languages", moreItem: "More…", format: "Format",
     share: "Share", run: "Run", stop: "Stop", code: "Code", result: "Result", output: "Output", page: "Page",
     js: "Generated JS", input: "Input", editor: "Program", inputHint: "Lines for input(), one per line:",
@@ -312,9 +358,14 @@ const TEXT = {
     noCompiler: "The compiler could not be loaded. Serve this folder over HTTP and reload the page.",
     crash: "The compiler crashed. Please report this program:", slow: "The compiler took too long and was restarted.",
     welcome: "Press Run or Ctrl+Enter.", formatFailed: "Fix the errors first, then format.",
+    pipeHint: "x |> f(2) calls f(x, 2). Use _ to pass x elsewhere, as in x |> f(2, _).",
+    testHint: "Give a top-level test a name in quotes. The playground skips test blocks. Run wear test in a terminal.",
+    complete: (word) => `Insert ${word} with Tab`,
     switchTo: "Ganti ke Bahasa Indonesia", replaced: "Example loaded; undo with Ctrl+Z",
   },
   id: {
+    learn: "Belajar WeaR", myProgram: "Program saya", reset: "Ulangi", next: "Lanjut →", download: "Unduh .wr",
+    expected: "Hasil contoh", matches: "✓ Sesuai", missing: "Pelajaran tidak tersedia. Programmu ditampilkan.",
     examples: "Contoh", translate: "Tulis ulang kata kunci dalam", more: "Bahasa lain", moreItem: "Lainnya…", format: "Rapikan",
     share: "Bagikan", run: "Jalankan", stop: "Hentikan", code: "Kode", result: "Hasil", output: "Keluaran", page: "Halaman",
     js: "Hasil JS", input: "Masukan", editor: "Program", inputHint: "Baris untuk masukan(), satu per baris:",
@@ -327,10 +378,17 @@ const TEXT = {
     noCompiler: "Kompiler tidak bisa dimuat. Sajikan folder ini lewat HTTP lalu muat ulang halaman.",
     crash: "Kompiler mengalami galat. Mohon laporkan program ini:", slow: "Kompiler terlalu lama dan dimulai ulang.",
     welcome: "Tekan Jalankan atau Ctrl+Enter.", formatFailed: "Perbaiki galatnya dulu, lalu rapikan.",
+    pipeHint: "x |> f(2) memanggil f(x, 2). Gunakan _ untuk memilih posisi x, misalnya x |> f(2, _).",
+    testHint: "Tulis uji di tingkat atas dengan nama dalam tanda petik. Playground melewati blok uji. Jalankan wear test di terminal.",
+    complete: (word) => `Sisipkan ${word} dengan Tab`,
     switchTo: "Switch to English", replaced: "Contoh dimuat; batalkan dengan Ctrl+Z",
   },
 };
-let lang = store.get("language") ?? (navigator.language?.startsWith("id") ? "id" : "en");
+const lessons = globalThis.WEAR_LESSONS ?? [];
+const lessonId = new URLSearchParams(location.search).get("lesson");
+const lesson = lessons.find((l) => l.id === lessonId);
+const draftKey = lesson ? "lesson-" + lesson.id : "code";
+let lang = lesson?.lang ?? store.get("language") ?? (navigator.language?.startsWith("id") ? "id" : "en");
 const t = (key, ...args) => { const text = TEXT[lang][key]; return typeof text === "function" ? text(...args) : text; };
 
 function applyLanguage() {
@@ -345,6 +403,7 @@ function applyLanguage() {
   applyTheme();
   fillExamples();
   fillDialects();
+  showHint();
 }
 
 // ---------------------------------------------------------------- theme
@@ -405,7 +464,7 @@ const TYPES = new Set(("int float bool str list dict set i8 i16 i32 i64 u8 u16 u
   "string teks bulat desimal logika daftar kamus himpunan").split(" "));
 const BUILTINS = ("print cetak eprint input len str repr abs min max sum round floor ceil pow divmod sorted reversed range " +
   "enumerate zip map filter any all ord chr hex bin hash type args exit panic read_file write_file append_file file_exists super").split(" ");
-const TOKEN = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|((?:[rfRF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?))|((?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?))|(\.?[\p{L}_][\p{L}\p{N}_]*)/gu;
+const TOKEN = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|((?:[rfRF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?))|((?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?))|(\.?[\p{L}_][\p{L}\p{N}_]*)|(\|>?)/gu;
 // `//` divides, unless the program writes its comments with it.
 const TOKEN_DIVIDE = new RegExp(TOKEN.source.replace("\\/\\/[^\\n]*|", ""), "gu");
 /** Coloured words: English, plus Indonesian or the dialect that a `#lang es` line selects. */
@@ -415,9 +474,13 @@ function wordsFor(text) {
   const extra = dialects.find((d) => name && [d.code, d.name.toLowerCase(), d.native.toLowerCase()].includes(name));
   const code = extra?.code ?? "id";
   if (!wordCache.has(code)) {
-    const words = { keywords: new Set(), builtins: new Set(BUILTINS) };
+    const words = { keywords: new Set(), builtins: new Set(BUILTINS), testWords: [] };
     for (const d of dialects.filter((d) => d.code === "en" || d.code === code)) {
       d.keywords.forEach((w) => words.keywords.add(w));
+      // Prefer the selected dialect for shared prefixes such as Portuguese "tes".
+      const aliases = d.testWords ?? []; // An older compiler may still be cached.
+      if (d.code === code) words.testWords.unshift(...aliases);
+      else words.testWords.push(...aliases);
       d.library.forEach((w) => words.builtins.add(w));
     }
     if (dialects.length === 0) return words;
@@ -427,18 +490,34 @@ function wordsFor(text) {
 }
 const escapeHtml = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 
+// Textarea offsets for the same tokens we colour. Strings and comments are never suggestions.
+const hints = [];
 function highlight(text) {
+  hints.length = 0;
   let html = "", at = 0;
-  const { keywords, builtins } = wordsFor(text);
+  const { keywords, builtins, testWords } = wordsFor(text);
   const add = (cls, s) => { html += cls ? `<span class="${cls}">${escapeHtml(s)}</span>` : escapeHtml(s); };
   for (const m of text.matchAll(/^[ \t]*\/\//m.test(text) ? TOKEN : TOKEN_DIVIDE)) {
     if (m.index > at) add("", text.slice(at, m.index));
     at = m.index + m[0].length;
     const word = m[4];
+    const target = word?.length >= 2 && testWords.find((w) => w.startsWith(word));
     if (m[1]) add("c", m[0]);
     else if (m[2]) add("s", m[0]);
     else if (m[3]) add("n", m[0]);
-    else if (word[0] === ".") add("", word);
+    else if (m[5]) {
+      const pipe = m[5] === "|>";
+      if (pipe || (text[at - 2] !== "|" && (!text[at] || text[at] === "\n"))) {
+        hints.push({ start: m.index, end: at, word: "|>", complete: !pipe });
+      }
+      add(pipe ? "k" : "", m[5]);
+    } else if (target) {
+      // These are ordinary identifiers unless a quoted name follows on this line.
+      const named = testWords.includes(word) && /^[ \t]*[rf]{0,2}["']/i.test(text.slice(at));
+      const prefix = (m.index === 0 || text[m.index - 1] === "\n") && (!text[at] || text[at] === "\n");
+      if (named || prefix) hints.push({ start: m.index, end: at, word: named ? word : target, complete: !named });
+      add(named ? "k" : "", word);
+    } else if (word[0] === ".") add("", word);
     else if (TYPES.has(word)) add("t", word);
     else if (builtins.has(word)) add("b", word);
     else if (keywords.has(word)) add("k", word);
@@ -488,6 +567,7 @@ function drawMarks() {
 
 function redraw() {
   $("highlight").innerHTML = highlight(source.value);
+  showHint();
   drawMarks();
   syncScroll();
 }
@@ -515,12 +595,51 @@ function setText(text) {
   source.scrollTop = scrollTop;
 }
 
+// Show the explanation at the caret, or introduce a new construct when its lesson opens.
+function hintAtCaret() {
+  const { selectionStart: start, selectionEnd: end } = source;
+  return hints.find((h) => h.complete ? start === end && end === h.end : start >= h.start && end <= h.end);
+}
+function showHint() {
+  const hint = document.activeElement === source ? hintAtCaret()
+    : lesson && source.value === lesson.code ? hints.find((h) => !h.complete) : null;
+  $("syntax-help").hidden = !hint;
+  if (!hint) return;
+  $("complete").hidden = !hint.complete;
+  $("syntax-word").hidden = hint.complete;
+  if (hint.complete) {
+    $("complete").querySelector("code").textContent = hint.word;
+    $("complete").setAttribute("aria-label", t("complete", hint.word));
+  } else $("syntax-word").textContent = hint.word;
+  const text = t(hint.word === "|>" ? "pipeHint" : "testHint");
+  if ($("explanation").textContent !== text) $("explanation").textContent = text;
+}
+function complete() {
+  const hint = hintAtCaret();
+  if (!hint?.complete || $("syntax-help").hidden) return false;
+  if (hint.word === "|>") insert("> ");
+  else {
+    const name = hint.word === "uji" ? "nama" : "name";
+    source.setSelectionRange(hint.start, hint.end);
+    insert(`${hint.word} "${name}":`);
+    const start = hint.start + hint.word.length + 2;
+    source.setSelectionRange(start, start + name.length);
+  }
+  return true;
+}
+source.addEventListener("focus", showHint);
+source.addEventListener("blur", showHint);
+source.addEventListener("selectionchange", showHint);
+$("complete").onpointerdown = (e) => e.preventDefault(); // keep the caret while tapping
+$("complete").onclick = complete;
+
 let leaveWithTab = false;
 source.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); return; }
-  if (e.key === "Escape") { leaveWithTab = true; return; }
+  if (e.key === "Escape") { $("syntax-help").hidden = true; leaveWithTab = true; return; }
   if (e.key === "Tab" && !leaveWithTab && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
+    if (!e.shiftKey && !e.isComposing && complete()) return;
     const { value, selectionStart: lo, selectionEnd: hi } = source;
     const start = value.lastIndexOf("\n", lo - 1) + 1;
     if (!e.shiftKey && !value.slice(lo, hi).includes("\n")) {
@@ -546,7 +665,9 @@ let checkTimer = 0;
 source.addEventListener("input", () => {
   marks = [];
   redraw();
-  store.set("code", source.value);
+  $("matches").hidden = true;
+  if (lesson && source.value === lesson.code) store.remove(draftKey);
+  else store.set(draftKey, source.value);
   clearTimeout(checkTimer);
   checkTimer = setTimeout(check, 350);
 });
@@ -631,6 +752,7 @@ async function run() {
   if (!compiler) return;
   clearTimeout(checkTimer);
   checks++;
+  $("matches").hidden = true;
   output.textContent = "";
   $("page-view").replaceChildren();
   showView("output-view");
@@ -654,13 +776,13 @@ async function run() {
   }
   $("js").textContent = result.js;
   const id = ++runId;
-  const page = result.modules.some((m) => m === "game" || m === "web");
+  const page = result.modules.some((m) => m === "game" || m === "web" || m === "gpu");
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.title = t("page");
   document.querySelector('[data-view="page-view"]').hidden = !page;
   if (page) {
-    frame.srcdoc = pageDocument(result.js, id);
+    frame.srcdoc = pageDocument(result.js, id, !result.modules.includes("web") && result.modules.includes("gpu"));
     $("page-view").append(frame);
     showView("page-view");
   } else {
@@ -682,7 +804,7 @@ async function run() {
 }
 
 /** Programs that use the page itself. Their console output is passed on as well. */
-function pageDocument(code, id) {
+function pageDocument(code, id, fitCanvas) {
   const script = `
     const post = (m) => parent.postMessage({ wear: ${id}, ...m }, "*");
     const show = (a) => a.map(String).join(" ") + "\\n";
@@ -699,7 +821,9 @@ function pageDocument(code, id) {
     addEventListener("unhandledrejection", (e) => post({ out: [[1, String(e.reason) + "\\n"]] }));`;
   // Keeps the HTML parser from seeing the end of the script, or a comment, inside string literals.
   const safe = code.replace(/<(\/script)/gi, "\\x3C$1").replace(/<(!--)/g, "\\x3C$1");
-  return `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#fff;color:#111;font:16px system-ui}` +
+  // Keep a standalone shader visible on small screens. Web programs own their layout.
+  const layout = fitCanvas ? "body{display:grid;place-items:center;background:#101820}#wear-gpu{max-width:100vw;max-height:100vh;object-fit:contain}" : "";
+  return `<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#fff;color:#111;font:16px system-ui}${layout}` +
     `</style><body><script>${script}<\/script><script type="module">${safe}<\/script></body>`;
 }
 
@@ -715,6 +839,7 @@ addEventListener("message", ({ data, source: from }) => {
   if (data.truncated) note(t("truncated"));
   if (data.done !== undefined) {
     const ms = Math.round(performance.now() - running.started);
+    if (lesson && data.done === 0 && output.textContent === lesson.output) $("matches").hidden = false;
     finish(data.done === 0 ? t("finished", ms) : t("exited", data.done));
   }
 });
@@ -725,6 +850,7 @@ addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- views
 function showView(id) {
+  $("expected").hidden = !lesson || id !== "output-view";
   for (const tab of document.querySelectorAll("[data-view]")) {
     const on = tab.dataset.view === id;
     tab.setAttribute("aria-selected", on);
@@ -747,9 +873,37 @@ function toast(text) {
 }
 
 // ---------------------------------------------------------------- toolbar
+// A lesson has its own draft. Normal links keep Back, Forward and the main editor independent.
+function showLesson() {
+  const course = lessons.filter((l) => l.lang === lesson.lang);
+  const index = course.indexOf(lesson);
+  $("examples").hidden = true;
+  $("my-program").hidden = $("lesson-bar").hidden = $("expected").hidden = false;
+  $("expected-text").textContent = lesson.output;
+  document.title = lesson.title + " · WeaR";
+  const select = $("lessons");
+  course.forEach((l, i) => select.add(new Option(`${i + 1}/${course.length} · ${l.title}`, l.id)));
+  select.value = lesson.id;
+  select.onchange = () => {
+    const id = select.value;
+    select.value = lesson.id;
+    location.href = "?lesson=" + id;
+  };
+  $("reset-lesson").onclick = () => {
+    setText(lesson.code);
+    source.scrollTop = 0;
+    if (location.hash) history.replaceState(null, "", location.search);
+  };
+  const next = course[index + 1];
+  $("next-lesson").hidden = !next;
+  if (next) $("next-lesson").onclick = () => { location.href = "?lesson=" + next.id; };
+}
+
 function fillExamples() {
   const select = $("examples");
   select.replaceChildren(new Option(t("examples"), ""));
+  const first = lessons.find((l) => l.lang === lang);
+  if (first) select.add(new Option(t("learn") + " →", first.id));
   for (const [group, label] of lang === "id" ? [["id", "Indonesia"], ["en", "English"]] : [["en", "English"], ["id", "Indonesia"]]) {
     const list = document.createElement("optgroup");
     list.label = label;
@@ -758,8 +912,10 @@ function fillExamples() {
   }
 }
 $("examples").onchange = (e) => {
-  const example = WEAR_EXAMPLES[e.target.value];
+  const id = e.target.value;
+  const example = WEAR_EXAMPLES[id];
   e.target.value = "";
+  if (lessons.some((l) => l.id === id)) { location.href = "?lesson=" + id; return; }
   if (!example) return;
   setText(example[2]);
   source.setSelectionRange(0, 0);
@@ -803,6 +959,14 @@ $("language").onclick = () => {
 };
 
 // ---------------------------------------------------------------- sharing: the program is in the URL hash
+$("download").onclick = () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([source.value], { type: "text/plain;charset=utf-8" }));
+  link.download = "main.wr";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+
 const toBase64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))
   .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const fromBase64 = (text) => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -842,10 +1006,15 @@ addEventListener("hashchange", async () => {
 // ---------------------------------------------------------------- start
 (async () => {
   applyLanguage();
+  // A link to a file on this computer would not work on somebody else's.
+  if (location.protocol === "file:") $("share").hidden = true;
+  $("my-program").href = location.pathname;
   const shared = await decodeProgram(location.hash);
   const first = WEAR_EXAMPLES.find((e) => e[0] === lang)[2];
   // A shared program is only shown, never run without a click.
-  source.value = shared ?? (store.get("code") || first);
+  source.value = shared ?? (lesson ? store.get(draftKey) ?? lesson.code : store.get("code") || first);
+  if (lesson) showLesson();
+  else if (lessonId) toast(t("missing"));
   redraw();
   note(t("welcome"));
   status(t("loading"));

@@ -37,6 +37,7 @@ mod infer;
 mod iter;
 mod lambdas;
 mod lines;
+mod made;
 pub use lambdas::origin_of;
 mod late;
 mod lazy;
@@ -57,6 +58,7 @@ mod typetest;
 mod unbound;
 mod tables;
 mod versions;
+mod watch;
 mod widen;
 
 pub(crate) use calls::{same_literal, show_te};
@@ -66,16 +68,19 @@ use hopes::Use;
 pub use calls::is_super;
 pub use infer::{Op, Why};
 
+use crate::bits::Bits;
 use crate::decls::*;
 use crate::modules::{Loaded, ModId};
 use crate::scan::{self, Name, Writes};
 use crate::tir::*;
 use crate::ty::*;
 use crate::Target;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
+use std::cell::OnceCell;
 use std::rc::Rc;
 use wear_syntax::ast;
 use wear_syntax::diag::{Diag, Severity};
+use wear_syntax::marks::Mark;
 use wear_syntax::source::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,8 +208,9 @@ struct Item {
 pub struct Flow {
     /// The point cannot be reached.
     pub dead: bool,
-    assigned: Vec<u64>,
-    globs: Vec<GlobId>,
+    /// The variables of the function and those of the modules that have a value.
+    assigned: Bits,
+    globs: Bits,
     /// Fields of `self` assigned so far in `__init__`.
     fields: Vec<u32>,
     narrow: Vec<(Path, Ty)>,
@@ -214,36 +220,29 @@ pub struct Flow {
 
 impl Flow {
     pub fn set_var(&mut self, v: VarId) {
-        let i = v.ix() / 64;
-        if self.assigned.len() <= i {
-            self.assigned.resize(i + 1, 0);
-        }
-        self.assigned[i] |= 1 << (v.ix() % 64);
+        self.assigned.insert(v.ix());
     }
     pub fn unset_var(&mut self, v: VarId) {
-        if let Some(w) = self.assigned.get_mut(v.ix() / 64) {
-            *w &= !(1 << (v.ix() % 64));
-        }
+        self.assigned.remove(v.ix());
     }
     pub fn unset_glob(&mut self, g: GlobId) {
-        self.globs.retain(|x| *x != g);
+        self.globs.remove(g.ix());
     }
     pub fn has_var(&self, v: VarId) -> bool {
-        self.dead || self.assigned.get(v.ix() / 64).is_some_and(|w| w >> (v.ix() % 64) & 1 == 1)
+        self.dead || self.assigned.contains(v.ix())
     }
     /// Everything that has a value in `o`, which was reached from here.
     pub fn gain(&mut self, o: Flow) {
         if o.dead {
             // Never reached, but the generated code has to end here all the same.
-            self.assigned = vec![u64::MAX; o.assigned.len()];
+            self.assigned = o.assigned.filled();
             return;
         }
-        self.assigned.resize(self.assigned.len().max(o.assigned.len()), 0);
-        self.assigned.iter_mut().zip(&o.assigned).for_each(|(a, b)| *a |= b);
+        self.assigned.extend(&o.assigned);
         self.globs = o.globs;
         self.fields = o.fields;
     }
-    pub fn join(self, o: Flow) -> Flow {
+    pub fn join(mut self, o: Flow) -> Flow {
         if self.dead {
             return o;
         }
@@ -257,14 +256,11 @@ impl Flow {
                 doubts.push(n.clone());
             }
         }
-        Flow {
-            dead: false,
-            doubts,
-            assigned: self.assigned.iter().zip(&o.assigned).map(|(a, b)| a & b).collect(),
-            globs: self.globs.into_iter().filter(|g| o.globs.contains(g)).collect(),
-            fields: self.fields.into_iter().filter(|g| o.fields.contains(g)).collect(),
-            narrow: self.narrow.into_iter().filter(|n| o.narrow.contains(n)).collect(),
-        }
+        self.assigned.retain(&o.assigned);
+        self.globs.retain(&o.globs);
+        self.fields.retain(|g| o.fields.contains(g));
+        self.narrow.retain(|n| o.narrow.contains(n));
+        Flow { doubts, ..self }
     }
 }
 
@@ -310,6 +306,34 @@ pub struct InitCx {
     pub struct_fields: Option<Vec<VarId>>,
 }
 
+/// The code that is being checked.
+#[derive(Clone, Copy, Default)]
+pub enum Checked<'a> {
+    /// Nobody wrote the code of a constructor.
+    #[default]
+    Nothing,
+    Function(&'a ast::Code),
+    Module(&'a ast::Block),
+}
+
+impl Ctx<'_> {
+    /// What happens to names in the code. Made when something asks: this is seldom so for the code of a module, which
+    /// is long.
+    pub fn writes(&self) -> &Rc<Writes> {
+        self.written.get_or_init(|| match self.code {
+            Checked::Nothing => Rc::default(),
+            Checked::Function(f) => f.writes().clone(),
+            Checked::Module(b) => Rc::new(scan::writes(b)),
+        })
+    }
+
+    /// The same for a part of it, such as the body of a loop.
+    pub fn writes_in(&self, part: &ast::Block) -> Writes {
+        let only_calls = matches!(self.code, Checked::Function(f) if !f.marks().has(Mark::TESTS));
+        Writes::of(part, only_calls)
+    }
+}
+
 pub struct Ctx<'a> {
     pub inst: InstId,
     pub env: Env,
@@ -326,7 +350,8 @@ pub struct Ctx<'a> {
     pub promos: Promos,
     pub want_ret_opt: bool,
     pub diags: Vec<Diag>,
-    pub writes: Rc<Writes>,
+    pub code: Checked<'a>,
+    written: OnceCell<Rc<Writes>>,
     /// Names assigned once, with a number that is written in the program.
     pub fixed: HashMap<Name, i64>,
     pub init: Option<InitCx>,
@@ -396,7 +421,7 @@ pub struct Body<'a> {
 
 pub struct Inst<'a> {
     pub kind: InstKind,
-    pub key: Option<InstKey>,
+    pub key: Option<Rc<InstKey>>,
     pub name: String,
     pub generics: Vec<(Name, Ty)>,
     pub self_ty: Option<Ty>,
@@ -485,7 +510,7 @@ impl Lam<'_> {
     pub fn yields(&self) -> bool {
         match &self.src {
             LamSrc::Lambda { body: ast::LambdaBody::Block(b), .. } => scan::yields(b),
-            LamSrc::Def(d) => scan::yields(&d.body),
+            LamSrc::Def(d) => d.body.yields(),
             LamSrc::Gen { .. } => true,
             _ => false,
         }
@@ -525,8 +550,7 @@ pub struct Snapshot {
     pending: Vec<LamId>,
     constructed: usize,
     virt: usize,
-    /// Not a length: `drain` takes out some that were there before.
-    needs: Vec<(Op, Ty, Span)>,
+    needs: usize,
     op_log: usize,
     nom_log: usize,
     restarts: usize,
@@ -550,7 +574,7 @@ pub struct Checker<'a> {
     pub target: Target,
     pub t: Types,
     pub insts: Vec<Inst<'a>>,
-    pub keys: HashMap<InstKey, InstId>,
+    pub keys: HashMap<Rc<InstKey>, InstId>,
     queue: Vec<InstId>,
     pub lambdas: Vec<Lam<'a>>,
     lam_log: Vec<LamId>,
@@ -561,9 +585,15 @@ pub struct Checker<'a> {
     nom_log: Vec<DeclId>,
     /// The type expression that is being looked up, and how many parts it has so far.
     lowered: (u32, Span),
+    /// What written types mean, by the places of their trees, if they always mean the same.
+    written: HashMap<*const ast::TypeExpr, Ty>,
     /// Classes of which objects are created.
-    pub constructed: Vec<Ty>,
+    pub constructed: made::Made,
     pub virt: Vec<VirtReq>,
+    virt_known: HashSet<(InstId, Ty)>,
+    /// By the class in the request.
+    virt_places: made::Places,
+    /// Operations on types that were not known yet. Only `drain` takes some out, when no function is being checked.
     needs: Vec<(Op, Ty, Span)>,
     /// Type-directed operations that are possible, with the method that implements them (if any).
     pub ops: HashMap<(Op, Ty), Option<InstId>>,
@@ -574,7 +604,9 @@ pub struct Checker<'a> {
     /// Literals of sets and dicts whose type is known from elsewhere: a mistake in it may have been reported there.
     told_keys: HashSet<Span>,
     op_log: Vec<(Op, Ty)>,
-    promo_cache: HashMap<InstKey, Promos>,
+    /// Texts of classes in it.
+    text_places: made::Places,
+    promo_cache: HashMap<Rc<InstKey>, Promos>,
     pub global_promos: HashSet<Span>,
     /// Where a variable gets `d.keys()`: `&` and the like take it as a set.
     pub view_vars: HashMap<Span, &'static str>,
@@ -653,6 +685,8 @@ pub struct Checker<'a> {
     /// Annotations `dict[K, V]` that get a `defaultdict`, see `default_dicts.rs`.
     defaults_at: Vec<Span>,
     default_dict: Option<DeclId>,
+    /// Classes of the program directly below `BaseException`.
+    own_exits: Vec<DeclId>,
     other_keys: Vec<crate::ways::Key>,
     /// Places where such a copy would make a difference. `share_placed`: they can be shared without errors.
     pub placed: HashSet<Span>,
@@ -725,6 +759,8 @@ pub struct Checker<'a> {
     pub super_at: Option<Span>,
     /// The call `Base.area(o)`: that method of `Base` runs, whatever the class of `o` is.
     pub itself_at: Option<Span>,
+    /// The comparison in the `assert` that is being checked, if `wear test` may have to explain it.
+    watch: Option<watch::Watch<'a>>,
     /// Modules where values of several types meet, see `modules::mix`.
     pub wants_mix: std::collections::BTreeSet<ModId>,
     /// Parameters without a type that get dicts or lists: (with elements of a plain type, of any kind).
@@ -771,7 +807,7 @@ pub struct Checker<'a> {
     /// Number of arguments that function names used as values are called with.
     arities: HashMap<(u64, Span), usize>,
     /// What the functions that are done do besides returning a value.
-    inst_acts: HashMap<InstId, order::Acts>,
+    inst_acts: Vec<Option<order::Acts>>,
     /// Functions to be checked again when all others are done.
     waiting: Vec<InstId>,
     /// Fields without a value in `__init__` that the program sets to none later: reading them is no mistake then.
@@ -845,13 +881,15 @@ impl<'a> Checker<'a> {
         t.decl_names = d.types.iter().map(|x| x.name.clone()).collect();
         let noms = d.types.iter().map(|_| vec![]).collect();
         let default_dict = default_dicts::class_of(loaded, &d);
+        let is_exit = |t: &TypeDecl| !loaded.mods[t.module.0 as usize].is_std && t.generics.is_empty() && t.base.is_some_and(stmts::is_base_exception);
+        let own_exits = (0..).map(DeclId).zip(&d.types).filter(|(_, t)| is_exit(t)).map(|(d, _)| d).collect();
         Checker {
             d,
             loaded,
             target,
             t,
             insts: vec![],
-            keys: HashMap::new(),
+            keys: HashMap::default(),
             queue: vec![],
             lambdas: vec![],
             lam_log: vec![],
@@ -861,42 +899,46 @@ impl<'a> Checker<'a> {
             noms,
             nom_log: vec![],
             lowered: (0, Span::default()),
-            constructed: vec![],
+            written: HashMap::default(),
+            constructed: made::Made::default(),
             virt: vec![],
+            virt_known: HashSet::default(),
+            virt_places: made::Places::default(),
             needs: vec![],
             texts: None,
-            ops: HashMap::new(),
-            failed_ops: HashSet::new(),
-            told_keys: HashSet::new(),
+            ops: HashMap::default(),
+            failed_ops: HashSet::default(),
+            told_keys: HashSet::default(),
             op_log: vec![],
-            promo_cache: HashMap::new(),
-            global_promos: HashSet::new(),
-            view_vars: HashMap::new(),
-            class_names: HashSet::new(),
-            looped: HashSet::new(),
-            global_dynamic: HashSet::new(),
+            text_places: made::Places::default(),
+            promo_cache: HashMap::default(),
+            global_promos: HashSet::default(),
+            view_vars: HashMap::default(),
+            class_names: HashSet::default(),
+            looped: HashSet::default(),
+            global_dynamic: HashSet::default(),
             strict: false,
             any_functions: false,
-            named_params: HashSet::new(),
+            named_params: HashSet::default(),
             error_values: false,
             errors: Default::default(),
-            loses_names: HashSet::new(),
-            class_sets: HashMap::new(),
+            loses_names: HashSet::default(),
+            class_sets: HashMap::default(),
             some_arity: vec![],
-            truths: HashSet::new(),
+            truths: HashSet::default(),
             unsure_counts: vec![],
             wants_any_functions: false,
             calls_any: false,
             asked_held: false,
             held_before: 0,
             missed_steps: false,
-            class_values: HashSet::new(),
+            class_values: HashSet::default(),
             asked_class_values: false,
             plain_json: false,
             held_known: (0, vec![]),
-            gives_none: HashSet::new(),
+            gives_none: HashSet::default(),
             tables: Default::default(),
-            any_parts: HashSet::new(),
+            any_parts: HashSet::default(),
             has_open_locals: false,
             wrap_locals: false,
             wants_wraps: false,
@@ -915,15 +957,16 @@ impl<'a> Checker<'a> {
             empties: vec![],
             defaults_at: vec![],
             default_dict,
+            own_exits,
             other_keys: vec![],
-            placed: HashSet::new(),
+            placed: HashSet::default(),
             share_placed: true,
             wants_callables: false,
-            rest_places: HashSet::new(),
-            rest_types: HashSet::new(),
+            rest_places: HashSet::default(),
+            rest_types: HashSet::default(),
             any_body_in: None,
             wants_names: false,
-            late_none: HashSet::new(),
+            late_none: HashSet::default(),
             outside: vec![],
             globals: vec![],
             diags: vec![],
@@ -934,21 +977,21 @@ impl<'a> Checker<'a> {
             raisers: vec![],
             close_files: None,
             at_end: None,
-            widened: HashMap::new(),
+            widened: HashMap::default(),
             numbers: Default::default(),
             records: Default::default(),
             start_again: false,
             pass: 0,
             items: Default::default(),
-            arg_names: HashMap::new(),
+            arg_names: HashMap::default(),
             changed_fields: Rc::default(),
-            unmade: HashSet::new(),
-            forms_known: HashMap::new(),
-            left_out: HashSet::new(),
-            made_before: HashSet::new(),
+            unmade: HashSet::default(),
+            forms_known: HashMap::default(),
+            left_out: HashSet::default(),
+            made_before: HashSet::default(),
             shadows: vec![],
-            valueless: HashSet::new(),
-            fixed_globals: HashMap::new(),
+            valueless: HashSet::default(),
+            fixed_globals: HashMap::default(),
             mixed_loop: false,
             apart: vec![],
             rebinds: vec![],
@@ -958,35 +1001,36 @@ impl<'a> Checker<'a> {
             joined: 0,
             super_at: None,
             itself_at: None,
+            watch: None,
             wants_mix: Default::default(),
-            kinds: HashMap::new(),
-            any_kind: HashSet::new(),
-            open_tests: HashSet::new(),
-            loose_tests: HashSet::new(),
+            kinds: HashMap::default(),
+            any_kind: HashSet::default(),
+            open_tests: HashSet::default(),
+            loose_tests: HashSet::default(),
             mix_anyway: false,
-            mixtures: HashMap::new(),
-            copies: HashMap::new(),
-            floats: HashMap::new(),
-            read_in_fns: HashSet::new(),
+            mixtures: HashMap::default(),
+            copies: HashMap::default(),
+            floats: HashMap::default(),
+            read_in_fns: HashSet::default(),
             put_off: vec![],
-            hopeless: HashSet::new(),
+            hopeless: HashSet::default(),
             open_code: vec![],
-            idle: HashMap::new(),
+            idle: HashMap::default(),
             skipped: vec![],
-            awake: HashSet::new(),
+            awake: HashSet::default(),
             sites: vec![],
-            hints: HashMap::new(),
+            hints: HashMap::default(),
             outdated: false,
-            arities: HashMap::new(),
-            inst_acts: HashMap::new(),
+            arities: HashMap::default(),
+            inst_acts: vec![],
             waiting: vec![],
             closing: false,
             cls: None,
-            endless_defaults: HashSet::new(),
-            asked_none: HashSet::new(),
+            endless_defaults: HashSet::default(),
+            asked_none: HashSet::default(),
             defaults: vec![],
             outer_defaults: vec![],
-            nested: HashMap::new(),
+            nested: HashMap::default(),
         }
     }
 
@@ -1070,7 +1114,7 @@ impl<'a> Checker<'a> {
             pending: self.pending.clone(),
             constructed: self.constructed.len(),
             virt: self.virt.len(),
-            needs: self.needs.clone(),
+            needs: self.needs.len(),
             op_log: self.op_log.len(),
             nom_log: self.nom_log.len(),
             restarts: self.t.restarts.len(),
@@ -1107,19 +1151,23 @@ impl<'a> Checker<'a> {
         self.lambdas.truncate(s.lambdas);
         self.pending = s.pending.clone();
         self.constructed.truncate(s.constructed);
-        self.virt.truncate(s.virt);
-        self.needs.clone_from(&s.needs);
+        for v in self.virt.drain(s.virt..) {
+            self.virt_known.remove(&(v.inst, v.class));
+        }
+        self.virt_places.truncate(s.virt);
+        self.needs.truncate(s.needs);
         for k in self.op_log.drain(s.op_log..) {
             self.ops.remove(&k);
             self.failed_ops.remove(&k);
         }
+        self.text_places.truncate(s.op_log);
         for d in self.nom_log.drain(s.nom_log..) {
             self.noms[d.0 as usize].pop();
         }
         self.t.restarts.truncate(s.restarts);
         self.t.dynamic.truncate(s.dynamic);
         self.d.fns.truncate(s.fns);
-        self.inst_acts.retain(|i, _| i.ix() < s.insts);
+        self.inst_acts.truncate(s.insts);
         self.put_off.truncate(s.put_off);
         self.open_code.truncate(s.open_code);
         self.skipped.truncate(s.skipped);
@@ -1136,14 +1184,8 @@ impl<'a> Checker<'a> {
 
     // ----------------------------------------------------------- instances
 
-    pub fn new_inst(&mut self, mut inst: Inst<'a>) -> InstId {
+    pub fn new_inst(&mut self, inst: Inst<'a>) -> InstId {
         let id = InstId(self.insts.len() as u32);
-        let whole = Span::default();
-        inst.trace = match &inst.kind {
-            InstKind::Fn(f) => self.trace_of_func(&self.told_apart(&inst.name, &inst.generics), self.d.func(*f).def, inst.at),
-            InstKind::Ctor { .. } => self.trace_of(&format!("new {}({})", inst.name, self.t.show_all(&inst.params)), whole, inst.at),
-            InstKind::Module(m) => self.trace_of(&format!("module {}", m.0), whole, inst.at),
-        };
         if let Some(k) = &inst.key {
             self.keys.insert(k.clone(), id);
         }
@@ -1182,11 +1224,12 @@ impl<'a> Checker<'a> {
                 alone: None,
                 stmt_first: vec![],
                 stmt_last: vec![],
-                fixed: HashMap::new(),
+                fixed: HashMap::default(),
                 promos: promos.clone(),
                 want_ret_opt: false,
                 diags: vec![],
-                writes: Rc::default(),
+                code: Checked::Nothing,
+                written: OnceCell::new(),
                 init: None,
                 caught: vec![],
                 ended: vec![],
@@ -1199,10 +1242,10 @@ impl<'a> Checker<'a> {
                 tested: vec![],
                 as_text: None,
                 collecting: None,
-                counters: HashSet::new(),
+                counters: HashSet::default(),
                 result: None,
                 versions: vec![],
-                made: HashMap::new(),
+                made: HashMap::default(),
                 first_var: self.t.vars.len(),
                 first_site: snap.sites,
                 first_lam: self.lambdas.len(),
@@ -1284,7 +1327,7 @@ impl<'a> Checker<'a> {
             },
             InstKind::Module(m) => (*m, self.is_std_mod(*m), None, None),
         };
-        let mut scope = HashMap::new();
+        let mut scope = HashMap::default();
         if let Some(n) = &nested {
             for (name, f) in &n.funcs {
                 scope.insert(name.clone(), Binding::Fn(*f));
@@ -1296,7 +1339,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let (gen, is_async) = match inst.kind {
-            InstKind::Fn(f) => (self.yield_type(&self.d.func(f).def.body, inst.ret), self.d.func(f).def.is_async),
+            InstKind::Fn(f) => (self.yield_type(self.d.func(f).def.body.yields(), inst.ret), self.d.func(f).def.is_async),
             _ => (None, false),
         };
         let ret = if is_async && gen.is_none() { self.awaited_ret(inst.ret) } else { inst.ret };
@@ -1309,7 +1352,7 @@ impl<'a> Checker<'a> {
             frames: vec![Frame {
                 scopes: vec![scope],
                 plain: Rc::default(),
-                globals: HashSet::new(),
+                globals: HashSet::default(),
                 lambda: None,
                 ret: Ret { ty: ret, inferred: inst.ret_inferred, written, first: None, ended: None, gen, is_async, undecided: false },
             }],
@@ -1325,7 +1368,7 @@ impl<'a> Checker<'a> {
             InstKind::Fn(f) => self.fn_body(id, f),
             InstKind::Module(m) => {
                 let body: &'a ast::Block = &self.loaded.mods[m.0 as usize].ast.body;
-                self.cx().writes = Rc::new(scan::writes(body));
+                self.cx().code = Checked::Module(body);
                 (vec![], self.block(body))
             }
             InstKind::Ctor { class, init } => self.ctor_body(class, init),
@@ -1338,8 +1381,8 @@ impl<'a> Checker<'a> {
         let is_init = &*def.name.name == "__init__" && decl.has_self();
         let types = self.insts[id.ix()].params.clone();
         let names: Vec<Name> = def.params.iter().map(|p| p.name.name.clone()).collect();
-        self.cx().writes = Rc::new(scan::writes(&def.body));
-        self.frame().plain = Rc::new(scan::plain_locals(&def.body, &names, false));
+        self.cx().code = Checked::Function(&def.body);
+        self.frame().plain = Rc::new(scan::function_locals(&def.body, &names));
         let is_struct_init = is_init && !self.is_class(types[0]);
         let mut params = vec![];
         for (i, (p, ty)) in def.params.iter().zip(types).enumerate() {
@@ -1448,14 +1491,14 @@ impl<'a> Checker<'a> {
         }
         self.insts[id.ix()].only_raises = !falls && ret.first.is_none();
         if falls {
-            if classes::is_empty(def) && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+            if classes::is_empty(def) && self.is_abstract(f) && *self.t.kind_ref(ret.ty) != TyK::Unit {
                 // `def area(self): pass` in a base class without objects: only the methods that override it have a result.
                 let at = def.name.span;
                 let text = format!("{} returns a value only in the subclasses", self.d.func(f).name());
                 let error = self.construct_std("NotImplementedError", vec![TExpr::new(TK::Str(text.into()), STR, at)], at);
                 body.push(TStmt { kind: TS::Raise(error), span: at });
                 self.insts[id.ix()].never_returns = true;
-            } else if self.strict && self.is_abstract(f) && self.t.get(ret.ty) != TyK::Unit {
+            } else if self.strict && self.is_abstract(f) && *self.t.kind_ref(ret.ty) != TyK::Unit {
                 self.diag(
                     Diag::error(
                         def.name.span,
@@ -1495,10 +1538,10 @@ impl<'a> Checker<'a> {
                 out.push(TStmt { kind: TS::Let(v, Some(x)), span: at });
                 continue;
             }
-            if !self.cxr().writes.names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
+            if !self.cxr().writes().names.contains_key(name) || !self.may_be_none(name, ty) || self.t.root(ty).is_some() {
                 continue;
             }
-            if !matches!(self.t.get(ty), TyK::Optional(_) | TyK::NoneT | TyK::Error) {
+            if !matches!(self.t.kind_ref(ty), TyK::Optional(_) | TyK::NoneT | TyK::Error) {
                 let own = self.open(at, 0);
                 let x = self.coerce(TExpr::new(TK::Var(v), ty, at), own, &Why::Value);
                 let v = self.declare(name, own, at, VarKind::Block);
@@ -1515,7 +1558,7 @@ impl<'a> Checker<'a> {
         if !self.strict && !self.cxr().env.is_std {
             return true;
         }
-        let w = &self.cxr().writes;
+        let w = self.cxr().writes();
         w.none_tests.contains(name) || w.conditions.contains(name) && self.is_class(ty)
     }
 
@@ -1602,27 +1645,44 @@ impl<'a> Checker<'a> {
     /// `class Node: pass`, which only stands for its subclasses. Should there be an object after all, see
     /// `mark_constructed`.
     fn find_unmade(&mut self) {
-        let mut used = HashSet::new();
-        self.d.fns.iter().filter(|f| f.nested.is_none()).for_each(|f| scan::used_names(&f.def.body, &mut used));
-        self.loaded.mods.iter().for_each(|m| scan::used_names(&m.ast.body, &mut used));
-        for (i, t) in self.d.types.iter().enumerate() {
-            let own = !self.loaded.mods[t.module.0 as usize].is_std;
-            if own && t.kind == TypeKind::Class && !t.children.is_empty() && !used.contains(&t.name) {
-                self.unmade.insert(DeclId(i as u32));
+        let may_be = |t: &TypeDecl| !self.loaded.mods[t.module.0 as usize].is_std && t.kind == TypeKind::Class && !t.children.is_empty();
+        let classes: Vec<usize> = (0..self.d.types.len()).filter(|i| may_be(&self.d.types[*i])).collect();
+        if classes.is_empty() {
+            return;
+        }
+        let mut used = HashSet::default();
+        for m in &self.loaded.mods {
+            match &m.facts {
+                Some(f) => used.extend(f.used.iter().copied()),
+                None => scan::used_names(&m.ast.body, &mut used),
             }
         }
+        self.unknown_fns().for_each(|f| scan::used_names(&f.def.body, &mut used));
+        let unmade = classes.into_iter().filter(|i| !used.contains(&self.d.types[*i].name)).map(|i| DeclId(i as u32));
+        self.unmade = unmade.collect();
+    }
+
+    /// The functions of the program. What is asked about those of the library before they are used stands in the
+    /// [`Facts`](scan::Facts) of their modules.
+    fn unknown_fns(&self) -> impl Iterator<Item = &FnDecl<'a>> {
+        self.d.fns.iter().filter(|f| f.nested.is_none() && self.loaded.mods[f.module.0 as usize].facts.is_none())
     }
 
     /// Checks the whole program. False when a literal that initialises a global or a field must be
     /// a float: then everything has to be done again with `global_promos`.
     pub fn run(&mut self) -> bool {
         if self.pass == 0 {
-            let mut out = HashSet::new();
-            for f in self.d.fns.iter().filter(|f| f.nested.is_none()) {
+            let mut out = HashSet::default();
+            for m in &self.loaded.mods {
+                match &m.facts {
+                    Some(f) => out.extend(f.changed.iter().copied()),
+                    None => scan::changed_fields(&m.ast.body, false, &mut out),
+                }
+            }
+            for f in self.unknown_fns().filter(|f| f.def.body.marks().has(Mark::ATTR)) {
                 let init = f.owner != FnOwner::None && &**f.name() == "__init__";
                 scan::changed_fields(&f.def.body, init, &mut out);
             }
-            self.loaded.mods.iter().for_each(|m| scan::changed_fields(&m.ast.body, false, &mut out));
             self.changed_fields = Rc::new(out);
             self.find_unmade();
         }
@@ -1653,7 +1713,7 @@ impl<'a> Checker<'a> {
                 body: None,
                 diags: vec![],
                 at: Span::default(),
-                trace: 0,
+                trace: self.trace_of(&["module", &m.0.to_string()], Span::default(), Span::default()),
                 parent: None,
                 generic: false,
                 never_returns: false,
@@ -1753,7 +1813,7 @@ impl<'a> Checker<'a> {
     fn only_one(&mut self, test: Ty) -> bool {
         let Some(d) = self.d_of(test) else { return false };
         let made: Vec<Ty> = self.insts.iter().filter_map(|i| if let InstKind::Ctor { class, .. } = i.kind { Some(class) } else { None }).collect();
-        let mut found = HashSet::new();
+        let mut found = HashSet::default();
         for class in made {
             if let Some(t) = self.in_line(class, d) {
                 let t = self.real_type(t);
@@ -1840,11 +1900,11 @@ impl<'a> Checker<'a> {
         mixtures.extend(std::mem::take(&mut self.copies).into_values());
         mixtures.sort_by_key(|d| (d.span.file, d.span.lo));
         out.extend(mixtures);
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         // A program for the wrong target misses every function of a module: one message is enough.
-        let mut missing = HashSet::new();
+        let mut missing = HashSet::default();
         // So it is for a function that never ends, whichever of its calls was the one too many.
-        let mut endless = HashSet::new();
+        let mut endless = HashSet::default();
         out.retain(|d| {
             let module = d.notes.first().filter(|n| self.is_std_span(n.0) && d.msg.en.contains("has no implementation for"));
             module.is_none_or(|n| missing.insert(n.0.file))
@@ -1955,5 +2015,5 @@ fn names_optional(text: &str) -> bool {
 
 /// `return` occurs in the body.
 pub(super) fn scan_has_return(b: &ast::Block) -> bool {
-    b.iter().any(|s| matches!(s.kind, ast::StmtKind::Return(_)) || scan::child_blocks(s).into_iter().any(scan_has_return))
+    b.iter().any(|s| matches!(s.kind, ast::StmtKind::Return(_)) || scan::child_blocks(s).any(scan_has_return))
 }

@@ -50,6 +50,7 @@ type = 型
 weak = 弱参照
 fn = 関数型
 div = 整除
+test = テスト
 
 [library]
 print = 表示 印刷

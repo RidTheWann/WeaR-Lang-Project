@@ -33,7 +33,7 @@ impl<'a> Checker<'a> {
     /// `super().name()` with the class it is looked up in. The result: what has a value afterwards.
     pub(super) fn self_call(&mut self, from: Option<DeclId>, name: &str, span: Span) -> Vec<u32> {
         let Some(class) = self.cxr().init.as_ref().map(|i| i.class) else { return vec![] };
-        let TyK::Nom(d, _) = self.t.get(class) else { return vec![] };
+        let &TyK::Nom(d, _) = self.t.kind_ref(class) else { return vec![] };
         let n = self.d.needs(d, from, &name.into(), &mut vec![]);
         let fields = self.fields(class);
         let mut missing = self.unassigned_fields();
@@ -74,7 +74,7 @@ impl<'a> Decls<'a> {
             }
             active.push(key);
             let mut w = Walk { d: self, class, owner, active: std::mem::take(active), out: Needs::default(), exits: vec![] };
-            let end = w.block(&self.func(f).def.body, Some(HashSet::new()));
+            let end = w.block(&self.func(f).def.body, Some(HashSet::default()));
             let gives = std::mem::take(&mut w.exits).into_iter().map(Some).fold(end, join);
             w.out.gives = gives.unwrap_or_default();
             *active = w.active;
@@ -176,7 +176,7 @@ impl Walk<'_, '_> {
                 self.exits = exits;
             }
             _ => {
-                scan::stmt_exprs(x).into_iter().for_each(|e| self.expr(e, &s));
+                scan::stmt_exprs(x).for_each(|e| self.expr(e, &s));
                 for b in scan::child_blocks(x) {
                     self.block(b, Some(s.clone()));
                 }

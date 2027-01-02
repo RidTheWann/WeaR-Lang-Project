@@ -32,8 +32,8 @@ fn every(b: &Block, f: &mut dyn FnMut(&Expr)) {
             StmtKind::Class(c) => c.methods.iter().for_each(|m| every(&m.body, f)),
             _ => {}
         }
-        scan::stmt_exprs(s).into_iter().for_each(|e| every_part(e, f));
-        scan::child_blocks(s).into_iter().for_each(|b| every(b, f));
+        scan::stmt_exprs(s).for_each(|e| every_part(e, f));
+        scan::child_blocks(s).for_each(|b| every(b, f));
     }
 }
 
@@ -46,7 +46,7 @@ fn every_part(e: &Expr, f: &mut dyn FnMut(&Expr)) {
 }
 
 pub(super) fn calls(b: &Block) -> HashMap<Name, Calls> {
-    let mut all: HashMap<Name, Calls> = HashMap::new();
+    let mut all: HashMap<Name, Calls> = HashMap::default();
     every(b, &mut |e| {
         let ExprKind::Call { callee, args } = &e.kind else { return };
         let by_name = args.iter().any(|a| a.name.is_some());
@@ -144,7 +144,7 @@ fn reads(b: &Block, n: &Name, own: &Own) -> bool {
         }
     }
     b.iter().any(|s| {
-        matches!(&s.kind, StmtKind::Func(f) if reads(&f.body, n, own)) || scan::stmt_exprs(s).into_iter().any(|e| expr(e, n, own)) || scan::child_blocks(s).into_iter().any(|b| reads(b, n, own))
+        matches!(&s.kind, StmtKind::Func(f) if reads(&f.body, n, own)) || scan::stmt_exprs(s).any(|e| expr(e, n, own)) || scan::child_blocks(s).any(|b| reads(b, n, own))
     })
 }
 

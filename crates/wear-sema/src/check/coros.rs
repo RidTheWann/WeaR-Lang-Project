@@ -57,7 +57,7 @@ impl<'a> Checker<'a> {
 
     /// The type of a call of an `async` function whose body returns a `result`.
     pub fn coro_type(&mut self, result: Ty) -> Ty {
-        let result = if matches!(self.t.get(result), TyK::Unit | TyK::NoneT) { self.nothing_type() } else { result };
+        let result = if matches!(self.t.kind_ref(result), TyK::Unit | TyK::NoneT) { self.nothing_type() } else { result };
         match self.d.coro_class {
             Some(d) => self.t.mk(TyK::Nom(d, Rc::from([result]))),
             None => ERROR,
@@ -105,7 +105,7 @@ impl<'a> Checker<'a> {
 
     /// Help where the result of a coroutine was meant and not the coroutine.
     pub fn about_coroutine(&mut self, d: Diag, t: Ty) -> Diag {
-        if matches!(self.t.get(t), TyK::Func(_, r) if self.coro_result(r).is_some()) {
+        if matches!(self.t.kind_ref(t), &TyK::Func(_, r) if self.coro_result(r).is_some()) {
             return d.help(
                 "this is the function itself; its call gives the coroutine: write `f()`",
                 "ini fungsinya sendiri; pemanggilannya yang memberi coroutine: tulis `f()`",
@@ -153,7 +153,7 @@ impl<'a> Checker<'a> {
         if self.t.has_error(ty) {
             return TExpr::error(span);
         }
-        if matches!(self.t.get(ty), TyK::Var(_)) {
+        if matches!(self.t.kind_ref(ty), TyK::Var(_)) {
             self.unknown_type(&x);
             return TExpr::error(span);
         }
@@ -178,7 +178,7 @@ impl<'a> Checker<'a> {
         if self.not_known_yet(result, span) {
             return TExpr::error(span);
         }
-        let part = if let TyK::List(t) = self.t.get(result) { t } else { result };
+        let part = if let &TyK::List(t) = self.t.kind_ref(result) { t } else { result };
         if self.is_lost(part) && self.cxr().alone != Some(span) && !self.cxr().env.is_std {
             return self.lost_result(span);
         }
@@ -210,7 +210,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn not_awaitable(&mut self, ty: Ty, span: Span) -> TExpr {
-        let shown = if self.t.get(ty) == TyK::Unit { "none".into() } else { self.show(ty) };
+        let shown = if *self.t.kind_ref(ty) == TyK::Unit { "none".into() } else { self.show(ty) };
         let mut d = Diag::error(
             span,
             format!("`await` needs a coroutine, a task or a future, not `{shown}`"),
@@ -336,7 +336,7 @@ impl<'a> Checker<'a> {
         }
         let shown = self.show(ty);
         let d = Diag::error(span, format!("`async for` cannot iterate over `{shown}`"), format!("`async for` tidak bisa mengulang `{shown}`"));
-        let d = if self.collects(ty, false) || matches!(self.t.get(ty), TyK::List(_)) || self.iter_elem(ty).is_some() {
+        let d = if self.collects(ty, false) || matches!(self.t.kind_ref(ty), TyK::List(_)) || self.iter_elem(ty).is_some() {
             d.help("write `for` without `async`", "tulis `for` (`untuk`) tanpa `async`")
         } else {
             d.help(
@@ -385,7 +385,7 @@ impl<'a> Checker<'a> {
         let (TK::Call(f, _) | TK::CallMethod(f, _)) = &x.kind else { return None };
         let InstKind::Fn(f) = self.insts[f.ix()].kind else { return None };
         let def = &self.d.func(f).def;
-        if self.cxr().env.is_std || !def.is_async || !scan::yields(&def.body) || !scan::cleans_up(&def.body) {
+        if self.cxr().env.is_std || !def.is_async || !def.body.yields() || !def.body.cleans_up() {
             return None;
         }
         let leave = self.loop_fn("__leave")?;
@@ -401,7 +401,7 @@ impl<'a> Checker<'a> {
     pub(super) fn known_to_loop(&mut self, body: TBlock, def: &ast::FuncDef) -> TBlock {
         let ret = &self.frame().ret;
         let (Some(elem), true) = (ret.gen, ret.is_async) else { return body };
-        if self.cxr().env.is_std || !scan::cleans_up(&def.body) {
+        if self.cxr().env.is_std || !def.body.cleans_up() {
             return body;
         }
         let span = def.name.span;
@@ -478,7 +478,7 @@ impl<'a> Checker<'a> {
         if self.t.has_error(ty) {
             return None;
         }
-        let ty = if self.t.get(ty) == TyK::NoneT { self.nothing_type() } else { ty };
+        let ty = if *self.t.kind_ref(ty) == TyK::NoneT { self.nothing_type() } else { ty };
         let value = TExpr { ty, ..value };
         Some(self.stop_walk(s1, value, ty, "StopAsyncIteration", span))
     }

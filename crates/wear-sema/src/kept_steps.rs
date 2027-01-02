@@ -8,7 +8,7 @@
 
 use crate::decorate::{call, each_block, name, rewrite_all};
 use crate::scan::Name;
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use wear_syntax::ast::*;
 
 /// Functions that give an iterator in Python and a list here.
@@ -18,7 +18,7 @@ pub fn module(body: &mut Block) {
     if crate::kinds::defines(body, "next") || crate::kinds::defines(body, "iter") {
         return;
     }
-    let mut stepped = HashSet::new();
+    let mut stepped = HashSet::default();
     rewrite_all(body, &mut |e| {
         if let ExprKind::Call { callee, args } = &e.kind {
             if matches!(&callee.kind, ExprKind::Name(n) if &**n == "next") {

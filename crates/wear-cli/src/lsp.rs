@@ -14,12 +14,12 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
-use wear_sema::Target;
+use wear_sema::{Target, Tests};
 use wear_syntax::diag::{Diag, Lang, Severity};
 use wear_syntax::dialect;
 use wear_syntax::lexer;
 use wear_syntax::source::{SourceMap, Span};
-use wear_syntax::token::{FTok, Op, Tok, Token};
+use wear_syntax::token::{FTok, Kw, Op, Spec, Tok, Token};
 
 /// Pause in typing after which the file is checked again.
 const QUIET: Duration = Duration::from_millis(120);
@@ -203,6 +203,7 @@ impl Server {
             "textDocument/formatting",
             "textDocument/documentSymbol",
             "textDocument/hover",
+            "textDocument/semanticTokens/full",
             "textDocument/definition",
             "textDocument/completion",
         ];
@@ -222,6 +223,7 @@ impl Server {
                 Json::Arr(symbols.iter().map(|s| symbol_to_json(&text, s)).collect())
             }
             "textDocument/hover" => self.hover(&path, &text, offset),
+            "textDocument/semanticTokens/full" => semantic_tokens(&text, self.dialect.as_deref()),
             "textDocument/definition" => {
                 let files = self.files(&path, &text);
                 definition(&World::new(&files), offset).map_or(Json::Null, |(file, span)| {
@@ -275,7 +277,14 @@ impl Server {
                     ("documentSymbolProvider", Json::Bool(true)),
                     ("hoverProvider", Json::Bool(true)),
                     ("definitionProvider", Json::Bool(true)),
-                    ("completionProvider", Json::obj([("triggerCharacters", Json::Arr(vec![Json::str(".")]))])),
+                    ("completionProvider", Json::obj([("triggerCharacters", Json::Arr(vec![Json::str("."), Json::str("|")]))])),
+                    ("semanticTokensProvider", Json::obj([
+                        ("legend", Json::obj([
+                            ("tokenTypes", Json::Arr(vec![Json::str("keyword"), Json::str("operator")])),
+                            ("tokenModifiers", Json::Arr(vec![])),
+                        ])),
+                        ("full", Json::Bool(true)),
+                    ])),
                 ]),
             ),
             (
@@ -289,11 +298,10 @@ impl Server {
         let overlay = self.overlay();
         for (uri, doc) in self.docs.iter_mut().filter(|(_, d)| d.dirty) {
             doc.dirty = false;
-            front::note_language(&doc.text);
-            let target = self.target.unwrap_or_else(|| guess_target(&doc.text));
-            let loader = DiskLoader { overlay: overlay.clone(), ..Default::default() };
             let dialect = self.dialect.as_deref();
-            let unit = guarded(|| front::analyse(&doc.path, doc.text.clone(), target, dialect, loader));
+            let target = self.target.unwrap_or_else(|| guess_target(&doc.text, dialect));
+            let loader = DiskLoader { overlay: overlay.clone(), ..Default::default() };
+            let unit = guarded(|| front::analyse(&doc.path, doc.text.clone(), target, dialect, loader, Tests::Check));
             let diagnostics = match &unit {
                 Some(unit) => unit.diags.iter().map(|d| diag_to_lsp(&unit.map, d, &doc.text)).collect(),
                 None => vec![Json::obj([
@@ -314,7 +322,18 @@ impl Server {
     }
 
     fn hover(&mut self, path: &Path, text: &str, offset: usize) -> Json {
-        let Some((lo, hi)) = word_at(text, offset) else { return Json::Null };
+        let words = dialect::Words::new(file_dialect(text, self.dialect.as_deref()));
+        let range = word_at(text, offset);
+        let keyword = range.and_then(|(lo, hi)| words.keyword(&text[lo..hi]));
+        if matches!(text.as_bytes().get(offset), Some(b'|' | b'>')) || matches!(keyword, Some((Kw::Test, _))) {
+            for span in syntax_tokens(text, &words) {
+                if (span.lo as usize..span.hi as usize).contains(&offset) {
+                    let (code, help) = syntax_help(&text[span.lo as usize..span.hi as usize]);
+                    return hover_text(text, span, &format!("```wear\n{code}\n```\n{help}"));
+                }
+            }
+        }
+        let Some((lo, hi)) = range else { return Json::Null };
         let word = &text[lo..hi];
         let files = self.files(path, text);
         let world = World::new(&files);
@@ -336,14 +355,10 @@ impl Server {
             Some((Use::Name(name), _)) => builtins::lookup(name).map(explain),
             Some(_) => None,
             // Nothing in comments and strings.
-            None => {
-                let words = self.words();
-                word_token(text, offset, &words).and_then(|_| words.keyword(word)).and_then(|(kw, _)| builtins::keyword(kw.canonical())).map(explain)
-            }
+            None => word_token(text, offset, &words).and(keyword).and_then(|(kw, _)| builtins::keyword(kw.canonical())).map(explain),
         };
         let Some(markdown) = markdown else { return Json::Null };
-        let contents = Json::obj([("kind", Json::str("markdown")), ("value", Json::str(markdown.trim_end()))]);
-        Json::obj([("contents", contents), ("range", range_of(text, Span::new(Default::default(), lo, hi)))])
+        hover_text(text, Span::new(Default::default(), lo, hi), &markdown)
     }
 
     fn completion(&mut self, path: &Path, text: &str, offset: usize) -> Json {
@@ -356,10 +371,20 @@ impl Server {
         let start = text[..offset].char_indices().rev().take_while(|(_, c)| is_word(*c)).last().map_or(offset, |(i, _)| i);
         let mut filled = format!("{}{PLACEHOLDER}{}", &text[..offset], &text[offset..]);
         let mut offset = offset;
-        let words = self.words();
+        let extra = file_dialect(text, self.dialect.as_deref());
+        let words = dialect::Words::new(extra);
         let after_dot = text[..start].ends_with('.');
         // Nothing in comments, strings and numbers such as `1.5`.
         let token = word_token(&filled, offset, &words);
+        if text[..offset].ends_with('|') {
+            // Replace the bar already typed. Do not offer a second bar after `||` or inside `|=`.
+            let bar = token.as_ref().is_some_and(|(tokens, i)| *i > 0 && tokens[i - 1].is(Op::Pipe));
+            if !bar || text[offset..].starts_with(['|', '=', '>']) {
+                return completions(vec![]);
+            }
+            let span = Span::new(Default::default(), offset - 1, offset);
+            return completions(vec![syntax_item("|>", Some(range_of(text, span)))]);
+        }
         let wanted = token.as_ref().is_some_and(|(tokens, i)| !(after_dot && *i >= 2 && matches!(tokens[i - 2].kind, Tok::Int(_))));
         if !wanted {
             return completions(vec![]);
@@ -375,6 +400,10 @@ impl Server {
         let mut seen = BTreeSet::new();
         let mut add = |name: &str, kind: usize, detail: &str| {
             if !name.contains(PLACEHOLDER) && seen.insert(name.to_string()) {
+                if kind == KEYWORD && matches!(words.keyword(name), Some((Kw::Test, _))) {
+                    items.push(syntax_item(name, None));
+                    return;
+                }
                 let mut item = vec![("label".to_string(), Json::str(name)), ("kind".to_string(), Json::num(kind))];
                 if !detail.is_empty() {
                     item.push(("detail".into(), Json::str(detail)));
@@ -413,6 +442,16 @@ impl Server {
             for name in builtins::TYPES {
                 add(name, TYPE, "");
             }
+            // Indonesian aliases come from the prelude in every dialect. The parser
+            // recognizes the other localized names only in files that select them.
+            if let Some(d) = extra {
+                for (name, aliases) in &d.library {
+                    let detail = builtins::lookup(name).map_or("", |doc| doc.signature);
+                    for alias in aliases {
+                        add(alias, FUNCTION, detail);
+                    }
+                }
+            }
             let mut keywords: Vec<&str> = words.iter().map(|(w, _)| w).collect();
             keywords.sort_unstable();
             for word in keywords.into_iter().filter(|w| w.starts_with(|c: char| c.is_alphabetic())) {
@@ -426,13 +465,102 @@ impl Server {
                     add(word, VARIABLE, "");
                 }
             }
+            if start == offset {
+                items.push(syntax_item("|>", None));
+            }
         }
         completions(items)
     }
+}
 
-    fn words(&self) -> dialect::Words {
-        dialect::Words::new(self.dialect.as_deref().and_then(dialect::find))
+/// Like the parser, use the server setting only for files without a directive.
+fn file_dialect(text: &str, fallback: Option<&str>) -> Option<&'static dialect::Dialect> {
+    lexer::directive(text).map(|(_, _, name)| name).or(fallback).and_then(dialect::find)
+}
+
+/// Use the same tokens for hover and highlighting, including expressions in formatted strings.
+fn syntax_tokens(text: &str, words: &dialect::Words) -> Vec<Span> {
+    fn parts(pieces: &[FTok], out: &mut Vec<Span>) {
+        for piece in pieces {
+            if let FTok::Expr { tokens, spec, .. } = piece {
+                scan(tokens, out);
+                if let Spec::Parts(nested) = spec {
+                    parts(nested, out);
+                }
+            }
+        }
     }
+    fn scan(tokens: &[Token], out: &mut Vec<Span>) {
+        for (i, t) in tokens.iter().enumerate() {
+            // As in Parser::is_test, a test needs a string on the same line. `test()` is a call.
+            let test = t.kw() == Some(Kw::Test)
+                && (t.first || i == 0 || tokens[i - 1].is(Op::Semi))
+                && tokens.get(i + 1).is_some_and(|n| !n.first && matches!(n.kind, Tok::Str(_) | Tok::FStr(_)));
+            if t.is(Op::PipeTo) || test {
+                out.push(Span { file: Default::default(), lo: t.lo, hi: t.hi });
+            }
+            if let Tok::FStr(pieces) = &t.kind {
+                parts(pieces, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    scan(&lexer::lex(text, Default::default(), words).tokens, &mut out);
+    out
+}
+
+fn semantic_tokens(text: &str, fallback: Option<&str>) -> Json {
+    let words = dialect::Words::new(file_dialect(text, fallback));
+    let mut data = vec![];
+    let mut prev = 0;
+    for span in syntax_tokens(text, &words) {
+        // LSP positions are relative to the previous start, in UTF-16 units.
+        let start = span.lo as usize;
+        let between = &text[prev..start];
+        let lines = between.bytes().filter(|b| *b == b'\n').count();
+        let column = between.rsplit('\n').next().unwrap_or("").encode_utf16().count();
+        let code = &text[start..span.hi as usize];
+        let kind = usize::from(code == "|>"); // index in the legend
+        data.extend([lines, column, code.encode_utf16().count(), kind, 0].map(Json::num));
+        prev = start;
+    }
+    Json::obj([("data", Json::Arr(data))])
+}
+
+/// Show the test keyword as written in this file. Explanations follow the message language.
+fn syntax_help(word: &str) -> (String, String) {
+    if word == "|>" {
+        ("x |> f".into(), tr!(
+            "Passes the value on the left to the function on the right. `x |> f` calls `f(x)` and `x |> f(a)` calls `f(x, a)`. Use `x |> f(a, _)` to call `f(a, x)`. The built-in `map` takes the sequence second, so `xs |> map(f)` calls `map(f, xs)`.",
+            "Meneruskan nilai di kiri ke fungsi di kanan. `x |> f` memanggil `f(x)` dan `x |> f(a)` memanggil `f(x, a)`. Gunakan `x |> f(a, _)` untuk memanggil `f(a, x)`. Fungsi bawaan `map` menerima deret sebagai argumen kedua, jadi `xs |> map(f)` memanggil `map(f, xs)`."
+        ))
+    } else {
+        let name = if word == "uji" { "nama" } else { "name" };
+        (format!("{word} \"{name}\":"), tr!(
+            "Declares a named test at the top level of a file. Run it with `wear test`. The test is skipped by `wear run`.",
+            "Mendefinisikan blok uji bernama di tingkat atas berkas. Jalankan dengan `wear test`. Perintah `wear run` melewati blok ini."
+        ))
+    }
+}
+
+fn hover_text(text: &str, span: Span, markdown: &str) -> Json {
+    let contents = Json::obj([("kind", Json::str("markdown")), ("value", Json::str(markdown.trim_end()))]);
+    Json::obj([("contents", contents), ("range", range_of(text, span))])
+}
+
+fn syntax_item(word: &str, replace: Option<Json>) -> Json {
+    let (detail, help) = syntax_help(word);
+    let kind = if word == "|>" { 24 } else { 14 }; // Operator or Keyword
+    let mut item = vec![
+        ("label".into(), Json::str(word)),
+        ("kind".into(), Json::num(kind)),
+        ("detail".into(), Json::Str(detail)),
+        ("documentation".into(), Json::obj([("kind", Json::str("markdown")), ("value", Json::Str(help))])),
+    ];
+    if let Some(range) = replace {
+        item.push(("textEdit".into(), Json::obj([("range", range), ("newText", Json::str(word))])));
+    }
+    Json::Obj(item)
 }
 
 fn completions(items: Vec<Json>) -> Json {
@@ -593,7 +721,7 @@ fn description(world: &World, f: &Found) -> String {
         _ => &None,
     };
     if let Some(doc) = doc {
-        return doc.clone();
+        return doc.to_string();
     }
     let text = &world.file(f.file).text;
     let line = text[..f.decl.at.lo as usize].matches('\n').count();
@@ -633,25 +761,27 @@ fn publish(uri: &str, diagnostics: Vec<Json>) {
 }
 
 /// Files that call JavaScript would be full of errors when checked for the native target.
-fn guess_target(text: &str) -> Target {
-    let has = |words: &[&str]| {
-        text.lines().any(|l| words.iter().any(|w| l.trim_start().starts_with(w)))
-    };
-    // `import json, web`: the module can stand anywhere in the list.
-    let imports_web = text.lines().any(|l| {
-        let code = l.split('#').next().unwrap_or(l);
-        let mut words = code.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|w| !w.is_empty());
-        match words.next() {
-            Some("import" | "impor") => words.any(|w| w == "web"),
-            Some("from" | "dari") => words.next() == Some("web"),
-            _ => false,
+fn guess_target(text: &str, fallback: Option<&str>) -> Target {
+    let words = dialect::Words::new(file_dialect(text, fallback));
+    let page = |part: &str| matches!(part.split_whitespace().next(), Some("web" | "gpu"));
+    let mut target = Target::Native;
+    for line in text.lines() {
+        let code = line.split(['#', ';']).next().unwrap_or(line);
+        let code = code.split_once("//").map_or(code, |(before, _)| before);
+        let Some((head, rest)) = code.trim_start().split_once(char::is_whitespace) else { continue };
+        match words.keyword(head).map(|(kw, _)| kw) {
+            // `import json, gpu as g`: count module names, not their aliases.
+            Some(Kw::Import) if rest.split(',').any(page) => target = Target::Js,
+            Some(Kw::From) if page(rest) => target = Target::Js,
+            Some(Kw::Extern) => match rest.split_whitespace().next() {
+                Some("c") => return Target::Native,
+                Some("js") => target = Target::Js,
+                _ => {}
+            },
+            _ => {}
         }
-    });
-    if (imports_web || has(&["extern js", "luar js"])) && !has(&["extern c", "luar c"]) {
-        Target::Js
-    } else {
-        Target::Native
     }
+    target
 }
 
 fn symbol_to_json(text: &str, symbol: &Symbol) -> Json {
@@ -836,11 +966,117 @@ mod tests {
 
     #[test]
     fn web_programs_are_checked_for_javascript() {
-        for text in ["import web", "x = 1\nimport json, web as w", "dari web impor body", "extern js def f() = \"f\""] {
-            assert_eq!(guess_target(text), Target::Js, "{text}");
+        for text in [
+            "import web", "x = 1\nimport json, web as w", "dari web impor body", "extern js def f() = \"f\"",
+            "import gpu", "impor math, gpu sebagai g", "dari gpu impor shader", "from gpu import open",
+            "#lang es\nimportar gpu",
+        ] {
+            assert_eq!(guess_target(text, None), Target::Js, "{text}");
         }
-        for text in ["import json  # not web", "from game import web", "web = 1", "extern c def f()\nimport web"] {
-            assert_eq!(guess_target(text), Target::Native, "{text}");
+        for text in [
+            "import json  # not web", "from game import web", "web = 1", "extern c def f()\nimport web",
+            "from math import gpu", "import math as gpu", "import math // graphics, gpu", "import gpu\nluar c fungsi f()",
+        ] {
+            assert_eq!(guess_target(text, None), Target::Native, "{text}");
+        }
+        assert_eq!(guess_target("importar gpu", Some("es")), Target::Js);
+    }
+
+    fn test_server() -> Server {
+        Server {
+            docs: HashMap::new(),
+            dialect: Some("de".into()),
+            target: None,
+            library: Library::default(),
+            shutdown: false,
+        }
+    }
+
+    #[test]
+    fn completion_and_hover_follow_the_file_dialect() {
+        let mut server = test_server();
+        let path = Path::new("main.wr");
+        for (text, present, absent) in [
+            ("#lang es\n", ["si", "imprimir"], ["wenn", "jika"]),
+            ("", ["wenn", "ausgeben"], ["si", "imprimir"]),
+            ("#!/usr/bin/env wear\n# bahasa: id\n", ["jika", "cetak"], ["wenn", "ausgeben"]),
+            ("#lang en\n", ["if", "print"], ["jika", "wenn"]),
+        ] {
+            let result = server.completion(path, text, text.len());
+            let items = result.get("items").unwrap().as_arr();
+            let has = |name: &str| items.iter().any(|item| item.get("label").and_then(Json::as_str) == Some(name));
+            for name in present { assert!(has(name), "missing {name} in {text:?}"); }
+            for name in absent { assert!(!has(name), "unexpected {name} in {text:?}"); }
+        }
+        let text = "#lang es\nsi verdadero: imprimir(42)\n";
+        for (word, signature) in [("si", "if condition:"), ("imprimir", "print(")] {
+            let hover = server.hover(path, text, text.find(word).unwrap() + 1);
+            let value = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("");
+            assert!(value.contains(signature), "{word}: {value}");
+        }
+    }
+
+    #[test]
+    fn named_tests_use_the_files_keywords_and_not_their_titles_as_completions() {
+        let mut server = test_server();
+        let path = Path::new("main.wr");
+        for d in dialect::all() {
+            let word = d.keyword(Kw::Test).unwrap();
+            let text = format!("#lang {}\r\n{word} \"adds\":\r\n    assert 1 + 1 == 2\r\n", d.code);
+            let hover = server.hover(path, &text, text.find('\n').unwrap() + 1);
+            let help = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap();
+            assert!(help.contains(&format!("{word} \"")) && help.contains("wear test"), "{help}");
+            assert_eq!(hover.at(&["range", "end"]), Some(&pos(1, word.encode_utf16().count())));
+            let result = server.completion(path, &text, text.len());
+            let items = result.get("items").unwrap().as_arr();
+            let item = |label: &str| items.iter().find(|i| i.get("label").and_then(Json::as_str) == Some(label));
+            for keyword in [word, "test"] {
+                let it = item(keyword).unwrap();
+                assert_eq!(it.get("kind"), Some(&Json::num(14)));
+                assert!(it.at(&["documentation", "value"]).and_then(Json::as_str).unwrap().contains("wear test"));
+            }
+            assert_eq!(item("uji").is_some(), word == "uji");
+            assert!(item("\"adds\"").is_none());
+            assert_eq!(item("|>").unwrap().get("kind"), Some(&Json::num(24)));
+        }
+    }
+
+    #[test]
+    fn pipe_hover_and_colors_share_lexer_ranges() {
+        let mut server = test_server();
+        let path = Path::new("main.wr");
+        let text = "#lang id\r\nuji \"emoji 😀\":\r\n    y = \"😀\"|>len |>str\r\n    # a |>\r\n    z = f\"{1 |> str}\"\r\n";
+        let data = semantic_tokens(text, Some("de"));
+        let expected = [1, 0, 3, 0, 0, 1, 12, 2, 1, 0, 0, 6, 2, 1, 0, 2, 13, 2, 1, 0];
+        assert_eq!(data.get("data").unwrap().as_arr(), expected.map(Json::num));
+        for column in [12, 13] {
+            let hover = server.hover(path, text, offset_at(text, &pos(2, column)));
+            assert_eq!(hover.at(&["range", "start"]), Some(&pos(2, 12)));
+            assert_eq!(hover.at(&["range", "end"]), Some(&pos(2, 14)));
+            assert!(hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap().contains("f(a, _)"));
+        }
+        let no = "#lang en\nuji 'other': pass\ntest = 42\nprint(test)\nobj.test('x')\n# test 'x'\nprint('|>')\ntest\n'x'\n";
+        assert!(semantic_tokens(no, None).get("data").unwrap().as_arr().is_empty());
+        assert_eq!(server.hover(path, no, no.find("|>").unwrap()), Json::Null);
+        let local = "def test(): return 1\nprint(test())\n";
+        let hover = server.hover(path, local, local.rfind("test").unwrap());
+        assert!(hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap().contains("def test()"));
+    }
+
+    #[test]
+    fn pipe_completion_replaces_only_a_single_bar_in_code() {
+        let mut server = test_server();
+        let path = Path::new("main.wr");
+        let text = "#lang en\r\n'😀' |";
+        let result = server.completion(path, text, text.len());
+        let [pipe] = result.get("items").unwrap().as_arr() else { panic!("{result}") };
+        assert_eq!(pipe.get("label"), Some(&Json::str("|>")));
+        assert_eq!(pipe.at(&["textEdit", "range", "start"]), Some(&pos(1, 5)));
+        assert_eq!(pipe.at(&["textEdit", "range", "end"]), Some(&pos(1, 6)));
+        assert_eq!(pipe.at(&["textEdit", "newText"]), Some(&Json::str("|>")));
+        for text in ["a ||", "a |= 3", "a |> f", "# |", "'|'", "/* | */"] {
+            let result = server.completion(path, text, text.rfind('|').unwrap() + 1);
+            assert!(result.get("items").unwrap().as_arr().is_empty(), "{text}");
         }
     }
 

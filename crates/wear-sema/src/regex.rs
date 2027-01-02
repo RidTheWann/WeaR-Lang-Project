@@ -7,7 +7,7 @@
 
 use crate::decorate::{name, rewrite};
 use crate::scan::Name;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
@@ -15,7 +15,7 @@ pub fn module(body: &mut Block) {
     if !body.iter().any(|s| matches!(&s.kind, StmtKind::Import(i) if imports_re(i))) {
         return;
     }
-    let mut known: HashMap<Name, usize> = HashMap::new();
+    let mut known: HashMap<Name, usize> = HashMap::default();
     collect(body, &mut known);
     let mut f = |e: &mut Expr| findall(e, &known);
     rewrite(body, &mut f);
@@ -89,7 +89,7 @@ fn collect(b: &Block, known: &mut HashMap<Name, usize>) {
         match &s.kind {
             StmtKind::Class(c) => c.methods.iter().for_each(|m| collect(&m.body, known)),
             StmtKind::Func(f) => collect(&f.body, known),
-            _ => crate::scan::child_blocks(s).into_iter().for_each(|b| collect(b, known)),
+            _ => crate::scan::child_blocks(s).for_each(|b| collect(b, known)),
         }
     }
 }

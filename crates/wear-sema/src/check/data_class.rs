@@ -58,7 +58,7 @@ impl<'a> Checker<'a> {
                 made.push((*t, r));
             }
             let mut types: Vec<Ty> = made.iter().map(|m| self.concrete(m.1.ty)).collect();
-            types.retain(|t| !matches!(self.t.get(*t), TyK::Never));
+            types.retain(|t| !matches!(self.t.kind_ref(*t), TyK::Never));
             types.dedup();
             if types.len() > 1 && mixed.is_none() && !all {
                 mixed = self.mixed_type();

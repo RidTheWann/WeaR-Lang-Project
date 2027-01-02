@@ -748,6 +748,7 @@ static void test_numbers(void) {
 static bool close_to(double a, double b) { return wr_fabs(a - b) <= 1e-14 * (1 + wr_fabs(b)); }
 
 static void test_math(void) {
+#if !defined(WEAR_KILAT_LIBC_H) /* kilat_libc.h comes without libm */
     CHECK(wr_sin(0) == 0 && close_to(wr_sin(1), 0.8414709848078965) && close_to(wr_cos(1), 0.5403023058681398));
     CHECK(close_to(wr_tan(1), 1.5574077246549023) && close_to(wr_asin(1), 1.5707963267948966) && wr_acos(1) == 0);
     CHECK(close_to(wr_atan(1), 0.7853981633974483) && close_to(wr_sinh(1), 1.1752011936438014));
@@ -755,12 +756,13 @@ static void test_math(void) {
     CHECK(close_to(wr_exp(1), 2.718281828459045) && wr_log(1) == 0 && wr_log2(8) == 3 && close_to(wr_log10(1000), 3));
     CHECK(close_to(wr_atan2(1, -1), 2.356194490192345) && wr_pow(2, 10) == 1024 && wr_pow(1, __builtin_nan("")) == 1);
     CHECK(wr_pow(-1, __builtin_inf()) == 1 && wr_pow(1, -__builtin_inf()) == 1 && wr_pow(4, 0.5) == 2);
+#endif
     CHECK(wr_fmod(7, 3) == 1 && wr_fmod(-7, 3) == -1 && wr_fmod(7, -3) == 1 && wr_fmod(5.5, 2) == 1.5);
     CHECK(wr_fmod(1e300, 7) == 1 && wr_fmod(1, __builtin_inf()) == 1 && wr_fmod(5e-324, 2.2250738585072014e-308) == 5e-324);
     CHECK(wr_fmod(1.7976931348623157e308, 5e-324) == 0 && wr_fmod(0.3, 0.1) == 0.09999999999999998);
     CHECK(wr_fmod(6, 3) == 0 && wr_f64_bits(wr_fmod(-6, 3)) == 1ull << 63 && wr_fmod(3e-310, 1e-310) == 0.0);
     CHECK(wr_fmod(1, 0) != wr_fmod(1, 0) && wr_fmod(__builtin_inf(), 2) != wr_fmod(__builtin_inf(), 2));
-#if defined(WR_TEST_FMOD)
+#if defined(WR_TEST_FMOD) && !defined(WEAR_KILAT_LIBC_H)
     for (int i = 0; i < 2000000; i++) {
         double a = wr_f64_from_bits(rnd()), b = wr_f64_from_bits(rnd() & (i & 1 ? ~0ull : ~(0x7Full << 56))), r = wr_fmod(a, b), f = fmod(a, b);
         if (wr_f64_bits(r) != wr_f64_bits(f) && !(r != r && f != f)) {
@@ -879,6 +881,22 @@ static int64_t recurse(int64_t n) {
     return n == 0 ? 0 : recurse(n - 1) + pad[n & 63];
 }
 
+#if defined(_WIN32)
+/* The stack of a thread ends with a page that reports an overflow. Windows moves it down as the stack grows, so there
+ * is room for the report. wine 9 has it at the very end from the start, and little is left then: this puts it where
+ * Windows would have it. (In Windows it does nothing, because the memory there is not in use yet.) */
+static void move_guard_page(void) {
+    typedef BOOL(WINAPI * protect_fn)(LPVOID, SIZE_T, DWORD, LPDWORD);
+    protect_fn protect = (protect_fn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "VirtualProtect");
+    MEMORY_BASIC_INFORMATION stack;
+    DWORD old;
+    if (VirtualQuery(&stack, &stack, sizeof stack))
+        protect((char *)stack.AllocationBase + 256 * 1024, 4096, 4 /* PAGE_READWRITE */ | 0x100 /* PAGE_GUARD */, &old);
+}
+#else
+static void move_guard_page(void) {}
+#endif
+
 static int mode(wr_str *m) {
 #define MODE(name) (!strcmp(m->data, name))
     wr_str *a1 = wr_arg_count() > 1 ? wr_arg_at(1) : wr_empty;
@@ -948,6 +966,7 @@ static int mode(wr_str *m) {
         int64_t n = 0;
         wr_parse_int(a1, &n);
         put("depth ");
+        if (wr_arg_count() > 2) move_guard_page();
         put_i(recurse(n));
         put("\n");
     } else if (MODE("leak")) {

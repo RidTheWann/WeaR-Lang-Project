@@ -22,7 +22,7 @@ struct Texts {
 /// The text that an expression without names stands for
 fn literal(e: &Expr) -> Option<Name> {
     match &e.kind {
-        ExprKind::Str(s) => Some(s.clone()),
+        ExprKind::Str(s) => Some(Name::new(s)),
         ExprKind::Binary(ast::BinOp::Add, a, b) => Some(format!("{}{}", literal(a)?, literal(b)?).into()),
         ExprKind::Binary(ast::BinOp::Mul, a, n) => match n.kind {
             ExprKind::Int(n) if (0..1000).contains(&n) => Some(literal(a)?.repeat(n as usize).into()),
@@ -79,8 +79,8 @@ impl Texts {
                 StmtKind::Class(c) => c.methods.iter().for_each(|m| self.block(&m.body)),
                 _ => {}
             }
-            scan::stmt_exprs(s).into_iter().for_each(|e| self.expr(e));
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b));
+            scan::stmt_exprs(s).for_each(|e| self.expr(e));
+            scan::child_blocks(s).for_each(|b| self.block(b));
         }
     }
 }
@@ -89,7 +89,7 @@ impl<'a> Checker<'a> {
     /// The text of a name that gets no other value; `x`: the name as a value.
     pub(super) fn constant_text(&mut self, e: &Expr, x: &TExpr) -> Option<Name> {
         if let TK::Str(s) = &x.kind {
-            return Some(s.clone());
+            return Some(Name::new(s));
         }
         if self.cxr().env.is_std || !matches!(x.kind, TK::Var(_) | TK::Global(_)) {
             return None;
@@ -108,7 +108,7 @@ impl<'a> Checker<'a> {
 
     /// `x`, or what stands for it in a program that does not test whether this text is none
     pub(super) fn sure_text(&mut self, x: TExpr, how: Use) -> TExpr {
-        if matches!(self.kind(x.ty), TyK::Optional(t) if self.t.get(t) == TyK::Str) { self.needed(x, how) } else { x }
+        if matches!(self.kind(x.ty), TyK::Optional(t) if *self.t.kind_ref(t) == TyK::Str) { self.needed(x, how) } else { x }
     }
 
     /// `x` in `x.format(...)`, where `x` may be none or a value of any kind
@@ -124,7 +124,7 @@ impl<'a> Checker<'a> {
 
     /// The places of the names that get one text in their file and nothing else anywhere.
     fn only_texts(&self) -> HashMap<Span, Name> {
-        let mut attrs = HashSet::new();
+        let mut attrs = HashSet::default();
         let mut files = vec![];
         for m in self.loaded.mods.iter().filter(|m| !m.is_std) {
             let mut texts = Texts::default();
@@ -220,7 +220,7 @@ impl<'a> Checker<'a> {
                 let values = self.list_of(vec![one], ONE, span);
                 let d = self.as_dict(x, false);
                 let names = matches!(self.kind(d.ty), TyK::Dict(..)).then(|| self.prelude_call("__named_percents", vec![d], span));
-                let loose = names.is_some() || matches!(self.t.get(ty), TyK::List(_));
+                let loose = names.is_some() || matches!(self.t.kind_ref(ty), TyK::List(_));
                 self.fill_percents(text, values, names, loose, span)
             }
         };

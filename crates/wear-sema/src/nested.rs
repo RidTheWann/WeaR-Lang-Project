@@ -5,9 +5,10 @@
 //! `[f(x) for x in xs]` a loop.
 
 use crate::scan::{self, Name};
-use std::collections::HashSet;
+use wear_syntax::map::HashSet;
 use std::rc::Rc;
 use wear_syntax::ast::*;
+use wear_syntax::marks::Mark;
 use wear_syntax::source::Span;
 
 /// Marks a class whose values are computed by a call of [`BODY`].
@@ -30,7 +31,7 @@ pub fn module(body: &mut Block) {
     }
     let mut out = vec![];
     for s in body.iter_mut() {
-        inside(s, &HashSet::new(), &mut taken, &mut out);
+        inside(s, &HashSet::default(), &mut taken, &mut out);
     }
     let (imports, classes): (Vec<_>, Vec<_>) = out.into_iter().partition(|s| matches!(s.kind, StmtKind::Import(_)));
     body.splice(0..0, imports);
@@ -41,7 +42,7 @@ pub fn module(body: &mut Block) {
 fn inside(s: &mut Stmt, vars: &HashSet<Name>, taken: &mut HashSet<Name>, out: &mut Block) {
     effect(s);
     let mut func = |f: &mut Rc<FuncDef>| {
-        if !f.body.iter().any(wanted) {
+        if !f.body.marks().has(Mark::TYPE | Mark::IMPORT | Mark::EFFECT) || !f.body.iter().any(wanted) {
             return;
         }
         let f = Rc::make_mut(f);
@@ -106,7 +107,7 @@ fn wanted(s: &Stmt) -> bool {
         StmtKind::Class(_) | StmtKind::Enum(_) | StmtKind::Import(_) => true,
         StmtKind::Func(f) => f.body.iter().any(wanted),
         StmtKind::Expr(e) => matches!(e.kind, ExprKind::Cond { .. } | ExprKind::ListComp { .. }),
-        _ => scan::child_blocks(s).into_iter().flatten().any(wanted),
+        _ => scan::child_blocks(s).flatten().any(wanted),
     }
 }
 

@@ -207,7 +207,7 @@ impl<'a> Checker<'a> {
             Some(t) => t,
             None => self.t.fresh(),
         };
-        if self.t.get(t) == TyK::NoneT {
+        if *self.t.kind_ref(t) == TyK::NoneT {
             let v = self.t.fresh();
             t = self.t.optional(v);
         }
@@ -283,7 +283,7 @@ impl<'a> Checker<'a> {
 
     /// `s.union(xs, ys)`: where sets are expected, everything that can be iterated will do.
     fn as_set(&mut self, x: TExpr, t: Ty) -> TExpr {
-        if matches!(self.t.get(t), TyK::Set(_)) { self.collected(x, t) } else { x }
+        if matches!(self.t.kind_ref(t), TyK::Set(_)) { self.collected(x, t) } else { x }
     }
 
     fn same_elements(&mut self, container: Ty, t: Ty) -> bool {
@@ -406,7 +406,7 @@ impl<'a> Checker<'a> {
                 None => {
                     let hint = common.map(|c| self.t.dict(c.0, c.1));
                     let d = self.value(v, hint);
-                    let texts = common.is_some_and(|c| fixed.is_some() && self.t.get(c.0) == TyK::Str);
+                    let texts = common.is_some_and(|c| fixed.is_some() && *self.t.kind_ref(c.0) == TyK::Str);
                     let any = if texts { None } else { self.copied_any_dict(&d) };
                     let d = any.unwrap_or_else(|| if matches!(self.kind(d.ty), TyK::Nom(..)) { self.as_dict(d, false) } else { d });
                     match self.kind(d.ty) {
@@ -443,7 +443,7 @@ impl<'a> Checker<'a> {
             };
         }
         let Some((kt, mut vt)) = common else { return TExpr::error(span) };
-        if self.t.get(vt) == TyK::NoneT {
+        if *self.t.kind_ref(vt) == TyK::NoneT {
             let v = self.t.fresh();
             vt = self.t.optional(v);
         }
@@ -510,15 +510,15 @@ impl<'a> Checker<'a> {
             if named.is_some() {
                 let x = if self.is_json(x.ty) {
                     self.method_call_typed(x, "as_dict", vec![], e.span)
-                } else if self.container_in(x.ty).is_some_and(|t| matches!(self.t.get(t), TyK::Dict(..))) {
+                } else if self.container_in(x.ty).is_some_and(|t| matches!(self.t.kind_ref(t), TyK::Dict(..))) {
                     self.method_call_typed(x, "__held__", vec![], e.span)
                 } else {
                     x
                 };
                 match self.kind(x.ty) {
                     // `**{}`, or a parameter that gets only such a dict: nobody has told what its keys are.
-                    TyK::Dict(k, _) if matches!(self.t.get(k), TyK::Var(_)) && self.t.unify(k, STR) => {}
-                    TyK::Dict(k, _) if self.t.get(k) == TyK::Str => {}
+                    TyK::Dict(k, _) if matches!(self.t.kind_ref(k), TyK::Var(_)) && self.t.unify(k, STR) => {}
+                    TyK::Dict(k, _) if *self.t.kind_ref(k) == TyK::Str => {}
                     TyK::Named(names, types) => {
                         for (i, (n, t)) in names.iter().zip(types.iter()).enumerate() {
                             let value = TExpr::new(TK::TupleField(x.clone().boxed(), i as u32), *t, e.span);
@@ -803,7 +803,7 @@ impl<'a> Checker<'a> {
         };
         let at = list.span;
         let ty = self.concrete(list.ty);
-        let TyK::List(t) = self.t.get(ty) else { return None };
+        let &TyK::List(t) = self.t.kind_ref(ty) else { return None };
         let open: Vec<&&Shape> = fixed[first..].iter().take_while(|p| !named.iter().any(|a| a.name.is_some_and(|n| n.name == p.name))).collect();
         let need = open.iter().filter(|p| !p.optional).count();
         let nothing = self.gets_nothing(&list, t);
@@ -913,7 +913,7 @@ impl<'a> Checker<'a> {
         let strict = args.iter().position(|a| a.name.is_some_and(|n| &*n.name == "strict")).map(|i| args.remove(i));
         let rows = self.pack(Self::arg_pieces(args), None, span);
         let ty = self.concrete(rows.ty);
-        let TyK::List(row) = self.t.get(ty) else { return TExpr::error(span) };
+        let &TyK::List(row) = self.t.kind_ref(ty) else { return TExpr::error(span) };
         let TyK::Tuple(ts) = self.t.get(row) else {
             let mut args = vec![rows];
             if let Some(a) = strict {
@@ -963,7 +963,7 @@ impl<'a> Checker<'a> {
         }
         let last = values.iter().rposition(|x| self.acts(&x.0) != Acts::No).unwrap_or(0);
         for (i, (x, is_list)) in values.iter_mut().enumerate().take(last + 1) {
-            if last == 0 || x.is_literal() || matches!(self.t.get(x.ty), TyK::Error | TyK::Never) {
+            if last == 0 || x.is_literal() || matches!(self.t.kind_ref(x.ty), TyK::Error | TyK::Never) {
                 continue;
             }
             let value = std::mem::replace(x, super::calls::nothing(span));

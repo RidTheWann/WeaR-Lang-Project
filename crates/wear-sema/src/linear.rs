@@ -10,7 +10,7 @@ use crate::check::is_super;
 use crate::decls::*;
 use crate::scan::{self, Name};
 use crate::ty::DeclId;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
@@ -57,8 +57,8 @@ fn super_names(b: &Block, out: &mut Vec<Name>) {
         scan::each_child(e, &mut |c| expr(c, out));
     }
     for s in b {
-        scan::stmt_exprs(s).into_iter().for_each(|e| expr(e, out));
-        scan::child_blocks(s).into_iter().for_each(|b| super_names(b, out));
+        scan::stmt_exprs(s).for_each(|e| expr(e, out));
+        scan::child_blocks(s).for_each(|b| super_names(b, out));
     }
 }
 
@@ -80,7 +80,7 @@ impl<'a> Decls<'a> {
 
     /// The classes nearest to `a` and `b` that inherit from both.
     pub fn below_both(&self, a: DeclId, b: DeclId) -> Vec<DeclId> {
-        let (mut out, mut todo, mut seen) = (vec![], self.real_children(a), HashSet::new());
+        let (mut out, mut todo, mut seen) = (vec![], self.real_children(a), HashSet::default());
         while let Some(c) = todo.pop() {
             if !seen.insert(c) {
                 continue;
@@ -219,7 +219,7 @@ impl<'a> Decls<'a> {
                 || t.fields.iter().chain(&t.defaults).any(|f| f.name == *n && f.default.is_some())
         };
         let find = |line: &[DeclId], n: &Name| line.iter().copied().find(|c| has(*c, n));
-        let mut names: HashSet<&Name> = HashSet::new();
+        let mut names: HashSet<&Name> = HashSet::default();
         for t in a.iter().map(|c| self.ty(*c)) {
             names.extend(t.methods.keys().chain(t.consts.iter().map(|c| &c.0)).chain(t.fields.iter().chain(&t.defaults).map(|f| &f.name)));
         }
@@ -258,8 +258,8 @@ impl<'a> Decls<'a> {
             fields: t.fields.iter().chain(&t.defaults).cloned().collect(),
             defaults: vec![],
             consts: t.consts.clone(),
-            methods: HashMap::new(),
-            implied: HashMap::new(),
+            methods: HashMap::default(),
+            implied: HashMap::default(),
             method_list: vec![],
             variants: &[],
             children: vec![],

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds and times the benchmark programs and prints a Markdown table.
 
-    python3 bench/run.py [--langs wear,cpp,rust,wasm,wearjs,js,python] [--runs 5] [--cpu] [names...]
+    python3 bench/run.py [--langs wear,quick,cpp,rust,wasm,wearjs,js,python] [--runs 5] [--cpu] [names...]
 
 Every program does the same work with the same algorithm; the outputs are compared. Reported is the
 fastest of N runs in seconds, wall clock, process start included, and the peak memory. The programs
@@ -12,13 +12,14 @@ import argparse, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 ROOT = pathlib.Path(__file__).resolve().parent
 ALL = ["nbody", "spectral", "sieve", "matmul", "trees", "dict", "strings", "particles"]
 WEAR = os.environ.get("WEAR") or shutil.which("wear") or str(ROOT.parent / "target/release/wear")
-LABEL = {"wear": "WeaR", "cpp": "C++ -O2", "cpp3": "C++ -O3", "rust": "Rust -O3", "wasm": "WeaR wasm", "wearjs": "WeaR JS",
+LABEL = {"wear": "WeaR --release", "quick": "WeaR", "cpp": "C++ -O2", "cpp3": "C++ -O3", "rust": "Rust -O3", "wasm": "WeaR wasm", "wearjs": "WeaR JS",
          "js": "JavaScript", "python": "Python"}
 
 def build(name, lang, out):
     src = ROOT / name / name
     exe = out / f"{name}.{lang}"
     if lang == "wear": cmd = [WEAR, "build", f"{src}.wr", "--release", "-o", str(exe)]
+    elif lang == "quick": cmd = [WEAR, "build", f"{src}.wr", "-o", str(exe)]
     elif lang == "wasm": cmd = [WEAR, "build", f"{src}.wr", "--target", "wasm", "-o", f"{exe}.mjs"]
     elif lang == "wearjs": cmd = [WEAR, "build", f"{src}.wr", "--target", "js", "-o", f"{exe}.mjs"]
     elif lang == "cpp": cmd = ["clang++", "-O2", "-std=c++17", f"{src}.cpp", "-o", str(exe)]
@@ -50,7 +51,7 @@ def run(cmd, runs, cpu):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--langs", default="wear,cpp,rust,wasm,wearjs,js,python")
+    ap.add_argument("--langs", default="wear,quick,cpp,rust,wasm,wearjs,js,python")
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--cpu", action="store_true", help="CPU time of all threads instead of wall clock, for a busy machine")
     ap.add_argument("names", nargs="*", default=ALL)

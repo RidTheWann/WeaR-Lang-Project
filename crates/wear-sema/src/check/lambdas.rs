@@ -10,6 +10,7 @@ use super::things::AnyFn;
 use super::*;
 use crate::decls::FnOwner;
 use wear_syntax::ast::LambdaBody;
+use wear_syntax::name::numbered;
 
 /// Parameters without a default value.
 fn least_count(params: &[ast::Param]) -> usize {
@@ -18,7 +19,7 @@ fn least_count(params: &[ast::Param]) -> usize {
 
 /// Name of a declared function that no other one has.
 pub fn origin_of(f: FnId) -> String {
-    format!("def {}", f.0)
+    numbered("def ", f.0 as usize)
 }
 
 /// Nobody wrote the call of a function that is given away by its name: an error about its arguments must say what they are.
@@ -50,7 +51,7 @@ impl<'a> Checker<'a> {
                 return TExpr::error(span);
             }
         }
-        let any = want.is_some_and(|w| self.is_json(w) || matches!(self.t.get(w), TyK::Optional(t) if self.is_json(t)));
+        let any = want.is_some_and(|w| self.is_json(w) || matches!(self.t.kind_ref(w), &TyK::Optional(t) if self.is_json(t)));
         if any && !self.strict && !matches!(src, LamSrc::Gen { .. }) {
             if let Some(x) = self.any_function(src.clone(), span) {
                 return x;
@@ -100,7 +101,7 @@ impl<'a> Checker<'a> {
         }
         let ret = match (&src, &hint) {
             (LamSrc::Def(_), Some((_, r))) => *r,
-            (LamSrc::Def(d), None) if scan::yields(&d.body) => {
+            (LamSrc::Def(d), None) if d.body.yields() => {
                 let env = &self.cxr().env;
                 let (module, generics) = (env.module, env.generics.clone());
                 self.generator_ret(d, module, &generics, (self.trace(), span, u32::MAX))
@@ -119,7 +120,7 @@ impl<'a> Checker<'a> {
                         let (module, generics) = (env.module, env.generics.clone());
                         self.lower_ret_in(te, module, &generics)
                     }
-                    None if scan::returns_value(&d.body) => self.open(span, u32::MAX),
+                    None if d.body.returns_value() => self.open(span, u32::MAX),
                     None => UNIT,
                 };
                 if d.is_async { self.coro_type(ret) } else { ret }
@@ -132,14 +133,14 @@ impl<'a> Checker<'a> {
         };
         // `lambda x, i=i: x + i` called with one argument: the default belongs to the closure.
         let mut fixed = vec![];
-        self.frame().scopes.push(HashMap::new());
+        self.frame().scopes.push(HashMap::default());
         if let LamSrc::Lambda { params, .. } = &src {
             for p in &params[count..] {
                 let Some(e) = &p.default else { continue };
                 let ty = p.ty.as_ref().map(|t| self.lower_type(t));
                 let x = self.value(e, ty);
                 let ty = ty.unwrap_or(x.ty);
-                let x = self.coerce(x, ty, &Why::Assign(p.name.name.to_string()));
+                let x = self.coerce(x, ty, &Why::Assign(p.name.name));
                 let v = self.declare(&p.name.name, ty, p.name.span, VarKind::Block);
                 self.flow().set_var(v);
                 fixed.push(TStmt { kind: TS::Let(v, Some(x)), span });
@@ -202,15 +203,15 @@ impl<'a> Checker<'a> {
         let name = crate::star_lambdas::shown(decl.name().split(['.', '@']).next().unwrap_or_default());
         match decl.owner {
             FnOwner::None => name.to_string(),
-            FnOwner::Type(d) => format!("{}.{name}", self.d.ty(d).name),
-            FnOwner::Extend(e) => format!("{}.{name}", super::calls::show_te(self.d.extends[e.ix()].ty).split('[').next().unwrap_or_default()),
+            FnOwner::Type(d) => [&self.d.ty(d).name, ".", name].concat(),
+            FnOwner::Extend(e) => [super::calls::show_te(self.d.extends[e.ix()].ty).split('[').next().unwrap_or_default(), ".", name].concat(),
         }
     }
 
     /// The variable with the function whose name the closure has: `f` of `@wraps(f)`, and that of a closure that only calls `f`.
     fn named_after(&self, src: &LamSrc<'a>) -> Option<VarId> {
         match src {
-            LamSrc::Method(v, _) => Some(*v).filter(|v| matches!(self.t.get(self.var_ty(*v)), TyK::Func(..))),
+            LamSrc::Method(v, _) => Some(*v).filter(|v| matches!(self.t.kind_ref(self.var_ty(*v)), TyK::Func(..))),
             LamSrc::Def(d) => {
                 let n = crate::decls::wrapped_name(d)?;
                 [super::calls::wrapped_text(d), n.clone()].iter().find_map(|n| match self.resolve(n) {
@@ -349,7 +350,7 @@ impl<'a> Checker<'a> {
         }
         let flow = self.cxr().flow.clone();
         // The closure may run after the variable has changed.
-        let writes = self.cxr().writes.clone();
+        let writes = self.cxr().writes().clone();
         let now = std::mem::replace(self.flow(), flow);
         self.doubt_unless(|s, p| {
             p.is_own()
@@ -366,7 +367,7 @@ impl<'a> Checker<'a> {
         let ty = self.t.func(params.clone(), ret);
         let origin = match &src {
             // A closure that converts what the function gives
-            LamSrc::Method(v, _) if matches!(self.t.get(self.var_ty(*v)), TyK::Func(..)) => Some(wear_ir::WRAPPER.into()),
+            LamSrc::Method(v, _) if matches!(self.t.kind_ref(self.var_ty(*v)), TyK::Func(..)) => Some(wear_ir::WRAPPER.into()),
             LamSrc::Method(_, n) | LamSrc::Any(AnyFn::Method(_, n)) => Some(format!(".{n}")),
             LamSrc::Name(e) | LamSrc::Any(AnyFn::Expr(e)) => self.named_origin(e),
             LamSrc::Any(AnyFn::Local(v)) => self.local_origin(*v),
@@ -421,7 +422,7 @@ impl<'a> Checker<'a> {
         for p in &def.params[skip..] {
             let ty = p.ty.as_ref().map(|t| self.lower_type_in(t, module, &env));
             // `"".join` also takes a tuple or a text: the first call decides.
-            let any = is_std && ty.is_some_and(|t| matches!(self.t.get(t), TyK::List(_) | TyK::Set(_)));
+            let any = is_std && ty.is_some_and(|t| matches!(self.t.kind_ref(t), TyK::List(_) | TyK::Set(_)));
             out.push(ty.filter(|_| !any));
         }
         out
@@ -642,20 +643,20 @@ impl<'a> Checker<'a> {
                 scan::walrus_names(e, &mut found);
                 found.into_iter().filter(|f| !names.contains(&f.0)).collect()
             }
-            _ => HashMap::new(),
+            _ => HashMap::default(),
         };
         self.lambdas[id.ix()].writes = match &src {
             LamSrc::Lambda { body: LambdaBody::Block(b), .. } => Some(Rc::new(scan::writes(b))),
-            LamSrc::Def(d) => Some(Rc::new(scan::writes(&d.body))),
+            LamSrc::Def(d) => Some(d.body.writes().clone()),
             _ => None,
         };
         if let LamSrc::Def(d) = &src {
             self.share_nested_ret(&d.name.name, ret);
         }
-        let globals = HashSet::new();
+        let globals = HashSet::default();
         let gen = match &src {
-            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => self.yield_type(b, ret),
-            LamSrc::Def(d) => self.yield_type(&d.body, ret),
+            LamSrc::Lambda { body: LambdaBody::Block(b), .. } => self.yield_type(scan::yields(b), ret),
+            LamSrc::Def(d) => self.yield_type(d.body.yields(), ret),
             LamSrc::Gen { .. } => self.iter_elem(ret),
             _ => None,
         };
@@ -668,7 +669,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         let ret_info = Ret { ty: ret, inferred, written, first: None, ended: None, gen, is_async, undecided: false };
-        let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
+        let frame = Frame { scopes: vec![HashMap::default()], plain: Rc::new(plain), globals, lambda: Some(id), ret: ret_info };
         self.cx().env.frames.push(frame);
         let mut vars = vec![];
         for (i, t) in params.iter().enumerate() {
@@ -712,7 +713,7 @@ impl<'a> Checker<'a> {
             }
             // `lambda: start() if on else None`
             LamSrc::Lambda { body: LambdaBody::Expr(e), .. }
-                if self.t.get(ret) == TyK::Unit && matches!(e.kind, ast::ExprKind::Cond { .. } | ast::ExprKind::Tuple(_) | ast::ExprKind::List(_)) =>
+                if *self.t.kind_ref(ret) == TyK::Unit && matches!(e.kind, ast::ExprKind::Cond { .. } | ast::ExprKind::Tuple(_) | ast::ExprKind::List(_)) =>
             {
                 self.expr_stmt(e, e.span)
             }
@@ -728,7 +729,7 @@ impl<'a> Checker<'a> {
             }
             LamSrc::Def(d) => {
                 let mut ss = self.block(&d.body);
-                self.block_result(&mut ss, &name, d.name.span, scan::returns_value(&d.body));
+                self.block_result(&mut ss, &name, d.name.span, d.body.returns_value());
                 self.known_to_loop(ss, d)
             }
             LamSrc::Gen { elt, clauses, head } => self.gen_exp_body(elt, clauses, head, gen.unwrap_or(ERROR)),
@@ -817,7 +818,7 @@ impl<'a> Checker<'a> {
             }
             return vec![TStmt { kind: TS::Expr(x), span }];
         }
-        if self.t.get(ret) == TyK::Unit {
+        if *self.t.kind_ref(ret) == TyK::Unit {
             let written = self.frame().lambda.is_some_and(|l| matches!(self.lambdas[l.ix()].src, LamSrc::Lambda { .. }));
             if written && self.coro_result(x.ty).is_some() && !self.cxr().env.is_std {
                 self.never_awaited(x.ty, span);
@@ -831,7 +832,7 @@ impl<'a> Checker<'a> {
             let none = TExpr::new(TK::None, ret, span);
             return vec![TStmt { kind: TS::Expr(x), span }, TStmt { kind: TS::Return(Some(none)), span }];
         }
-        if self.t.get(x.ty) == TyK::Unit && self.value_or_none(ret, open, span) {
+        if *self.t.kind_ref(x.ty) == TyK::Unit && self.value_or_none(ret, open, span) {
             return vec![];
         }
         // `{"add": lambda a, b: a + b, "div": divide}` where `divide` gives a number or a text

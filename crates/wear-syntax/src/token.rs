@@ -1,6 +1,7 @@
 //! Tokens. Layout is not turned into tokens: every token knows whether it is the first one on
 //! its line and in which column it stands, and the parser decides where newlines matter.
 
+use crate::name::Name;
 use std::rc::Rc;
 
 macro_rules! keywords {
@@ -70,6 +71,7 @@ keywords! {
     Yield "yield",
     Async "async",
     Await "await",
+    Test "test",
 }
 
 impl Kw {
@@ -80,7 +82,7 @@ impl Kw {
         matches!(
             self,
             Match | Case | Type | Extern | Export | Extend | Weak | Struct | Enum | Global | Fn | Div | Del
-                | Assert | Pass | Var | Const | SelfKw | With | Nonlocal | Yield | Async | Await
+                | Assert | Pass | Var | Const | SelfKw | With | Nonlocal | Yield | Async | Await | Test
         )
     }
 
@@ -103,7 +105,8 @@ macro_rules! ops {
             }
         }
 
-        /// Longest spelling first, so that the first match is the right one.
+        /// Longest spelling first: the first one that fits is the right one.
+        #[cfg(test)]
         pub(crate) const OPS: &[(&str, Op)] = &[$(($text, Op::$name),)*];
     };
 }
@@ -138,6 +141,7 @@ ops! {
     CaretEq "^=",
     AndAnd "&&",
     OrOr "||",
+    PipeTo "|>",
     Coalesce "??",
     QDot "?.",
     Arrow "->",
@@ -189,7 +193,7 @@ impl Op {
 pub enum Tok {
     Eof,
     /// Identifier or keyword. `soft` keywords may also be identifiers.
-    Word { text: Rc<str>, kw: Option<Kw>, soft: bool },
+    Word { text: Name, kw: Option<Kw>, soft: bool },
     Int(u64),
     Float(f64),
     /// `2j`
@@ -242,9 +246,11 @@ pub struct Token {
 }
 
 impl Token {
+    #[inline]
     pub fn is(&self, op: Op) -> bool {
-        self.kind == Tok::Op(op)
+        matches!(self.kind, Tok::Op(o) if o == op)
     }
+    #[inline]
     pub fn op(&self) -> Option<Op> {
         match self.kind {
             Tok::Op(op) => Some(op),
@@ -252,6 +258,7 @@ impl Token {
         }
     }
     /// The keyword this word may stand for, hard or soft.
+    #[inline]
     pub fn kw(&self) -> Option<Kw> {
         match self.kind {
             Tok::Word { kw, .. } => kw,
@@ -259,27 +266,31 @@ impl Token {
         }
     }
     /// The keyword if the word can never be an identifier.
+    #[inline]
     pub fn hard_kw(&self) -> Option<Kw> {
         match self.kind {
             Tok::Word { kw, soft: false, .. } => kw,
             _ => None,
         }
     }
-    pub fn word(&self) -> Option<&Rc<str>> {
+    #[inline]
+    pub fn word(&self) -> Option<&Name> {
         match &self.kind {
             Tok::Word { text, .. } => Some(text),
             _ => None,
         }
     }
     /// A word that can be used as a name here.
-    pub fn name(&self) -> Option<&Rc<str>> {
+    #[inline]
+    pub fn name(&self) -> Option<&Name> {
         match &self.kind {
             Tok::Word { text, kw, soft } if kw.is_none() || *soft => Some(text),
             _ => None,
         }
     }
+    #[inline]
     pub fn is_eof(&self) -> bool {
-        self.kind == Tok::Eof
+        matches!(self.kind, Tok::Eof)
     }
 }
 

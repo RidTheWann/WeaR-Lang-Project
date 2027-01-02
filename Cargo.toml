@@ -6,6 +6,7 @@ members = [
     "crates/wear-sema",
     "crates/wear-backend-c",
     "crates/wear-backend-js",
+    "crates/wear-backend-native",
     "crates/wear-cli",
     "crates/wear-playground",
 ]

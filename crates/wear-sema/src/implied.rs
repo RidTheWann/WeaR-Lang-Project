@@ -8,9 +8,9 @@
 
 use crate::decls::*;
 use crate::modules::{Loaded, ModId};
-use crate::scan::{self, Name};
+use crate::scan::Name;
 use crate::ty::DeclId;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
 
@@ -40,7 +40,7 @@ enum Member<'a> {
 
 pub fn find(d: &Decls, l: &Loaded) -> Vec<(DeclId, FuncDef)> {
     let mut out = vec![];
-    let mut done = HashMap::new();
+    let mut done = HashMap::default();
     for i in 0..d.types.len() as u32 {
         if d.types[i as usize].link.is_none() {
             implied(d, l, DeclId(i), &mut done, &mut out);
@@ -156,7 +156,7 @@ fn implied<'a>(
         return m.clone();
     }
     let t = d.ty(c);
-    let mut own = HashMap::new();
+    let mut own = HashMap::default();
     if t.kind != TypeKind::Class || !t.generics.is_empty() {
         return own;
     }
@@ -212,7 +212,7 @@ fn getter(name: &str, span: Span, body: StmtKind) -> FuncDef {
         generics: vec![],
         params: vec![Param { name: Ident { name: "self".into(), span }, ty: None, default: None, star: false, named: false, rest: false }],
         ret: None,
-        body: vec![Stmt { kind: body, span }],
+        body: vec![Stmt { kind: body, span }].into(),
         export: false,
         is_async: false,
         decorators: vec![],
@@ -269,7 +269,7 @@ fn common(name: &Name, class: &TypeDecl, all: &[Member]) -> Option<FuncDef> {
     def.params = params;
     def.ret = same(&|f| f.ret.as_ref());
     // Without a result nothing may be returned anywhere.
-    if def.ret.is_none() && defs.iter().any(|f| scan::returns_value(&f.1.body) != scan::returns_value(&first.body)) {
+    if def.ret.is_none() && defs.iter().any(|f| f.1.body.returns_value() != first.body.returns_value()) {
         return None;
     }
     Some(def)

@@ -2,32 +2,38 @@
 
 use crate::diag::Diag;
 use crate::dialect::Words;
+use crate::map::{of_bytes, HashMap, HashSet};
+use crate::name::{Name, Names};
 use crate::source::{FileId, Span};
-use crate::token::{Comment, FTok, Kw, Op, Spec, Tok, Token, OPS};
-use std::collections::{HashMap, HashSet};
+use crate::token::{Comment, FTok, Kw, Op, Spec, Tok, Token};
 use std::rc::Rc;
 
+#[derive(Clone, Debug)]
 pub struct Lexed {
     /// Ends with exactly one `Eof`.
     pub tokens: Vec<Token>,
     pub comments: Vec<Comment>,
     pub diags: Vec<Diag>,
+    /// Every word of the program and how often it occurs, those in f-strings not counted.
+    pub(crate) words: Vec<(Name, u32)>,
 }
 
 /// Lexes a whole file.
 pub fn lex(src: &str, file: FileId, words: &Words) -> Lexed {
     let mut lx = Lexer::new(src, file, words, 0, src.len());
+    // Programs have a token for every four to five bytes, dense ones for less than four. What is not used costs nothing.
+    lx.tokens.reserve(src.len() / 3 + 1);
     lx.run();
     lx.lost_divisions();
     lx.lonely_names();
-    Lexed { tokens: lx.tokens, comments: lx.comments, diags: lx.diags }
+    lx.done()
 }
 
 /// Lexes `src[lo..hi]`; all positions refer to `src`.
 pub fn lex_range(src: &str, file: FileId, words: &Words, lo: usize, hi: usize) -> Lexed {
     let mut lx = Lexer::new(src, file, words, lo, hi.min(src.len()));
     lx.run();
-    Lexed { tokens: lx.tokens, comments: lx.comments, diags: lx.diags }
+    lx.done()
 }
 
 /// The `#lang es` / `# bahasa: es` line: byte range of the name and the name itself. It must be the
@@ -120,16 +126,100 @@ pub(crate) fn is_ident_part(c: char) -> bool {
     c == '_' || c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
 }
 
+/// What a byte of the source can be a part of.
+mod class {
+    /// `_`, ASCII letters and digits.
+    pub const WORD: u8 = 1;
+    pub const DIGIT: u8 = 2;
+    /// May mean something inside a string: quotes, backslash, braces, line ends.
+    pub const STOP: u8 = 4;
+    /// One column wide.
+    pub const COLUMN: u8 = 8;
+    /// Starts a token wherever it stands: no white space, and no part of a comment.
+    pub const CODE: u8 = 16;
+}
+
+const CLASS: [u8; 256] = {
+    let mut t = [0; 256];
+    let mut b = 0;
+    while b < 256 {
+        let c = b as u8;
+        t[b] = (c.is_ascii_alphanumeric() || c == b'_') as u8 * class::WORD
+            | c.is_ascii_digit() as u8 * class::DIGIT
+            | matches!(c, b'"' | b'\'' | b'\\' | b'{' | b'}' | b'\n' | b'\r') as u8 * class::STOP
+            | (c.is_ascii() && !matches!(c, b'\t' | b'\r')) as u8 * class::COLUMN
+            | (c.is_ascii() && !matches!(c, b' ' | b'\t' | b'\r' | b'\n' | 0x0b | 0x0c | b'#' | b'/' | b'\\')) as u8 * class::CODE;
+        b += 1;
+    }
+    t
+};
+
+fn is(b: u8, class: u8) -> bool {
+    CLASS[b as usize] & class != 0
+}
+
+/// The words that occurred so far: a hash table with linear probing. Its size is a power of two.
+struct Seen {
+    slots: Vec<Option<Word>>,
+    count: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Word {
+    name: Name,
+    /// The lower half of the hash.
+    hash: u32,
+    times: u32,
+    kw: Option<Kw>,
+    soft: bool,
+}
+
+impl Seen {
+    fn new() -> Seen {
+        Seen { slots: vec![None; 256], count: 0 }
+    }
+
+    /// The place of a word. It is empty if the word is new.
+    #[inline]
+    fn place(&self, text: &str, hash: u64) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut at = hash as usize & mask;
+        while let Some(w) = &self.slots[at] {
+            if w.hash == hash as u32 && *w.name == *text {
+                break;
+            }
+            at = (at + 1) & mask;
+        }
+        at
+    }
+
+    fn grow(&mut self) {
+        let size = self.slots.len() * 2;
+        for w in std::mem::replace(&mut self.slots, vec![None; size]).into_iter().flatten() {
+            let mut at = w.hash as usize & (size - 1);
+            while self.slots[at].is_some() {
+                at = (at + 1) & (size - 1);
+            }
+            self.slots[at] = Some(w);
+        }
+    }
+}
+
 /// How many f-strings may be nested inside each other.
 const MAX_FSTRING_DEPTH: u32 = 8;
 
 struct Lexer<'a> {
     src: &'a str,
+    /// The source up to `end`.
+    bytes: &'a [u8],
     file: FileId,
     words: &'a Words,
+    seen: Seen,
     pos: usize,
     end: usize,
     line: u32,
+    /// All characters are one byte long and one column wide.
+    plain: bool,
     /// Byte offset and column up to which columns were computed on the current line.
     col_pos: usize,
     col: u32,
@@ -144,7 +234,7 @@ struct Lexer<'a> {
     /// `//` after an operand, see `lost_divisions`.
     divisions: Vec<(usize, usize)>,
     /// `// name` at the end of a line, read as a division.
-    lonely: Vec<(usize, Rc<str>)>,
+    lonely: Vec<(usize, Name)>,
     diags: Vec<Diag>,
     /// Set while reading `{...}` of an f-string.
     in_fstring: u32,
@@ -172,11 +262,15 @@ impl<'a> Lexer<'a> {
         let line = src[..lo].bytes().filter(|&b| b == b'\n').count() as u32 + 1;
         let mut lx = Lexer {
             src,
+            bytes: &src.as_bytes()[..hi],
             file,
             words,
+            seen: Seen::new(),
             pos: lo,
             end: hi,
             line,
+            // Without `all`, which stops early, so that many bytes are looked at together.
+            plain: !src.as_bytes()[line_start..hi].iter().fold(false, |odd, b| odd | (*b >= 0x80) | (*b == b'\t') | (*b == b'\r')),
             col_pos: line_start,
             col: 0,
             indent: 0,
@@ -191,6 +285,38 @@ impl<'a> Lexer<'a> {
         };
         lx.indent = lx.column(lo);
         lx
+    }
+
+    fn done(self) -> Lexed {
+        let words = self.seen.slots.into_iter().flatten().map(|w| (w.name, w.times)).collect();
+        Lexed { tokens: self.tokens, comments: self.comments, diags: self.diags, words }
+    }
+
+    /// The name and the meaning of a word that is read now.
+    #[inline]
+    fn word(&mut self, text: &str) -> Word {
+        let hash = of_bytes(text.as_bytes());
+        let at = self.seen.place(text, hash);
+        let times = (self.in_fstring == 0) as u32;
+        match &mut self.seen.slots[at] {
+            Some(w) => {
+                w.times += times;
+                *w
+            }
+            None => self.new_word(text, hash, at, times),
+        }
+    }
+
+    #[cold]
+    fn new_word(&mut self, text: &str, hash: u64, at: usize, times: u32) -> Word {
+        let (kw, soft) = self.words.keyword(text).map_or((None, false), |(k, s)| (Some(k), s));
+        let word = Word { name: Names::lock().hashed(text, hash), hash: hash as u32, times, kw, soft };
+        self.seen.slots[at] = Some(word);
+        self.seen.count += 1;
+        if self.seen.count * 2 > self.seen.slots.len() {
+            self.seen.grow();
+        }
+        word
     }
 
     fn run(&mut self) {
@@ -275,8 +401,8 @@ impl<'a> Lexer<'a> {
     /// `x = 5 // apples` divides by `apples`. If that name stands nowhere else it was meant as a comment.
     fn lonely_names(&mut self) {
         for (at, name) in std::mem::take(&mut self.lonely) {
-            let uses = self.tokens.iter().filter(|t| matches!(&t.kind, Tok::Word { text, .. } if *text == name)).count();
-            if uses <= 1 {
+            let place = self.seen.place(&name, of_bytes(name.as_bytes()));
+            if self.seen.slots[place].is_none_or(|w| w.times <= 1) {
                 let d = Diag::warning(self.span(at, at + 2), "`//` divides here, as in Python", "`//` di sini berarti pembagian, seperti di Python")
                     .help("write comments with `#`", "tulis komentar dengan `#`");
                 self.diags.push(d);
@@ -299,14 +425,24 @@ impl<'a> Lexer<'a> {
     }
 
     /// Column of a position on the current line, at or after the last one asked for.
+    #[inline]
     fn column(&mut self, pos: usize) -> u32 {
-        for c in self.src[self.col_pos..pos].chars() {
-            self.col = match c {
-                '\t' => self.col / 4 * 4 + 4,
-                // Invisible characters must not shift a line against the others.
-                '\r' | '\u{feff}' | '\u{200b}' => self.col,
-                _ => self.col + 1,
-            };
+        if self.plain { self.col + (pos - self.col_pos) as u32 } else { self.wide_column(pos) }
+    }
+
+    fn wide_column(&mut self, pos: usize) -> u32 {
+        let between = &self.bytes[self.col_pos..pos];
+        if between.iter().all(|&b| is(b, class::COLUMN)) {
+            self.col += between.len() as u32;
+        } else {
+            for c in self.src[self.col_pos..pos].chars() {
+                self.col = match c {
+                    '\t' => self.col / 4 * 4 + 4,
+                    // Invisible characters must not shift a line against the others.
+                    '\r' | '\u{feff}' | '\u{200b}' => self.col,
+                    _ => self.col + 1,
+                };
+            }
         }
         self.col_pos = pos;
         self.col
@@ -319,33 +455,53 @@ impl<'a> Lexer<'a> {
     }
 
     /// Skips white space and comments.
+    #[inline]
     fn trivia(&mut self) -> Trivia {
+        // Most tokens stand directly behind the last one, or a space away from it.
+        let next = self.pos + (self.bytes.get(self.pos) == Some(&b' ')) as usize;
+        if self.bytes.get(next).is_some_and(|b| is(*b, class::CODE)) {
+            let space = next > self.pos;
+            self.pos = next;
+            return Trivia { space, ..Trivia::default() };
+        }
+        self.more_trivia()
+    }
+
+    fn more_trivia(&mut self) -> Trivia {
         let mut t = Trivia::default();
+        let begin = self.pos;
         // True when something other than white space stands before `pos` on its line.
         let mut code_before = !self.tokens.is_empty() || self.in_fstring > 0;
-        while let Some(c) = self.peek() {
+        while let Some(&b) = self.bytes.get(self.pos) {
             let start = self.pos;
-            match c {
-                '\n' => {
+            match b {
+                b' ' | b'\t' | b'\r' | 0x0b | 0x0c => self.pos += 1,
+                b'\n' => {
                     self.pos += 1;
                     self.newline(self.pos);
+                    while self.bytes.get(self.pos) == Some(&b' ') {
+                        self.pos += 1;
+                    }
                     t.newline = true;
                     code_before = false;
                 }
-                '#' => self.line_comment(1, code_before),
-                '/' if self.rest().starts_with("//") => {
-                    if self.divides(code_before) {
-                        break;
+                b'#' => self.line_comment(1, code_before),
+                b'/' => match self.bytes.get(start + 1) {
+                    Some(b'/') => {
+                        if self.divides(code_before) {
+                            break;
+                        }
+                        self.line_comment(2, code_before)
                     }
-                    self.line_comment(2, code_before)
-                }
-                '/' if self.rest().starts_with("/*") => {
-                    if self.block_comment(!code_before) {
-                        t.newline = true;
+                    Some(b'*') => {
+                        if self.block_comment(!code_before) {
+                            t.newline = true;
+                        }
+                        code_before = true;
                     }
-                    code_before = true;
-                }
-                '\\' => {
+                    _ => break,
+                },
+                b'\\' => {
                     let after = self.rest()[1..].trim_start_matches([' ', '\t', '\r']);
                     let next = self.end - after.len();
                     if after.starts_with('\n') {
@@ -368,11 +524,14 @@ impl<'a> Lexer<'a> {
                         );
                     }
                 }
-                c if c.is_whitespace() || c == '\u{feff}' || c == '\u{200b}' => self.pos += c.len_utf8(),
-                _ => break,
+                b if b.is_ascii() => break,
+                _ => match self.peek() {
+                    Some(c) if c.is_whitespace() || c == '\u{feff}' || c == '\u{200b}' => self.pos += c.len_utf8(),
+                    _ => break,
+                },
             }
-            t.space |= self.pos > start;
         }
+        t.space = self.pos > begin;
         // `a \` newline `b` stays one line only if no real line break followed.
         t.joined &= !t.newline;
         t
@@ -478,6 +637,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Reads the next token. `start` is true at the beginning of the file.
+    #[inline]
     fn token(&mut self, start: bool) -> Token {
         let t = self.trivia();
         let lo = self.pos;
@@ -498,9 +658,9 @@ impl<'a> Lexer<'a> {
             }
             self.indent = col;
         }
-        let kind = match self.peek() {
+        let kind = match self.bytes.get(lo) {
             None => Tok::Eof,
-            Some(c) => self.scan(c),
+            Some(&b) => self.scan(b),
         };
         Token {
             kind,
@@ -516,12 +676,22 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn scan(&mut self, c: char) -> Tok {
+    fn scan(&mut self, b: u8) -> Tok {
         let lo = self.pos;
-        if is_ident_start(c) {
-            let len = self.rest().find(|c| !is_ident_part(c)).unwrap_or(self.rest().len());
-            let text = &self.rest()[..len];
-            if len <= 2 && self.rest()[len..].starts_with(['"', '\'']) {
+        if is(b, class::DIGIT) || b == b'.' && self.bytes.get(lo + 1).is_some_and(u8::is_ascii_digit) {
+            return self.number();
+        }
+        if is(b, class::WORD) || !b.is_ascii() && self.peek().is_some_and(is_ident_start) {
+            let mut hi = lo;
+            while hi < self.end && is(self.bytes[hi], class::WORD) {
+                hi += 1;
+            }
+            if hi < self.end && !self.bytes[hi].is_ascii() {
+                hi = self.src[hi..self.end].find(|c| !is_ident_part(c)).map_or(self.end, |i| hi + i);
+            }
+            let len = hi - lo;
+            let text = &self.src[lo..hi];
+            if len <= 2 && matches!(self.bytes.get(hi), Some(b'"' | b'\'')) {
                 let raw = matches!(text, "r" | "R" | "rf" | "fr" | "Rf" | "rF" | "RF" | "fR" | "Fr" | "FR");
                 let fmt = text.contains(['f', 'F']) && (raw || len == 1);
                 if raw || fmt {
@@ -544,26 +714,18 @@ impl<'a> Lexer<'a> {
                     return self.string(lo, false, false);
                 }
             }
-            self.pos += len;
-            let (kw, soft) = match self.words.keyword(text) {
-                Some((k, s)) => (Some(k), s),
-                None => (None, false),
-            };
-            return Tok::Word { text: text.into(), kw, soft };
+            self.pos = hi;
+            let Word { name, kw, soft, .. } = self.word(text);
+            return Tok::Word { text: name, kw, soft };
         }
-        let second = self.rest()[c.len_utf8()..].chars().next();
-        if c.is_ascii_digit() || (c == '.' && second.is_some_and(|d| d.is_ascii_digit())) {
-            return self.number();
-        }
-        if c == '"' || c == '\'' {
+        if b == b'"' || b == b'\'' {
             return self.string(lo, false, false);
         }
-        for (text, op) in OPS {
-            if self.rest().starts_with(text) {
-                self.pos += text.len();
-                return Tok::Op(*op);
-            }
+        if let Some((op, len)) = operator(&self.bytes[lo..]) {
+            self.pos += len;
+            return Tok::Op(op);
         }
+        let c = self.peek().unwrap_or_default();
         self.pos += c.len_utf8();
         self.bad_char(c, lo)
     }
@@ -642,7 +804,14 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self) -> Tok {
         let lo = self.pos;
-        let bytes = self.rest().as_bytes();
+        let bytes = &self.bytes[lo..];
+        // `0`, `42`: nothing but a few digits.
+        let len = bytes.iter().take(19).take_while(|&&b| is(b, class::DIGIT)).count();
+        let ends = bytes.get(len).is_none_or(|&b| b.is_ascii() && b != b'.' && !is(b, class::WORD));
+        if (1..19).contains(&len) && ends && (len == 1 || bytes[0] != b'0') {
+            self.pos += len;
+            return Tok::Int(bytes[..len].iter().fold(0, |n, b| n * 10 + (b - b'0') as u64));
+        }
         let radix = match bytes {
             [b'0', b'x' | b'X', ..] => 16,
             [b'0', b'b' | b'B', ..] => 2,
@@ -774,6 +943,14 @@ impl<'a> Lexer<'a> {
         let mut text = String::new();
         let mut parts: Vec<FTok> = vec![];
         loop {
+            // Most of a text stands for itself.
+            let plain = self.plain(quote as u8, fmt);
+            if text.is_empty() && !triple && !fmt && self.bytes.get(self.pos + plain.len()) == Some(&(quote as u8)) {
+                self.pos += plain.len() + 1;
+                return Tok::Str(plain.into());
+            }
+            text.push_str(plain);
+            self.pos += plain.len();
             let at = self.pos;
             let Some(c) = self.peek() else {
                 return self.unclosed_string(lo, open_hi, triple, text, fmt);
@@ -862,6 +1039,14 @@ impl<'a> Lexer<'a> {
         Tok::FStr(Rc::new(parts))
     }
 
+    /// The text from here on up to the next character that may mean something.
+    fn plain(&self, quote: u8, fmt: bool) -> &'a str {
+        let stops = |b: u8| is(b, class::STOP) && (b == quote || matches!(b, b'\\' | b'\n' | b'\r') || fmt && matches!(b, b'{' | b'}'));
+        let rest = &self.bytes[self.pos..];
+        let len = rest.iter().position(|&b| stops(b)).unwrap_or(rest.len());
+        &self.src[self.pos..self.pos + len]
+    }
+
     /// `self.pos` is at the opening quote, `lo` at the prefix with the `b`.
     fn bytes(&mut self, lo: usize, raw: bool) -> Tok {
         let quote = self.pos;
@@ -904,7 +1089,13 @@ impl<'a> Lexer<'a> {
         // `'it's'`: the quote inside the text ended the string too early.
         if let [.., text, word] = self.tokens.as_mut_slice() {
             if !triple && matches!(text.kind, Tok::Str(_)) && word.word().is_some() && text.hi == word.lo && word.hi == lo as u32 {
+                let name = word.word().copied();
                 word.kind = Tok::Bad;
+                if let (Some(n), 0) = (name, self.in_fstring) {
+                    // It is no word of the program.
+                    let at = self.seen.place(&n, of_bytes(n.as_bytes()));
+                    self.seen.slots[at].iter_mut().for_each(|w| w.times -= 1);
+                }
                 let at = word.lo as usize - 1;
                 let d = self.error(at, at + 1, "this quotation mark ends the string", "tanda kutip ini mengakhiri string");
                 *d = d.clone().help(
@@ -1188,6 +1379,76 @@ impl<'a> Lexer<'a> {
     }
 }
 
+/// The operator at the start of the text and its length: the longest one that fits.
+fn operator(text: &[u8]) -> Option<(Op, usize)> {
+    use Op::*;
+    let at = |i: usize| text.get(i).copied().unwrap_or(0);
+    let (second, third) = (at(1), at(2));
+    Some(match (at(0), second) {
+        (b'(', _) => (LParen, 1),
+        (b')', _) => (RParen, 1),
+        (b'[', _) => (LBracket, 1),
+        (b']', _) => (RBracket, 1),
+        (b'{', _) => (LBrace, 1),
+        (b'}', _) => (RBrace, 1),
+        (b',', _) => (Comma, 1),
+        (b';', _) => (Semi, 1),
+        (b'.', b'.') if third == b'.' => (Ellipsis, 3),
+        (b'.', _) => (Dot, 1),
+        (b':', b'=') => (ColonEq, 2),
+        (b':', _) => (Colon, 1),
+        (b'=', b'=') if third == b'=' => (EqEqEq, 3),
+        (b'=', b'=') => (EqEq, 2),
+        (b'=', b'>') => (FatArrow, 2),
+        (b'=', _) => (Eq, 1),
+        (b'!', b'=') if third == b'=' => (NotEqEq, 3),
+        (b'!', b'=') => (NotEq, 2),
+        (b'!', _) => (Bang, 1),
+        (b'<', b'<') if third == b'=' => (ShlEq, 3),
+        (b'<', b'<') => (Shl, 2),
+        (b'<', b'=') => (Le, 2),
+        (b'<', b'>') => (LtGt, 2),
+        (b'<', _) => (Lt, 1),
+        (b'>', b'>') if third == b'=' => (ShrEq, 3),
+        (b'>', b'>') => (Shr, 2),
+        (b'>', b'=') => (Ge, 2),
+        (b'>', _) => (Gt, 1),
+        (b'+', b'+') => (PlusPlus, 2),
+        (b'+', b'=') => (PlusEq, 2),
+        (b'+', _) => (Plus, 1),
+        (b'-', b'-') => (MinusMinus, 2),
+        (b'-', b'=') => (MinusEq, 2),
+        (b'-', b'>') => (Arrow, 2),
+        (b'-', _) => (Minus, 1),
+        (b'*', b'*') if third == b'=' => (StarStarEq, 3),
+        (b'*', b'*') => (StarStar, 2),
+        (b'*', b'=') => (StarEq, 2),
+        (b'*', _) => (Star, 1),
+        (b'/', b'/') if third == b'=' => (SlashSlashEq, 3),
+        (b'/', b'/') => (SlashSlash, 2),
+        (b'/', b'=') => (SlashEq, 2),
+        (b'/', _) => (Slash, 1),
+        (b'%', b'=') => (PercentEq, 2),
+        (b'%', _) => (Percent, 1),
+        (b'&', b'=') => (AmpEq, 2),
+        (b'&', b'&') => (AndAnd, 2),
+        (b'&', _) => (Amp, 1),
+        (b'|', b'=') => (PipeEq, 2),
+        (b'|', b'|') => (OrOr, 2),
+        (b'|', b'>') => (PipeTo, 2),
+        (b'|', _) => (Pipe, 1),
+        (b'^', b'=') => (CaretEq, 2),
+        (b'^', _) => (Caret, 1),
+        (b'?', b'?') if third == b'=' => (CoalesceEq, 3),
+        (b'?', b'?') => (Coalesce, 2),
+        (b'?', b'.') => (QDot, 2),
+        (b'?', _) => (Question, 1),
+        (b'~', _) => (Tilde, 1),
+        (b'@', _) => (At, 1),
+        _ => return None,
+    })
+}
+
 /// Partner of every opening bracket, found before parsing so that errors point to the bracket that
 /// was left open. Closers without a partner are reported; braces are removed from the tokens then, the
 /// others become `Bad`, which stands for the operand that may be missing.
@@ -1202,10 +1463,13 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
     let mut unmatched: Vec<usize> = vec![];
     let mut unclosed: Vec<(usize, Option<usize>)> = vec![];
     // `[1, 2)`: the closer that stands where the one of this opener belongs.
-    let mut wrong: HashMap<usize, usize> = HashMap::new();
+    let mut wrong: HashMap<usize, usize> = HashMap::default();
     // `print("abc)`: the string took the closer, and that is the error to show.
     let torn: HashSet<u32> = diags.iter().filter(|d| d.msg.en == UNCLOSED).map(|d| d.span.lo).collect();
-    let torn: HashMap<u32, u32> = tokens.iter().filter(|t| torn.contains(&t.lo)).map(|t| (t.line, t.lo)).collect();
+    let torn: HashMap<u32, u32> = match torn.is_empty() {
+        true => HashMap::default(),
+        false => tokens.iter().filter(|t| torn.contains(&t.lo)).map(|t| (t.line, t.lo)).collect(),
+    };
     for i in 0..tokens.len() {
         let t = &tokens[i];
         if t.first && t.hard_kw().is_some_and(Kw::starts_statement) {
@@ -1251,7 +1515,7 @@ pub(crate) fn match_brackets(tokens: &mut Vec<Token>, file: FileId, diags: &mut 
     unclosed.sort();
     // One missing bracket often leaves several open; the innermost of a run is the one to blame.
     let mut shown = 0;
-    let mut told: HashSet<usize> = HashSet::new();
+    let mut told: HashSet<usize> = HashSet::default();
     for (k, &(o, closer)) in unclosed.iter().enumerate() {
         let text = tokens[o].op().map_or("", Op::text);
         let close = match text {
@@ -1377,6 +1641,29 @@ mod tests {
     }
     fn messages(src: &str) -> Vec<String> {
         lexed(src).diags.iter().map(|d| d.msg.en.clone()).collect()
+    }
+
+    #[test]
+    fn longest_operators() {
+        let chars: Vec<char> = crate::token::OPS.iter().flat_map(|o| o.0.chars()).chain(['a', ' ']).collect();
+        for a in &chars {
+            for b in &chars {
+                for c in &chars {
+                    let text = format!("{a}{b}{c}");
+                    let want = crate::token::OPS.iter().find(|o| text.starts_with(o.0)).map(|o| (o.1, o.0.len()));
+                    assert_eq!(operator(text.as_bytes()), want, "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn words_are_counted() {
+        let l = lexed("a b a f'{a} {c}' 'x'b'");
+        let times = |n: &str| l.words.iter().find(|w| *w.0 == *n).map_or(0, |w| w.1);
+        assert_eq!([times("a"), times("b"), times("c")], [2, 1, 0]);
+        let text: String = (0..3000).map(|i| format!("n{} ", i % 1000)).collect();
+        assert!(lexed(&text).words.iter().filter(|w| w.1 == 3).count() == 1000);
     }
 
     #[test]

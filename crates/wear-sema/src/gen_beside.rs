@@ -14,15 +14,15 @@
 use crate::decorate::{attr, call, ident, name, stmt};
 use crate::modules::Loaded;
 use crate::scan::{returns_value, yields};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 
-type Name = Rc<str>;
+use wear_syntax::name::Name;
 
 pub fn run(l: &mut Loaded) {
     let families = Families::new(l);
-    let mut lists: HashSet<(Name, Name)> = HashSet::new();
+    let mut lists: HashSet<(Name, Name)> = HashSet::default();
     let mut generators = false;
     each_method(l, &mut |class, f| {
         if yields(&f.body) {
@@ -77,7 +77,7 @@ fn apart(f: &mut FuncDef, class: &str) -> Rc<FuncDef> {
     steps.params.iter_mut().for_each(|p| p.default = None);
     let args = f.params[1..].iter().map(|p| name(&p.name.name, span)).collect();
     let made = call(attr(&f.params[0].name.name, &steps.name, span), args, span);
-    f.body = vec![stmt(StmtKind::Return(Some(made)), span)];
+    f.body = vec![stmt(StmtKind::Return(Some(made)), span)].into();
     f.ret = None;
     Rc::new(steps)
 }
@@ -87,7 +87,7 @@ struct Families(HashMap<Name, Name>);
 
 impl Families {
     fn new(l: &Loaded) -> Self {
-        let mut all = Families(HashMap::new());
+        let mut all = Families(HashMap::default());
         for s in l.mods.iter().filter(|m| !m.is_std).flat_map(|m| &m.ast.body) {
             let StmtKind::Class(c) = &s.kind else { continue };
             for b in c.bases() {

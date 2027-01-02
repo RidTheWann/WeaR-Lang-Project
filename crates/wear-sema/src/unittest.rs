@@ -16,7 +16,8 @@ use crate::decorate::{blocks_mut, call, exprs_mut, ident, method, name, named_ty
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::Name;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -27,7 +28,7 @@ const LIB: &str = "unittest.lib";
 const ERROR: &str = "unittest.error";
 
 struct Test {
-    doc: String,
+    doc: Doc,
     /// What gives the reason not to run it.
     skip: Vec<Expr>,
     fails: bool,
@@ -73,7 +74,7 @@ fn run(e: Expr) -> Stmt {
     let span = e.span;
     stmt(StmtKind::Expr(e), span)
 }
-fn function(n: &str, ret: Option<TypeExpr>, body: Block, span: Span) -> Stmt {
+fn function(n: &str, ret: Option<TypeExpr>, body: impl Into<Code>, span: Span) -> Stmt {
     let mut f = method(n, vec![], None, body, span);
     Rc::make_mut(&mut f).ret = ret;
     stmt(StmtKind::Func(f), span)
@@ -324,7 +325,7 @@ impl Pass<'_> {
                 ));
                 let ExprKind::Name(v) = &var.kind else { continue };
                 let global = stmt(StmtKind::Global(vec![ident(v.clone(), span)]), span);
-                m.body = vec![global, assign(var, call(name(&holder.name, span), vec![], span))];
+                m.body = vec![global, assign(var, call(name(&holder.name, span), vec![], span))].into();
             }
             let mut f = function(&hidden(&whole, &n), None, m.body, m.span);
             self.class = Some(whole.clone());
@@ -368,14 +369,6 @@ impl Pass<'_> {
             }
             exprs_mut(&mut s, &mut |e| self.expr(e));
             match &mut s.kind {
-                // A failed `assert` would end the whole program.
-                StmtKind::Assert { cond, msg } => {
-                    let cond = expr(ExprKind::Not(Box::new(cond.clone())), cond.span);
-                    let msg = msg.clone().map_or(text("", s.span), |m| call(name("str", m.span), vec![m.clone()], m.span));
-                    let error = call(name("AssertionError", s.span), vec![msg], s.span);
-                    let raise = stmt(StmtKind::Raise(Some(error), None), s.span);
-                    s.kind = StmtKind::If { branches: vec![(cond, vec![raise])], orelse: None };
-                }
                 StmtKind::Func(f) => self.block(&mut Rc::make_mut(f).body),
                 StmtKind::Class(c) => {
                     let c = Rc::make_mut(c);

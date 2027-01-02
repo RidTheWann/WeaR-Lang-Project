@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
             None => vec![],
         };
         let own = self.t.mk(TyK::Nom(d, args.clone().into()));
-        let trace = self.trace_of(&self.show(own), self.d.ty(d).span, Span::default());
+        let trace = self.trace_of(&[&self.show(own)], self.d.ty(d).span, Span::default());
         for i in 0..self.d.ty(d).fields.len() {
             let f = &self.d.ty(d).fields[i];
             let (name, te, default, at, late) = (f.name.clone(), f.ty, f.default, f.span, f.late);
@@ -120,13 +120,13 @@ impl<'a> Checker<'a> {
             self.in_module(module, env, |s| {
                 for (name, v, e) in defaults {
                     let x = s.default_value(&name, e, |s| s.expr(e, None));
-                    let t = if s.t.get(x.ty) == TyK::NoneT {
+                    let t = if *s.t.kind_ref(x.ty) == TyK::NoneT {
                         let v = s.open(e.span, 0);
                         s.t.optional(v)
                     } else {
                         x.ty
                     };
-                    if s.endless_defaults.contains(&e.span) || !s.t.has_error(t) && s.t.get(t) != TyK::Unit {
+                    if s.endless_defaults.contains(&e.span) || !s.t.has_error(t) && *s.t.kind_ref(t) != TyK::Unit {
                         s.share_literals(t);
                         s.t.unify(v, t);
                     }
@@ -240,7 +240,7 @@ impl<'a> Checker<'a> {
     }
 
     pub fn base_type(&mut self, ty: Ty) -> Option<Ty> {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return None };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return None };
         self.d.ty(d).base_decl?;
         let (d, i) = self.nom(ty)?;
         self.noms[d.0 as usize][i].base
@@ -248,7 +248,7 @@ impl<'a> Checker<'a> {
 
     /// Types of all payload fields of an enum.
     pub fn payload_types(&mut self, ty: Ty) -> Vec<Ty> {
-        let TyK::Nom(d, _) = self.t.get(ty) else { return vec![] };
+        let &TyK::Nom(d, _) = self.t.kind_ref(ty) else { return vec![] };
         let n = self.d.ty(d).variants.len();
         (0..n).flat_map(|i| self.variant_fields(ty, i)).collect()
     }
@@ -267,7 +267,7 @@ impl<'a> Checker<'a> {
         let is_std = self.is_std_mod(module);
         let ret = Ret { ty: UNIT, inferred: false, written: None, first: None, ended: None, gen: None, is_async: false, undecided: false };
         let lambda = self.cxr().env.frames.last().and_then(|f| f.lambda);
-        let frame = Frame { scopes: vec![HashMap::new()], plain: Rc::default(), globals: HashSet::new(), lambda, ret };
+        let frame = Frame { scopes: vec![HashMap::default()], plain: Rc::default(), globals: HashSet::default(), lambda, ret };
         let env = Env { module, is_std, generics, self_ty: None, owner: None, frames: vec![frame] };
         let saved = std::mem::replace(&mut self.cx().env, env);
         let init = self.cx().init.take();
@@ -285,7 +285,7 @@ impl<'a> Checker<'a> {
     pub fn find_method(&mut self, ty: Ty, name: &str, args: Option<usize>) -> Option<(FnId, Ty)> {
         let mut at = Some(ty);
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { break };
             if let Some(fs) = self.d.ty(d).methods.get(name) {
                 return Some((self.pick(fs, args), self.visible(t)));
             }
@@ -317,7 +317,7 @@ impl<'a> Checker<'a> {
                 });
                 return Some((f.unwrap_or(top[0]), t));
             }
-            at = if matches!(self.t.get(t), TyK::Nom(..)) { self.base_type(link) } else { None };
+            at = if matches!(self.t.kind_ref(t), TyK::Nom(..)) { self.base_type(link) } else { None };
         }
         None
     }
@@ -326,7 +326,7 @@ impl<'a> Checker<'a> {
     pub fn implied_method(&mut self, ty: Ty, name: &str) -> Option<(FnId, Ty)> {
         let mut at = Some(ty);
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { break };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { break };
             if let Some(f) = self.d.ty(d).implied.get(name) {
                 return Some((*f, self.visible(t)));
             }
@@ -396,7 +396,7 @@ impl<'a> Checker<'a> {
                             _ => self.lower_type_in(te, m, &[]),
                         };
                         let have = if self.t.open_lit(ty) {
-                            if !matches!(self.t.get(want), TyK::Int(_) | TyK::Float(_)) {
+                            if !matches!(self.t.kind_ref(want), TyK::Int(_) | TyK::Float(_)) {
                                 return None;
                             }
                             self.concrete(ty)
@@ -422,7 +422,7 @@ impl<'a> Checker<'a> {
                     let rank = all(self, params, &ps, env)?;
                     match ret {
                         Some(te) => Some(rank + self.match_pattern(te, m, r, env)?),
-                        None => (self.t.get(r) == TyK::Unit).then_some(rank),
+                        None => (*self.t.kind_ref(r) == TyK::Unit).then_some(rank),
                     }
                 }
                 _ => None,
@@ -524,7 +524,7 @@ impl<'a> Checker<'a> {
     pub fn is_abstract(&self, f: FnId) -> bool {
         let d = self.d.func(f);
         let FnOwner::Type(owner) = d.owner else { return false };
-        if self.gives_none.contains(&d.def.name.span) || d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || scan::returns_value(&d.def.body) || scan::yields(&d.def.body) {
+        if self.gives_none.contains(&d.def.name.span) || d.def.ret.is_some() || self.d.ty(owner).kind != TypeKind::Class || d.def.body.returns_value() || d.def.body.yields() {
             return false;
         }
         let mut todo = self.d.ty(owner).children.clone();
@@ -535,7 +535,7 @@ impl<'a> Checker<'a> {
             for g in own.methods.get(&d.key()).into_iter().flatten().chain(implied).chain(&beside) {
                 let g = self.d.func(*g).def;
                 let annotated = g.ret.as_ref().is_some_and(|r| !matches!(&r.kind, TypeExprKind::Name { path, .. } if matches!(&*path[0].name, "none" | "void")));
-                if annotated || scan::returns_value(&g.body) || scan::yields(&g.body) {
+                if annotated || g.body.returns_value() || g.body.yields() {
                     return true;
                 }
             }
@@ -606,31 +606,32 @@ impl<'a> Checker<'a> {
         let annotated = self.is_annotated(f);
         let method_params = &params[usize::from(has_self)..];
         // `f.raw` and other names made by `decorate.rs` are shown as `f`.
-        let own_name = def.name.name.split(['.', '@', '~']).next().unwrap_or_default();
+        let test = crate::test_blocks::shown(&def.name.name);
+        let own_name = test.as_deref().unwrap_or_else(|| def.name.name.split(['.', '@', '~']).next().unwrap_or_default());
         let base_name = match self_ty {
-            Some(t) if decl.owner != FnOwner::None => format!("{}.{own_name}", self.show(t)),
+            Some(t) if decl.owner != FnOwner::None => [&self.show(t), ".", own_name].concat(),
             _ => own_name.to_string(),
         };
         let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
         // The steps of a generator, see `sends.rs`, get one thing more than the program writes.
-        let shown = self.t.show_all(&method_params[usize::from(def.name.name.contains('~') && !method_params.is_empty())..]);
+        let shown = || self.t.show_all(&method_params[usize::from(def.name.name.contains('~') && !method_params.is_empty())..]);
         // `Proxy.__getattr__ size`; the name of a type may have a space, too.
-        let (generic, name) = match base_name.rsplit_once(' ').filter(|_| own_name.contains(' ')) {
-            Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown)),
-            None if generic => (true, format!("{base_name}({shown})")),
+        let (generic, name) = match base_name.rsplit_once(' ').filter(|_| own_name.contains(' ') && test.is_none()) {
+            Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown())),
+            None if generic => (true, [&base_name, "(", &shown(), ")"].concat()),
             None => (false, base_name),
         };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
-        let yields = scan::yields(&def.body) && !is_struct_init;
-        let returns = yields || scan::returns_value(&def.body);
-        let trace = self.trace_of_func(&self.told_apart(&name, &env), def, at);
+        let yields = def.body.yields() && !is_struct_init;
+        let returns = yields || def.body.returns_value();
+        let trace = self.trace_of_func(&name, &env, def, at);
         let (ret, ret_inferred) = if is_struct_init {
             (params[0], false)
         } else if yields {
             (self.generator_ret(def, module, &env, (trace, def.name.span, 0)), def.ret.is_none())
         } else {
             let (ret, inferred) = match &def.ret {
-                Some(te) => (self.lower_ret_in(te, module, &env), false),
+                Some(te) => (self.written_ret(te, module, &env), false),
                 None if scan::returns_none(&def.body) => {
                     let v = self.open_at((trace, def.name.span, 0));
                     (self.t.optional(v), true)
@@ -651,7 +652,7 @@ impl<'a> Checker<'a> {
         let parent = self.ctxs.get(self.cur).map(|c| c.inst);
         let id = self.new_inst(Inst {
             kind: InstKind::Fn(f),
-            key: Some(key),
+            key: Some(Rc::new(key)),
             name: name.clone(),
             generics: env,
             self_ty,
@@ -662,7 +663,7 @@ impl<'a> Checker<'a> {
             body: None,
             diags: vec![],
             at,
-            trace: 0,
+            trace,
             parent,
             generic,
             never_returns: false,
@@ -698,7 +699,7 @@ impl<'a> Checker<'a> {
         if !decl.is_std || decl.owner != FnOwner::None || !super::infer::NEW_LISTS.contains(&&**decl.name()) {
             return false;
         }
-        params.iter().any(|p| matches!(self.t.get(*p), TyK::List(t) if self.is_class(t)))
+        params.iter().any(|p| matches!(self.t.kind_ref(*p), &TyK::List(t) if self.is_class(t)))
     }
 
     /// What is not known yet about a recursive call, such as the type of `[]`, of the parameters of a lambda or
@@ -805,7 +806,7 @@ impl<'a> Checker<'a> {
 
     /// Declares that `method` is called on objects whose static class is `class`.
     pub fn virtual_call(&mut self, class: Ty, method: &str, inst: InstId) {
-        let TyK::Nom(d, _) = self.t.get(class) else { return };
+        let &TyK::Nom(d, _) = self.t.kind_ref(class) else { return };
         if self.d.ty(d).children.is_empty() {
             if let InstKind::Fn(f) = self.insts[inst.ix()].kind {
                 self.runs_empty(f);
@@ -813,10 +814,11 @@ impl<'a> Checker<'a> {
             return;
         }
         let class = self.t.zonk(class);
-        if self.virt.iter().any(|v| v.inst == inst && v.class == class) {
+        if !self.virt_known.insert((inst, class)) {
             return;
         }
         let req = VirtReq { class, method: method.into(), inst };
+        self.virt_places.add(self.virt.len(), Some(d).filter(|_| self.t.is_plain(class)));
         self.virt.push(req.clone());
         // Annotated overrides tell the return type even before an object exists.
         let ret = self.insts[inst.ix()].ret;
@@ -825,7 +827,7 @@ impl<'a> Checker<'a> {
                 self.t.unify(ret, t);
             }
         }
-        for c in self.constructed.clone() {
+        for c in self.made_below(class) {
             self.match_virtual(&req, c);
         }
     }
@@ -898,7 +900,7 @@ impl<'a> Checker<'a> {
         for (r, other, g) in [(r1, r0, f), (r0, r1, base_fn)] {
             let g = self.d.func(g);
             let silent = !self.strict && !g.is_std && g.def.ret.is_none() && self.pass <= super::widen::MAX_PASSES;
-            if silent && self.t.get(r) == TyK::Unit && self.t.get(other) != TyK::Unit && self.gives_none.insert(g.def.name.span) {
+            if silent && *self.t.kind_ref(r) == TyK::Unit && *self.t.kind_ref(other) != TyK::Unit && self.gives_none.insert(g.def.name.span) {
                 self.start_again = true;
                 return;
             }
@@ -929,18 +931,11 @@ impl<'a> Checker<'a> {
     /// Objects of this class exist, so its overrides can be reached.
     pub fn mark_constructed(&mut self, class: Ty, at: Span) {
         let class = self.settle(class);
-        if self.constructed.contains(&class) {
+        if self.constructed.contains(class, &mut self.t) {
             return;
         }
-        let decl = |s: &Self, t: Ty| if let TyK::Nom(d, _) = s.t.kind_ref(t) { Some(*d) } else { None };
-        let of = decl(self, class);
-        for i in 0..self.constructed.len() {
-            let c = self.constructed[i];
-            if decl(self, c) == of && self.t.zonk(c) == class {
-                return;
-            }
-        }
-        self.constructed.push(class);
+        let (of, line) = (self.d_of(class), self.line_of(class));
+        self.constructed.push(class, line.as_deref(), &self.t);
         if of.is_some_and(|d| self.unmade.remove(&d)) {
             // Tests may have relied on it.
             self.start_again = true;
@@ -948,25 +943,75 @@ impl<'a> Checker<'a> {
         if let Some(d) = of.filter(|d| self.left_out.remove(d)) {
             self.start_again |= self.made_before.insert(d);
         }
-        let mut i = 0;
-        while i < self.virt.len() {
-            let req = self.virt[i].clone();
-            self.match_virtual(&req, class);
-            i += 1;
+        let meets = |places: &made::Places| line.as_ref().map_or_else(|| places.all(), |l| places.find(l));
+        let (mut requests, mut known) = (meets(&self.virt_places), self.virt.len());
+        while !requests.is_empty() {
+            for i in requests {
+                let req = self.virt[i].clone();
+                self.match_virtual(&req, class);
+            }
+            // Those that came meanwhile.
+            requests = (known..self.virt.len()).collect();
+            known = self.virt.len();
         }
-        let ops: Vec<(Op, Ty)> = self.op_log.iter().copied().filter(|o| matches!(o.0, Op::Str | Op::Repr)).collect();
-        for (op, base) in ops {
-            if base != class && self.is_class(base) && self.is_subtype(class, base) {
+        let texts: Vec<(Op, Ty)> = meets(&self.text_places).into_iter().map(|i| self.op_log[i]).collect();
+        for (op, base) in texts {
+            if base != class && self.is_subtype(class, base) {
                 self.need(op, class, at);
             }
         }
         self.need(Op::Del, class, at);
     }
 
+    /// The declarations of everything that the class is a subtype of. None where type arguments are in play: then only
+    /// `is_subtype` knows it, which looks at the types.
+    pub(super) fn line_of(&self, class: Ty) -> Option<Vec<DeclId>> {
+        let &TyK::Nom(first, _) = self.t.kind_ref(class) else { return None };
+        let (mut line, mut at) = (vec![], first);
+        loop {
+            line.push(at);
+            line.extend(Some(self.d.real(at)).filter(|real| *real != at));
+            let t = self.d.ty(at);
+            match t.base_decl {
+                Some(next) if t.generics.is_empty() => at = next,
+                Some(_) => return None,
+                None => break,
+            }
+        }
+        let known = at == first || !self.noms[first.0 as usize].is_empty();
+        (known && self.t.is_plain(class)).then_some(line)
+    }
+
     /// The program has nowhere made an object of this class.
     pub fn unused_class(&mut self, class: Ty) -> bool {
         let class = self.t.zonk(class);
-        !(0..self.constructed.len()).any(|i| self.t.zonk(self.constructed[i]) == class)
+        !self.constructed.contains(class, &mut self.t)
+    }
+
+    /// The declarations alone tell that `sub` is no subtype of `base`, as for nearly all pairs of classes in a program.
+    /// Where type arguments are in play, `is_subtype` has to look at the types.
+    pub(super) fn is_unrelated(&self, sub: Ty, base: Ty) -> bool {
+        let (TyK::Nom(first, _), TyK::Nom(b, _)) = (self.t.kind_ref(sub), self.t.kind_ref(base)) else { return false };
+        let mut at = *first;
+        loop {
+            if at == *b || self.d.real(at) == *b {
+                return false;
+            }
+            let t = self.d.ty(at);
+            match t.base_decl {
+                Some(next) if t.generics.is_empty() => at = next,
+                Some(_) => return false,
+                None => return self.t.is_plain(base) && (at == *first || !self.noms[first.0 as usize].is_empty()),
+            }
+        }
+    }
+
+    /// The classes with objects that may be below this one.
+    pub(super) fn made_below(&self, base: Ty) -> Vec<Ty> {
+        match self.d_of(base).filter(|_| self.t.is_plain(base)) {
+            Some(d) => self.constructed.below(d),
+            None => self.constructed.all().to_vec(),
+        }
     }
 
     /// Static checks of overriding methods.
@@ -1058,7 +1103,7 @@ impl<'a> Checker<'a> {
         let FnOwner::Type(own) = self.d.func(f).owner else { return None };
         let mut at = self.in_line(owner, own).and_then(|t| self.base_type(t));
         while let Some(t) = at {
-            let TyK::Nom(d, _) = self.t.get(t) else { return None };
+            let &TyK::Nom(d, _) = self.t.kind_ref(t) else { return None };
             if let Some(fs) = self.d.ty(d).methods.get(&name).cloned() {
                 for g in fs {
                     let decl = self.d.func(g);
@@ -1106,7 +1151,7 @@ impl<'a> Checker<'a> {
             s.default_value(&name, e, |s| {
                 let x = s.expr(e, Some(ty));
                 s.field_keeps_default(x.ty, class, index);
-                s.coerce(x, ty, &Why::Field(name.to_string()))
+                s.coerce(x, ty, &Why::Field(name))
             })
         }))
     }
@@ -1168,7 +1213,7 @@ impl<'a> Checker<'a> {
         let name = self.fields(class).get(index as usize)?.0.clone();
         let mut at = class;
         loop {
-            let TyK::Nom(d, _) = self.t.get(at) else { return None };
+            let &TyK::Nom(d, _) = self.t.kind_ref(at) else { return None };
             if let Some(e) = self.d.ty(d).defaults.iter().find(|f| f.name == name).and_then(|f| f.default) {
                 return Some((e, at));
             }
@@ -1251,10 +1296,12 @@ impl<'a> Checker<'a> {
             _ => vec![],
         };
         let parent = self.ctxs.get(self.cur).map(|c| c.inst);
+        let name = self.show(class);
+        let trace = self.trace_of(&["new", &name, &self.t.show_all(&params)], Span::default(), at);
         let id = self.new_inst(Inst {
             kind: InstKind::Ctor { class, init },
-            key: Some(key),
-            name: self.show(class),
+            key: Some(Rc::new(key)),
+            name,
             generics,
             self_ty: Some(class),
             params,
@@ -1264,7 +1311,7 @@ impl<'a> Checker<'a> {
             body: None,
             diags: vec![],
             at,
-            trace: 0,
+            trace,
             parent,
             generic: false,
             never_returns: false,
@@ -1368,7 +1415,7 @@ impl<'a> Checker<'a> {
 
     /// A method that was meant to be the `__init__` the class does not have: `_init_`, `__int__`.
     pub(super) fn misspelt_init(&self, class: Ty) -> Option<Diag> {
-        let TyK::Nom(id, _) = self.t.get(class) else { return None };
+        let &TyK::Nom(id, _) = self.t.kind_ref(class) else { return None };
         if self.d.find_method(id, "__init__").is_some() {
             return None;
         }
@@ -1425,11 +1472,11 @@ impl<'a> Checker<'a> {
 
     /// The field gets its value in the `__init__` of a base class, which the one of `class` forgets to call.
     fn skipped_init(&self, class: Ty, field: &Name) -> Option<Diag> {
-        let TyK::Nom(id, _) = self.t.get(class) else { return None };
+        let &TyK::Nom(id, _) = self.t.kind_ref(class) else { return None };
         let init = |id: DeclId| self.d.find_method(id, "__init__").map(|(owner, fs)| (owner, self.d.func(fs[0]))).filter(|f| !f.1.is_std);
         fn calls_init(b: &ast::Block) -> bool {
-            let direct = |s| scan::stmt_exprs(s).into_iter().any(|e| scan::calls_name(e, "__init__"));
-            b.iter().any(|s| direct(s) || scan::child_blocks(s).into_iter().any(calls_init))
+            let direct = |s| scan::stmt_exprs(s).any(|e| scan::calls_name(e, "__init__"));
+            b.iter().any(|s| direct(s) || scan::child_blocks(s).any(calls_init))
         }
         let sets = |f: &ast::FuncDef| {
             let mut names = vec![];
@@ -1528,7 +1575,7 @@ impl<'a> Checker<'a> {
     /// see `late_fields.rs`. False: that is not possible.
     fn comes_later(&mut self, class: Ty, index: u32, name: &Name) -> bool {
         let Some((owner, _)) = self.field_decl(class, index) else { return false };
-        let TyK::Nom(d, _) = self.t.get(owner) else { return false };
+        let &TyK::Nom(d, _) = self.t.kind_ref(owner) else { return false };
         let t = self.d.ty(d);
         let open = !self.strict && t.kind == TypeKind::Class && !t.frozen && !self.is_std_mod(t.module);
         if !open || self.outside.iter().any(|o| o.0 == d && o.1 == *name) {

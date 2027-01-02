@@ -1,13 +1,18 @@
 //! The `wear` command.
 
+mod again;
 mod args;
 mod build;
 mod builtins;
 mod cache;
+mod clock;
 mod commands;
 mod doc;
 mod front;
+#[cfg(any(target_os = "linux", windows))]
+mod heap;
 mod json;
+mod kilat;
 mod lsp;
 mod members;
 mod names;
@@ -20,6 +25,7 @@ mod selftest;
 mod serve;
 mod support;
 mod symbols;
+mod tester;
 mod toolchain;
 mod ui;
 mod wasm;
@@ -29,6 +35,10 @@ use args::{parse, Opts, Shape};
 use front::{EXIT_INTERNAL, EXIT_USAGE};
 use ui::tr;
 use wear_syntax::diag::Lang;
+
+#[cfg(any(target_os = "linux", windows))]
+#[global_allocator]
+static PIECES: heap::Pieces = heap::Pieces;
 
 /// The parser and the later passes recurse over the program, so the compiler runs on a thread with a
 /// large stack. Only touched pages cost memory.
@@ -57,6 +67,12 @@ const COMMANDS: &[Command] = &[
         shape: Shape::Files,
         run: commands::build,
     },
+    Command {
+        name: "test",
+        options: &["--target", "--release", "--debug", "--cc", "--cflags", "--link", "--timeout"],
+        shape: Shape::Files,
+        run: tester::test,
+    },
     Command { name: "check", options: &["--target", "--json"], shape: Shape::Files, run: commands::check },
     Command { name: "fmt", options: &["--check"], shape: Shape::Files, run: commands::fmt },
     Command { name: "translate", options: &["--to", "--out"], shape: Shape::Files, run: commands::translate },
@@ -83,7 +99,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "emit",
-        options: &["--hir", "--ast", "--c", "--js", "--target", "--release", "--debug", "--lib"],
+        options: &["--hir", "--ast", "--c", "--js", "--mir", "--mir-c", "--target", "--release", "--debug", "--lib"],
         shape: Shape::Files,
         run: commands::emit,
     },
@@ -99,13 +115,14 @@ fn version() -> String {
 }
 
 fn main() {
+    let begin = std::time::Instant::now();
     ui::init_from_env();
     let words: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     install_panic_message();
     // Systems with little memory may refuse the large stack.
     let start = |size: usize| {
         let words = words.clone();
-        std::thread::Builder::new().stack_size(size).spawn(move || dispatch(&words))
+        std::thread::Builder::new().stack_size(size).spawn(move || dispatch(&words, begin))
     };
     let worker = start(STACK).or_else(|_| start(STACK / 8));
     let code = match worker.map(|w| w.join()) {
@@ -138,7 +155,7 @@ fn install_panic_message() {
     }));
 }
 
-fn dispatch(words: &[String]) -> Result<i32, i32> {
+fn dispatch(words: &[String], begin: std::time::Instant) -> Result<i32, i32> {
     // `wear --msg id help`: global options may also come before the command.
     let mut words = words.to_vec();
     let mut leading = vec![];
@@ -181,6 +198,9 @@ fn dispatch(words: &[String]) -> Result<i32, i32> {
         ui::out(&help());
         return Ok(0);
     }
+    if opts.time {
+        clock::start(begin);
+    }
     if let Some(name) = opts.files.first().filter(|f| first.starts_with('-') && COMMANDS.iter().any(|c| c.name == *f)) {
         return Err(usage_error(tr!(
             "options go after the command: wear {name} {first} ...",
@@ -191,7 +211,9 @@ fn dispatch(words: &[String]) -> Result<i32, i32> {
         let known = wear_syntax::dialect::codes();
         return Err(usage_error(tr!("unknown dialect '{name}'; known: {known}", "dialek '{name}' tidak dikenal; yang ada: {known}")));
     }
-    (command.run)(&opts)
+    let code = (command.run)(&opts);
+    clock::show();
+    code
 }
 
 fn usage_error(text: String) -> i32 {
@@ -211,24 +233,30 @@ fn help() -> String {
 const HELP_EN: &str = r#"
 usage: wear <command> [options]        wear [options] file.wr [args...]
 
+run, build, check, watch, serve and bench use main.wr in the current directory
+when you omit the file. Pass a directory to use its main.wr instead.
+
 commands
-  run [file] [args...]     compile and run; without a file: main.wr
+  run [file] [args...]     compile and run
       --target native|js|wasm   --release   --debug   --no-run
                            before the file: everything after it belongs to the program
-  build file               make a program or library
+  build [file]             make a program or library
       -o <path>            output path
-      --target native      native program for this machine (default)
+      --target native      native program for this machine (default); needs no C compiler
       --target js          ES module for Node, Deno, Bun and browsers
       --target wasm        .wasm and an .mjs loader
       --target web         one self-contained .html page (--wasm: with wasm inside)
       --target c           C source
       --target windows|linux|linux-arm64|macos|macos-x64
-                           native program for another system
+                           native program for another system; windows needs no C compiler either
       --lib                library: shared library + header, or .mjs + .d.ts
-      --release            optimise (default)      --debug     checks and debug info
-      --minimal            smallest size           --native-cpu  use every feature of this CPU
+      --release            optimise: the fastest program, with a C compiler
+      --debug              checks and debug info   --minimal     smallest size
+      --native-cpu         use every feature of this CPU
       --cc <compiler>      --cflags "<flags>"      -l <library>
-  check files...           report errors only (--json for editors, --target)
+  test [files] [words]     run the tests of this folder: test "adds": assert add(1, 2) == 3
+      --target native,js   --timeout <seconds>   -v  (show every test)
+  check [files...]         check without running (--json for editors, --target)
   fmt files...             format in place (--check: only report)
   translate file --to id   rewrite keywords in another language (-o <path>)
   doc [name]               the standard library: json, str, sorted, math.sqrt, str.split
@@ -242,9 +270,9 @@ commands
   watch [file] [args...]   run again after every change
   serve [file]             web page with live reload (--port <n>, --wasm)
   bench [file]             measure run time (-n <runs>, -- <args of the program>)
-  emit file                print --hir, --ast, --c or --js
+  emit file                print --hir, --mir, --ast, --c or --js
   lsp                      language server for editors
-  selftest [dir] [filter]  run the test suite (--target native,native-debug,js,wasm)
+  selftest [dir] [filter]  run the test suite (--target kilat,kilat-windows,native,native-debug,js,wasm)
       --shard K/N          run part K of N, starting at 1
   targets                  what works on this machine
   version, help
@@ -253,6 +281,7 @@ everywhere
   --msg en|id              language of messages (also WEAR_LANG)
   --lang <code>            dialect of source files without a `#lang` line
   --strict                 a value that may be none must be tested before it is used (else a warning)
+  --time                   show how long each step took
 
 exit status: 0 success, 1 compile error, 2 wrong usage, 70 internal error; `run` returns the program's own status
 "#;
@@ -260,24 +289,30 @@ exit status: 0 success, 1 compile error, 2 wrong usage, 70 internal error; `run`
 const HELP_ID: &str = r#"
 pemakaian: wear <perintah> [opsi]      wear [opsi] berkas.wr [argumen...]
 
+Tanpa nama berkas, run, build, check, watch, serve, dan bench memakai main.wr
+di direktori saat ini. Berikan nama direktori untuk memakai main.wr di dalamnya.
+
 perintah
-  run [berkas] [argumen...]  kompilasi dan jalankan; tanpa berkas: main.wr
+  run [berkas] [argumen...]  kompilasi dan jalankan
       --target native|js|wasm   --release   --debug   --no-run
                            sebelum berkas: semua yang ada setelahnya milik program
-  build berkas             buat program atau pustaka
+  build [berkas]           buat program atau pustaka
       -o <path>            letak hasil
-      --target native      program native untuk mesin ini (bawaan)
+      --target native      program native untuk mesin ini (bawaan); tanpa kompiler C
       --target js          modul ES untuk Node, Deno, Bun, dan peramban
       --target wasm        .wasm dan pemuat .mjs
       --target web         satu halaman .html mandiri (--wasm: dengan wasm di dalamnya)
       --target c           kode C
       --target windows|linux|linux-arm64|macos|macos-x64
-                           program native untuk sistem lain
+                           program native untuk sistem lain; windows juga tanpa kompiler C
       --lib                pustaka: shared library + header, atau .mjs + .d.ts
-      --release            optimalkan (bawaan)     --debug     pemeriksaan dan info debug
-      --minimal            ukuran terkecil         --native-cpu  pakai semua fitur CPU ini
+      --release            optimalkan: program paling cepat, dengan kompiler C
+      --debug              pemeriksaan dan info debug   --minimal  ukuran terkecil
+      --native-cpu         pakai semua fitur CPU ini
       --cc <kompiler>      --cflags "<flag>"       -l <pustaka>
-  check berkas...          hanya laporkan galat (--json untuk editor, --target)
+  test [berkas] [kata]     jalankan uji di folder ini: uji "menjumlah": pastikan tambah(1, 2) == 3
+      --target native,js   --timeout <detik>   -v  (tampilkan setiap uji)
+  check [berkas...]        periksa tanpa menjalankan (--json untuk editor, --target)
   fmt berkas...            rapikan di tempat (--check: hanya laporkan)
   translate berkas --to id ganti kata kunci ke bahasa lain (-o <path>)
   doc [nama]               pustaka standar: json, str, sorted, math.sqrt, str.split
@@ -291,9 +326,9 @@ perintah
   watch [berkas] [argumen...]  jalankan lagi setiap ada perubahan
   serve [berkas]           halaman web yang memuat ulang sendiri (--port <n>, --wasm)
   bench [berkas]           ukur waktu jalan (-n <kali>, -- <argumen program>)
-  emit berkas              cetak --hir, --ast, --c, atau --js
+  emit berkas              cetak --hir, --mir, --ast, --c, atau --js
   lsp                      server bahasa untuk editor
-  selftest [dir] [saring]  jalankan semua uji (--target native,native-debug,js,wasm)
+  selftest [dir] [saring]  jalankan semua uji (--target kilat,kilat-windows,native,native-debug,js,wasm)
       --shard K/N          jalankan bagian ke-K dari N, mulai dari 1
   targets                  apa yang bisa dipakai di mesin ini
   version, help
@@ -302,6 +337,7 @@ di mana saja
   --msg en|id              bahasa pesan (juga WEAR_LANG)
   --lang <kode>            dialek berkas tanpa baris `#lang`
   --strict                 nilai yang mungkin kosong wajib diperiksa sebelum dipakai (tanpa ini: peringatan)
+  --time                   tampilkan lama setiap langkah
 
 status keluar: 0 berhasil, 1 galat kompilasi, 2 salah pakai, 70 galat internal; `run` memakai status program
 "#;

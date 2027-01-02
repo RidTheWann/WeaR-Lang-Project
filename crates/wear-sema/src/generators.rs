@@ -34,7 +34,8 @@ use crate::gen_close::Closers;
 use crate::gen_use::{self, Consumer, Renumber};
 use crate::lower::{ex, st};
 use crate::walk::{walk_expr, walk_stmt, Visit};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+use wear_syntax::map::{HashMap, HashSet};
 use wear_ir::verify::is_subclass;
 use wear_ir::*;
 use wear_syntax::source::Span;
@@ -117,8 +118,8 @@ pub fn expand(p: &mut Program, made: Generators, defaults: &mut Vec<FuncId>, js:
     let mut asyncs: Vec<FuncId> = coroutines.keys().copied().collect();
     asyncs.sort();
 
-    let mut slots: HashMap<ClassId, SlotId> = HashMap::new();
-    let mut calls: HashMap<FuncId, SlotId> = HashMap::new();
+    let mut slots: HashMap<ClassId, SlotId> = HashMap::default();
+    let mut calls: HashMap<FuncId, SlotId> = HashMap::default();
     for (class, f) in steppers {
         let slot = SlotId(p.slots.len() as u32);
         let ret = p.funcs[f.0 as usize].ret;
@@ -132,7 +133,7 @@ pub fn expand(p: &mut Program, made: Generators, defaults: &mut Vec<FuncId>, js:
     let all: HashSet<FuncId> = generators.iter().copied().collect();
     let mut uses: Vec<Vec<Consumer>> = p.funcs.iter_mut().map(|f| gen_use::consumers(f, &all, &steps)).collect();
     // Generators that have something to do when they are left half way.
-    let mut guarded: HashSet<FuncId> = HashSet::new();
+    let mut guarded: HashSet<FuncId> = HashSet::default();
     let mut closing = Closers::new();
     loop {
         let before = guarded.len();
@@ -159,7 +160,7 @@ pub fn expand(p: &mut Program, made: Generators, defaults: &mut Vec<FuncId>, js:
     uses.resize_with(p.funcs.len(), Vec::new);
     let local = uses.iter().flatten().map(|c| c.gen).collect();
     let coroutine_types = asyncs.iter().map(|f| p.funcs[f.0 as usize].ret).collect();
-    let mut x = Expand { p, slots, infos: HashMap::new(), begun: HashSet::new(), uses, local, coroutines, coroutine_types };
+    let mut x = Expand { p, slots, infos: HashMap::default(), begun: HashSet::default(), uses, local, coroutines, coroutine_types };
     for g in generators.iter().chain(&asyncs) {
         x.declare(*g, guarded.contains(g));
     }
@@ -252,7 +253,7 @@ fn cells(p: &mut Program, generators: &[FuncId]) {
         links.at = i as u32;
         links.block(&mut p.funcs[i].body);
     }
-    let mut next: HashMap<(u32, u32), Vec<(u32, u32)>> = HashMap::new();
+    let mut next: HashMap<(u32, u32), Vec<(u32, u32)>> = HashMap::default();
     for (a, b) in links.found {
         if p.funcs[a.0 as usize].locals[a.1 as usize].boxed {
             next.entry(a).or_default().push(b);
@@ -260,8 +261,8 @@ fn cells(p: &mut Program, generators: &[FuncId]) {
         }
     }
     let mut found: BTreeMap<u32, Vec<(LocalId, TypeId)>> = BTreeMap::new();
-    let mut classes: HashMap<TypeId, ClassId> = HashMap::new();
-    let mut seen: HashSet<(u32, u32)> = HashSet::new();
+    let mut classes: HashMap<TypeId, ClassId> = HashMap::default();
+    let mut seen: HashSet<(u32, u32)> = HashSet::default();
     while let Some(v) = todo.pop() {
         if !seen.insert(v) {
             continue;
@@ -282,9 +283,9 @@ fn cells(p: &mut Program, generators: &[FuncId]) {
         vars.sort();
         let g = &mut p.funcs[f as usize];
         let mut body = std::mem::take(&mut g.body);
-        let mut fixed = Fixed(HashSet::new());
+        let mut fixed = Fixed(HashSet::default());
         fixed.block(&mut body);
-        let mut c = Cells { cells: HashMap::new(), types: &p.types, locals: &mut g.locals };
+        let mut c = Cells { cells: HashMap::default(), types: &p.types, locals: &mut g.locals };
         let mut start = vec![];
         for (l, cell) in vars {
             let ty = c.locals[l.0 as usize].ty;
@@ -797,11 +798,11 @@ impl Expand<'_> {
     /// Calls the step functions of generators that stay in the function directly.
     fn consume(&mut self, f: FuncId) {
         let found = std::mem::take(&mut self.uses[f.0 as usize]);
-        let mut vars: HashMap<LocalId, Use> = HashMap::new();
+        let mut vars: HashMap<LocalId, Use> = HashMap::default();
         for c in found {
             let Some(info) = self.infos.get(&c.gen) else { continue };
             // Objects with `__del__` inside have to go at the end of the loop, not of the function.
-            let keeps = |v: &Value| self.begun.contains(&f) && has_del(self.p, v.ty, &mut HashSet::new());
+            let keeps = |v: &Value| self.begun.contains(&f) && has_del(self.p, v.ty, &mut HashSet::default());
             let u = match info.value.as_ref().filter(|v| !keeps(v)) {
                 Some(v) => Use { ty: v.ty, step: v.step, close: v.close, start: Some((v.id, v.start.clone())) },
                 None => Use { ty: info.class, step: info.step, close: info.close, start: None },
@@ -862,10 +863,10 @@ impl Expand<'_> {
         }
         // Whatever exists before the first element is asked for has to be kept until then.
         inputs.iter().chain(&me).filter(|l| start.has(**l)).for_each(|l| keep.add(*l));
-        let mut watched = HashSet::new();
+        let mut watched = HashSet::default();
         for (i, l) in locals.iter().enumerate() {
             // What a coroutine holds is not known yet.
-            if self.coroutine_types.contains(&l.ty) || has_del(p, l.ty, &mut HashSet::new()) {
+            if self.coroutine_types.contains(&l.ty) || has_del(p, l.ty, &mut HashSet::default()) {
                 watched.insert(LocalId(i as u32));
             }
         }
@@ -877,8 +878,8 @@ impl Expand<'_> {
         let mut fields = p.classes[base.0 as usize].fields.clone();
         let mut first: Vec<Start> = fields.iter().map(|x| Start::Value(base_start(p, x.ty, span))).collect();
         let own_fields = first.len();
-        let mut kept: HashMap<LocalId, Kept> = HashMap::new();
-        let mut optional: HashMap<TypeId, TypeId> = HashMap::new();
+        let mut kept: HashMap<LocalId, Kept> = HashMap::default();
+        let mut optional: HashMap<TypeId, TypeId> = HashMap::default();
         for (i, l) in locals.iter().enumerate() {
             let id = LocalId(i as u32);
             if !keep.has(id) {

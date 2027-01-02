@@ -4,12 +4,14 @@
 use crate::check::{Checker, InstKey, InstKind, LamState, Op, VarInfo};
 use crate::decls::{ExtId, GlobId, TypeKind};
 use crate::raising::{self, Kinds, Raising};
-use crate::scan::{self, Name};
+use crate::scan::Name;
 use crate::tir::*;
 use crate::ty::*;
 use crate::uses::{self, LamBodies, Uses};
 use crate::views::{Access, Views};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::Entry;
+use std::collections::VecDeque;
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_ir::*;
 use wear_syntax::diag::Diag;
@@ -74,6 +76,7 @@ pub struct Lower<'c, 'a> {
     pub class_ty: Vec<Ty>,
     /// Classes of which objects are created.
     pub made: Vec<ClassId>,
+    is_made: HashSet<ClassId>,
     /// The same as types of the checker; all of them are known before anything is translated.
     constructed: HashSet<Ty>,
     pub glob_ids: HashMap<GlobId, GlobalId>,
@@ -89,7 +92,10 @@ pub struct Lower<'c, 'a> {
     /// Checker type of every IR type, for functions written by the compiler.
     ty_of: HashMap<TypeId, Ty>,
     pub views: Views,
-    pub ids: HashMap<Ty, TypeId>,
+    /// The IR types of the checker types that have no variables, by number. `NO_TYPE`: nothing asked for it yet.
+    ids: Vec<TypeId>,
+    /// The same for those in which a variable has stayed open.
+    open_ids: HashMap<Ty, TypeId>,
     class_ids: HashMap<Ty, ClassId>,
     struct_ids: HashMap<Ty, StructId>,
     enum_ids: HashMap<Ty, EnumId>,
@@ -106,6 +112,7 @@ pub struct Lower<'c, 'a> {
 }
 
 const POP_RANGE: &str = "pop index out of range";
+const NO_TYPE: TypeId = TypeId(u32::MAX);
 const INT_T: TypeId = TypeTable::INT;
 const BOOL_T: TypeId = TypeTable::BOOL;
 const STR_T: TypeId = TypeTable::STR;
@@ -201,37 +208,41 @@ fn runs_code(e: &TExpr) -> bool {
         &e.kind,
         TK::Call(..) | TK::CallMethod(..) | TK::CallClosure(..) | TK::CallExtern(..) | TK::Builtin(..) | TK::Block(..) | TK::Print(..)
     );
-    walk_expr(e, &mut |x| found |= runs_code(x), &mut |_| {});
+    each_part(e, &mut |x| found = found || runs_code(x));
     found
 }
 
 impl<'c, 'a> Lower<'c, 'a> {
     pub fn new(c: &'c mut Checker<'a>) -> Self {
         // Instances whose types turned out to be the same are one function.
-        let mut canon: Vec<InstId> = vec![];
-        let mut keys: HashMap<(InstKey, Ty), InstId> = HashMap::new();
+        let mut canon: Vec<InstId> = Vec::with_capacity(c.insts.len());
+        // Those that differ from the first one with the same arguments only in the result.
+        let mut others: HashMap<(Rc<InstKey>, Ty), InstId> = HashMap::default();
         c.keys.clear();
         for i in 0..c.insts.len() {
             let id = InstId(i as u32);
-            let Some(k) = c.insts[i].key.clone() else {
+            let Some(mut k) = c.insts[i].key.clone() else {
                 canon.push(id);
                 continue;
             };
-            let k = InstKey {
-                func: k.func,
-                init: k.init.map(|i| canon[i.ix()]),
-                self_ty: k.self_ty.map(|t| c.t.zonk(t)),
-                generics: c.t.zonk_all(&k.generics),
-                params: c.t.zonk_all(&k.params),
+            let same = |t: &Ty| c.t.is_plain(*t);
+            if !k.self_ty.iter().chain(&k.generics).chain(&k.params).all(same) || k.init.is_some_and(|i| canon[i.ix()] != i) {
+                let k = Rc::make_mut(&mut k);
+                k.init = k.init.map(|i| canon[i.ix()]);
+                k.self_ty.iter_mut().chain(&mut k.generics).chain(&mut k.params).for_each(|t| *t = c.t.zonk(*t));
+            }
+            let ret = c.t.zonk(c.insts[i].ret);
+            let first = match c.keys.entry(k) {
+                Entry::Vacant(e) => *e.insert(id),
+                Entry::Occupied(e) => {
+                    let first = *e.get();
+                    if c.t.zonk(c.insts[first.ix()].ret) == ret { first } else { *others.entry((e.key().clone(), ret)).or_insert(id) }
+                }
             };
-            let ret = c.insts[i].ret;
-            let ret = c.t.zonk(ret);
-            let first = *keys.entry((k.clone(), ret)).or_insert(id);
-            c.keys.entry(k).or_insert(first);
             canon.push(first);
         }
         // One of them may leave out loops, because its list stays empty.
-        let mut whole: HashMap<InstId, InstId> = HashMap::new();
+        let mut whole: HashMap<InstId, InstId> = HashMap::default();
         for (i, first) in canon.iter().enumerate() {
             if c.insts[first.ix()].idle && !c.insts[i].idle {
                 whole.entry(*first).or_insert(InstId(i as u32));
@@ -244,7 +255,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let changes = uses::self_changes(c, &lams);
         let raising = raising::analyse(c, &lams, &canon);
         let views = Views::new(&c.d);
-        let constructed = c.constructed.iter().map(|t| c.t.zonk(*t)).collect();
+        let constructed = c.constructed.all().iter().map(|t| c.t.zonk(*t)).collect();
         Lower {
             c,
             types: TypeTable::new(),
@@ -257,28 +268,30 @@ impl<'c, 'a> Lower<'c, 'a> {
             slots: vec![],
             class_ty: vec![],
             made: vec![],
+            is_made: HashSet::default(),
             constructed,
-            glob_ids: HashMap::new(),
-            synth: HashMap::new(),
+            glob_ids: HashMap::default(),
+            synth: HashMap::default(),
             class_texts: vec![],
             diags: vec![],
             generators: vec![],
             steppers: vec![],
-            coroutines: HashMap::new(),
-            ty_of: HashMap::new(),
+            coroutines: HashMap::default(),
+            ty_of: HashMap::default(),
             views,
-            ids: HashMap::new(),
-            class_ids: HashMap::new(),
-            struct_ids: HashMap::new(),
-            enum_ids: HashMap::new(),
+            ids: vec![],
+            open_ids: HashMap::default(),
+            class_ids: HashMap::default(),
+            struct_ids: HashMap::default(),
+            enum_ids: HashMap::default(),
             canon,
-            func_ids: HashMap::new(),
+            func_ids: HashMap::default(),
             queue: VecDeque::new(),
-            ext_ids: HashMap::new(),
-            slot_ids: HashMap::new(),
+            ext_ids: HashMap::default(),
+            slot_ids: HashMap::default(),
             lams,
             changes,
-            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::new(), before_exit: vec![], own: None },
+            src: Source { vars: Rc::default(), uses: Rc::default(), lam_funcs: HashMap::default(), before_exit: vec![], own: None },
             fns: vec![],
             raising,
         }
@@ -294,9 +307,18 @@ impl<'c, 'a> Lower<'c, 'a> {
 
     // --------------------------------------------------------------- types
 
+    #[inline]
     pub fn ty(&mut self, t: Ty) -> TypeId {
+        match self.ids.get(t.0 as usize) {
+            Some(&id) if id != NO_TYPE => id,
+            _ => self.ty_of_checker(t),
+        }
+    }
+
+    fn ty_of_checker(&mut self, t: Ty) -> TypeId {
         let t = self.c.t.zonk(t);
-        if let Some(&id) = self.ids.get(&t) {
+        let known = self.ids.get(t.0 as usize).filter(|id| **id != NO_TYPE).or_else(|| self.open_ids.get(&t));
+        if let Some(&id) = known {
             return id;
         }
         let id = match self.c.t.get(t) {
@@ -364,9 +386,16 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
             },
         };
-        self.ids.insert(t, id);
+        if self.c.t.is_plain(t) {
+            if self.ids.len() <= t.0 as usize {
+                self.ids.resize((t.0 as usize + 1).max(self.ids.len() * 2), NO_TYPE);
+            }
+            self.ids[t.0 as usize] = id;
+        } else {
+            self.open_ids.insert(t, id);
+        }
         // `**(times: int)` is `(int,)` here, but only the latter can be a key or be compared.
-        if !matches!(self.c.t.get(t), TyK::Named(..)) {
+        if !matches!(self.c.t.kind_ref(t), TyK::Named(..)) {
             self.ty_of.entry(id).or_insert(t);
         }
         id
@@ -375,6 +404,13 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn fields(&mut self, t: Ty) -> Vec<Field> {
         let fields = self.c.fields(t);
         fields.into_iter().map(|(n, t)| Field { name: n.to_string(), ty: self.ty(t) }).collect()
+    }
+
+    /// The program makes objects of the class.
+    fn makes(&mut self, c: ClassId) {
+        if self.is_made.insert(c) {
+            self.made.push(c);
+        }
     }
 
     pub fn class(&mut self, t: Ty) -> ClassId {
@@ -415,7 +451,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let id = EnumId(self.enums.len() as u32);
         self.enum_ids.insert(t, id);
         self.enums.push(Enum { name: self.c.show(t), symbol: String::new(), variants: vec![] });
-        let TyK::Nom(d, _) = self.c.t.get(t) else { return id };
+        let &TyK::Nom(d, _) = self.c.t.kind_ref(t) else { return id };
         let defs = self.c.d.ty(d).variants;
         let mut variants = vec![];
         for (i, v) in defs.iter().enumerate() {
@@ -429,6 +465,12 @@ impl<'c, 'a> Lower<'c, 'a> {
         }
         self.enums[id.0 as usize].variants = variants;
         id
+    }
+
+    /// All checker types that are this type in the IR.
+    pub fn checker_types(&self, id: TypeId) -> Vec<Ty> {
+        let plain = self.ids.iter().enumerate().filter(|(_, i)| **i == id).map(|(t, _)| Ty(t as u32));
+        plain.chain(self.open_ids.iter().filter(|x| *x.1 == id).map(|x| *x.0)).collect()
     }
 
     pub fn checker_type(&self, t: TypeId) -> Option<Ty> {
@@ -505,7 +547,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             self.funcs[f.0 as usize].origin = Some(wear_ir::Origin { name: crate::check::origin_of(d), bound: false });
             self.funcs[f.0 as usize].called = Some(self.c.called(d));
             let def = self.c.d.func(d).def;
-            if def.is_async || scan::yields(&def.body) {
+            if def.is_async || def.body.yields() {
                 self.generators.push(f);
             }
             is_async = def.is_async;
@@ -515,9 +557,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             if self.c.is_class(class) {
                 let class = self.c.t.zonk(class);
                 let c = self.class(class);
-                if !self.made.contains(&c) {
-                    self.made.push(c);
-                }
+                self.makes(c);
             }
         }
         self.queue.push_back((i, f));
@@ -581,7 +621,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             _ => None,
         };
         let own = own.filter(|v| !uses.vars[v.ix()].is_assigned());
-        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::new(), before_exit, own };
+        self.src = Source { vars: Rc::new(body.vars), uses: Rc::new(uses), lam_funcs: HashMap::default(), before_exit, own };
         let raises = self.raising.of(i);
         self.function(f, None, raises, &body.params, &body.stmts);
     }
@@ -602,7 +642,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     fn function(&mut self, f: FuncId, lam: Option<LamId>, raises: Kinds, params: &[VarId], body: &TBlock) {
         let uses = self.src.uses.clone();
         let span = self.funcs[f.0 as usize].span;
-        self.fns.push(FnState { lam, locals: vec![], map: HashMap::new(), captures: vec![], raises, object: None });
+        self.fns.push(FnState { lam, locals: vec![], map: HashMap::default(), captures: vec![], raises, object: None });
         for v in params {
             let l = self.local(*v, false);
             self.f().map.insert(*v, l);
@@ -1115,9 +1155,9 @@ impl<'c, 'a> Lower<'c, 'a> {
             TK::Binary(BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Shl | BinOp::Shr, ..) => return true,
             _ => {}
         }
-        let mut parts = vec![];
-        walk_expr(e, &mut |x| parts.push(x), &mut |_| {});
-        parts.into_iter().any(|x| self.may_raise(x))
+        let mut found = false;
+        each_part(e, &mut |x| found = found || self.may_raise(x));
+        found
     }
 
     /// Runs an expression whose value nobody wants.
@@ -1128,7 +1168,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 let mut ps = vec![];
                 for p in parts {
                     match &p.kind {
-                        TK::ToStr(x) if matches!(self.c.t.get(x.ty), TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Str) => {
+                        TK::ToStr(x) if matches!(self.c.t.kind_ref(x.ty), TyK::Int(_) | TyK::Float(_) | TyK::Bool | TyK::Str) => {
                             ps.push(self.expr(x))
                         }
                         _ => ps.push(self.expr(p)),
@@ -1192,7 +1232,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     k => k,
                 };
                 let ends = matches!(last, ExprKind::Builtin(Builtin::Panic | Builtin::Exit, _));
-                let never = self.c.t.get(e.ty) == TyK::Never && !ends;
+                let never = *self.c.t.kind_ref(e.ty) == TyK::Never && !ends;
                 self.peeled(x, span, out, StmtKind::Expr);
                 if never {
                     // The callee never returns; the IR needs to see that.
@@ -1295,7 +1335,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                 }
             }
             TK::Binary(op, a, b) => {
-                let whole = |e: &TExpr| matches!(&e.kind, TK::Cast(x) if !matches!(self.c.t.get(x.ty), TyK::Float(_)));
+                let whole = |e: &TExpr| matches!(&e.kind, TK::Cast(x) if !matches!(self.c.t.kind_ref(x.ty), TyK::Float(_)));
                 let ints = whole(a) && whole(b);
                 let (a, b) = (self.expr(a), self.expr(b));
                 let b = self.right_operand(*op, b, ints, span);
@@ -1442,9 +1482,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     return self.with(vec![st(StmtKind::Expr(stop), span)], ex(value, ty, span));
                 }
                 let c = self.class(class);
-                if !self.made.contains(&c) {
-                    self.made.push(c);
-                }
+                self.makes(c);
                 let class = self.types.intern(Type::Class(c));
                 return self.upcast(ex(ExprKind::New(c), class, span), ty);
             }
@@ -1982,7 +2020,7 @@ impl<'c, 'a> Lower<'c, 'a> {
         let inst = &self.c.insts[i.ix()];
         let InstKind::Fn(func) = inst.kind else { return direct(args) };
         let class = inst.params[0];
-        let TyK::Nom(d, _) = self.c.t.get(class) else { return direct(args) };
+        let &TyK::Nom(d, _) = self.c.t.kind_ref(class) else { return direct(args) };
         if self.c.d.ty(d).children.is_empty() {
             return direct(args);
         }
@@ -2117,7 +2155,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             return f;
         }
         let locals = std::mem::take(&mut self.funcs[f.0 as usize].locals);
-        self.fns.push(FnState { lam: None, locals, map: HashMap::new(), captures: vec![], raises: 0, object: None });
+        self.fns.push(FnState { lam: None, locals, map: HashMap::default(), captures: vec![], raises: 0, object: None });
         let a = ex(ExprKind::Local(LocalId(0)), ty, span);
         let b = ex(ExprKind::Local(LocalId(1)), ty, span);
         let body = match s {
@@ -2182,7 +2220,7 @@ impl<'c, 'a> Lower<'c, 'a> {
     /// `a` and `b` may be computed twice.
     fn alike(&mut self, a: Expr, b: Expr, t: Ty, span: Span) -> Expr {
         let both = |op, x: &Expr, y: &Expr| Box::new(ex(ExprKind::Binary(op, Box::new(x.clone()), Box::new(y.clone())), BOOL_T, span));
-        let same = if let TyK::Float(_) = self.c.t.get(t) {
+        let same = if let &TyK::Float(_) = self.c.t.kind_ref(t) {
             ex(ExprKind::And(both(BinOp::Ne, &a, &a), both(BinOp::Ne, &b, &b)), BOOL_T, span)
         } else if self.is_class(a.ty) && self.op_inst(Op::Eq, t).is_some() {
             let same = bi(Builtin::RefEq, vec![a.clone(), b.clone()], BOOL_T, span);
@@ -2210,7 +2248,7 @@ impl<'c, 'a> Lower<'c, 'a> {
             TyK::Tuple(ts) => ts.to_vec(),
             _ => self.c.fields(t).into_iter().map(|f| f.1).collect(),
         };
-        let tuple = matches!(self.c.t.get(t), TyK::Tuple(_));
+        let tuple = matches!(self.c.t.kind_ref(t), TyK::Tuple(_));
         let mut out = vec![];
         for (i, t) in types.into_iter().enumerate() {
             let ty = self.ty(t);
@@ -2447,7 +2485,7 @@ impl<'c, 'a> Lower<'c, 'a> {
                     }
                 }
                 // Only optionals and classes have two different texts.
-                let two = class || matches!(self.c.t.get(t), TyK::Optional(_));
+                let two = class || matches!(self.c.t.kind_ref(t), TyK::Optional(_));
                 let f = self.synth(if op == Op::Str && two { Syn::Str } else { Syn::Repr }, t);
                 ex(ExprKind::Call(f, vec![a]), STR_T, span)
             }

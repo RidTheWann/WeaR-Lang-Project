@@ -13,6 +13,8 @@ pub struct LastUse {
     uses: HashSet<*const Expr>,
     /// The same for the captures of a `Closure` expression.
     captures: HashSet<(*const Expr, usize)>,
+    /// Locals that occur in one of the two.
+    locals: BitSet,
 }
 
 impl LastUse {
@@ -21,6 +23,10 @@ impl LastUse {
     }
     pub fn is_last_capture(&self, e: &Expr, i: usize) -> bool {
         self.captures.contains(&(e as *const Expr, i))
+    }
+    /// The reference may be moved out of the local, which is empty afterwards.
+    pub fn may_move(&self, l: LocalId) -> bool {
+        self.locals.contains(l.0 as usize)
     }
 }
 
@@ -225,12 +231,14 @@ impl Live<'_> {
             ExprKind::Local(l) => {
                 if self.used(*l, live) && self.record {
                     self.found.uses.insert(e);
+                    self.found.locals.insert(l.0 as usize);
                 }
             }
             ExprKind::Closure { captures, .. } => {
                 for (i, l) in captures.iter().enumerate().rev() {
                     if self.used(*l, live) && self.record {
                         self.found.captures.insert((e, i));
+                        self.found.locals.insert(l.0 as usize);
                     }
                 }
             }

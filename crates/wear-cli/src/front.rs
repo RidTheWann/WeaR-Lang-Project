@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use wear_ir::Program;
-use wear_sema::{Home, Loader, Options, Target};
+use wear_sema::{Home, Loader, Options, Target, Tests};
 use wear_syntax::diag::{Diag, Severity};
 use wear_syntax::ast::Module;
+use wear_syntax::lexer::Lexed;
 use wear_syntax::source::{FileId, SourceMap, Span};
 use wear_syntax::ParseOptions;
 
@@ -26,6 +27,9 @@ pub struct DiskLoader {
     pub overlay: HashMap<PathBuf, String>,
     /// The main file, which tells where to look for packages.
     pub main: PathBuf,
+    /// A folder that stands for the one of the project if the main file has none: a test file is not always beside the
+    /// program.
+    pub start: Option<PathBuf>,
     pub lookup: OnceCell<Lookup>,
     /// Every path that was asked for, found or not: `wear watch` waits for changes of these.
     pub requested: RefCell<Vec<PathBuf>>,
@@ -40,7 +44,7 @@ impl DiskLoader {
     }
 
     fn lookup(&self) -> &Lookup {
-        self.lookup.get_or_init(|| Lookup::new(&self.main))
+        self.lookup.get_or_init(|| Lookup::new(&self.main, self.start.as_deref()))
     }
 }
 
@@ -143,13 +147,34 @@ pub fn set_strict() {
     STRICT.store(true, Ordering::Relaxed);
 }
 
-/// Compiles `text`, the contents of `path`, up to the typed IR.
-pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, mut loader: DiskLoader) -> Unit {
-    loader.main = path.to_path_buf();
+pub fn is_strict() -> bool {
+    STRICT.load(Ordering::Relaxed)
+}
+
+/// Compiles `text`, the contents of `path`, up to the typed IR. Messages are in the language of the text from now on, if
+/// the user has not chosen one.
+pub fn analyse(path: &Path, text: String, target: Target, dialect: Option<&str>, loader: DiskLoader, tests: Tests) -> Unit {
+    // The map drops a byte order mark. A `#lang` line behind one does not count for the language of messages.
+    let marked = text.starts_with('\u{feff}').then(|| wear_syntax::dialect::detect(&text));
     let mut map = SourceMap::new();
     let main = map.add(path.to_string_lossy(), text);
-    let options = Options { target, dialect: dialect.map(String::from), strict: STRICT.load(Ordering::Relaxed) };
-    let mut result = wear_sema::compile(&mut map, main, &loader, &options);
+    let (lang, read) = map.language(main);
+    ui::set_source_lang(marked.unwrap_or(lang));
+    compile((map, main, read), path, target, dialect, loader, tests)
+}
+
+/// The same for a part of a session: the language of the messages stays as it is.
+pub fn analyse_entry(path: &Path, text: String, target: Target, dialect: Option<&str>, loader: DiskLoader) -> Unit {
+    let mut map = SourceMap::new();
+    let main = map.add(path.to_string_lossy(), text);
+    compile((map, main, None), path, target, dialect, loader, Tests::LeaveOut)
+}
+
+fn compile(source: (SourceMap, FileId, Option<Lexed>), path: &Path, target: Target, dialect: Option<&str>, mut loader: DiskLoader, tests: Tests) -> Unit {
+    let (mut map, main, read) = source;
+    loader.main = path.to_path_buf();
+    let options = Options { target, dialect: dialect.map(String::from), strict: STRICT.load(Ordering::Relaxed), tests };
+    let mut result = wear_sema::compile_read(&mut map, main, read, &loader, &options);
     // Nobody can repair the code of an installed package here.
     let (Ok(wear_sema::Output { warnings: diags, .. }) | Err(diags)) = &mut result;
     diags.retain(|d| d.is_error() || !loader.is_foreign(&map, d.span.file, main));
@@ -196,7 +221,7 @@ fn encoding_error(map: &SourceMap, main: FileId, path: &Path, good: usize) -> Di
 }
 
 /// The tests check the invariants between front end and backends for every program.
-fn verifying() -> bool {
+pub fn verifying() -> bool {
     std::env::var_os("WEAR_VERIFY").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
@@ -206,8 +231,7 @@ pub fn compile_file(path: &Path, target: Target, dialect: Option<&str>) -> Resul
         ui::error(&message);
         EXIT_COMPILE_ERROR
     })?;
-    note_language(&text);
-    let unit = analyse(path, text, target, dialect, DiskLoader::default());
+    let unit = analyse(path, text, target, dialect, DiskLoader::default(), Tests::LeaveOut);
     ui::err(&render_all(&unit.map, &unit.diags, ui::stderr_color()));
     Ok(unit)
 }

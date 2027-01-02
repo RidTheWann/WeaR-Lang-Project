@@ -5,7 +5,7 @@ use crate::check::{Checker, InstKind, LamState, VarInfo, VarKind};
 use crate::decls::TypeKind;
 use crate::tir::*;
 use crate::ty::*;
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::diag::Diag;
 use wear_syntax::source::Span;
@@ -36,34 +36,34 @@ fn root_var(c: &Checker, place: &TExpr) -> Option<VarId> {
 /// Calls `f` on every expression and `g` on every statement of a block, inside out for neither:
 /// parents come first. Closures are not entered.
 pub fn visit<'t>(b: &'t TBlock, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnMut(&'t TStmt)) {
-    for s in b {
-        visit_stmt(s, f, g);
-    }
-}
-
-fn visit_stmt<'t>(s: &'t TStmt, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnMut(&'t TStmt)) {
-    g(s);
-    let mut es = vec![];
-    let mut bs = vec![];
-    walk_stmt(s, &mut |e| es.push(e), &mut |b| bs.push(b));
-    es.into_iter().for_each(|e| visit_expr(e, f, g));
-    bs.into_iter().for_each(|b| visit(b, f, g));
+    Everything { f, g }.block(b);
 }
 
 pub fn visit_expr<'t>(e: &'t TExpr, f: &mut dyn FnMut(&'t TExpr), g: &mut dyn FnMut(&'t TStmt)) {
-    f(e);
-    let mut es = vec![];
-    let mut ss = vec![];
-    walk_expr(e, &mut |e| es.push(e), &mut |s| ss.push(s));
-    ss.into_iter().for_each(|s| visit_stmt(s, f, g));
-    es.into_iter().for_each(|e| visit_expr(e, f, g));
+    Everything { f, g }.expr(e);
+}
+
+struct Everything<'f, 't> {
+    f: &'f mut dyn FnMut(&'t TExpr),
+    g: &'f mut dyn FnMut(&'t TStmt),
+}
+
+impl<'t> Visit<'t> for Everything<'_, 't> {
+    fn expr(&mut self, e: &'t TExpr) {
+        (self.f)(e);
+        inside_expr(self, e);
+    }
+    fn stmt(&mut self, s: &'t TStmt) {
+        (self.g)(s);
+        inside_stmt(self, s);
+    }
 }
 
 // ------------------------------------------------------------ `self` of structs
 
 /// Finds the struct methods that modify `self`, and reports modifications that would be lost.
 pub fn self_changes(c: &mut Checker, lams: &LamBodies) -> HashSet<InstId> {
-    let mut found: HashSet<InstId> = HashSet::new();
+    let mut found: HashSet<InstId> = HashSet::default();
     let mut calls: Vec<(InstId, InstId)> = vec![];
     // Receivers of calls on structs: checked once it is known which methods change them.
     let mut receivers: Vec<(InstId, InstId, TExpr)> = vec![];
@@ -82,7 +82,7 @@ pub fn self_changes(c: &mut Checker, lams: &LamBodies) -> HashSet<InstId> {
         let Some(body) = &inst.body else { continue };
         let id = InstId(i as u32);
         let mut todo: Vec<&TBlock> = vec![&body.stmts];
-        let mut seen: HashSet<LamId> = HashSet::new();
+        let mut seen: HashSet<LamId> = HashSet::default();
         while let Some(b) = todo.pop() {
             let mut inner = vec![];
             visit(
@@ -257,9 +257,9 @@ pub fn analyse<'a>(
     }
     // A variable that holds a local function and is never assigned: found before the main pass,
     // because uses inside the function itself come first.
-    let mut stored: HashMap<VarId, (u32, Option<LamId>)> = HashMap::new();
-    let mut todo: Vec<&TBlock> = vec![body];
-    let mut seen: HashSet<LamId> = HashSet::new();
+    let mut stored: HashMap<VarId, (u32, Option<LamId>)> = HashMap::default();
+    let mut todo: Vec<&TBlock> = if vars.iter().any(|v| v.def.is_some()) { vec![body] } else { vec![] };
+    let mut seen: HashSet<LamId> = HashSet::default();
     while let Some(b) = todo.pop() {
         let mut inner = vec![];
         visit(
@@ -339,7 +339,7 @@ impl<'t> Walk<'t, '_> {
     /// A local function that calls one defined after it makes that closure itself when it needs
     /// it, from what both use: two closures that hold each other would never be freed.
     fn later_function(&mut self, l: LamId) {
-        let mut seen = HashSet::from([l]);
+        let mut seen = HashSet::from_iter([l]);
         let mut todo = vec![l];
         let mut found = vec![];
         while let Some(l) = todo.pop() {
@@ -530,11 +530,7 @@ impl<'t> Walk<'t, '_> {
                 args.iter().for_each(|a| self.expr(a));
                 self.assigned(&args[0]);
             }
-            _ => {
-                let mut es = vec![];
-                walk_expr(e, &mut |e| es.push(e), &mut |_| {});
-                es.into_iter().for_each(|e| self.expr(e));
-            }
+            _ => each_part(e, &mut |e| self.expr(e)),
         }
     }
 }
@@ -552,7 +548,7 @@ pub fn mentions(e: &TExpr, v: VarId, captures: &HashMap<LamId, Vec<VarId>>) -> b
 }
 
 pub fn take_lambdas(c: &mut Checker) -> LamBodies {
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     for (i, l) in c.lambdas.iter_mut().enumerate() {
         if let LamState::Done(b) = &mut l.state {
             out.insert(LamId(i as u32), Rc::new(std::mem::take(b)));

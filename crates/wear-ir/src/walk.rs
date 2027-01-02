@@ -8,7 +8,7 @@ pub enum Node<'a> {
 }
 
 /// Calls `f` for every direct child of an expression.
-pub fn expr_children<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
+pub fn expr_children<'a>(e: &'a Expr, f: &mut (impl FnMut(Node<'a>) + ?Sized)) {
     use ExprKind::*;
     match &e.kind {
         Int(_) | Float(_) | Bool(_) | Str(_) | None | Local(_) | Global(_) | FuncRef(_) | CurrentClosure
@@ -51,7 +51,7 @@ pub fn expr_children<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
 }
 
 /// Calls `f` for every direct child of a statement.
-pub fn stmt_children<'a>(s: &'a Stmt, f: &mut dyn FnMut(Node<'a>)) {
+pub fn stmt_children<'a>(s: &'a Stmt, f: &mut (impl FnMut(Node<'a>) + ?Sized)) {
     match &s.kind {
         StmtKind::Let(_, value) => value.iter().for_each(|e| f(Node::Expr(e))),
         StmtKind::Assign(a, b) | StmtKind::OpAssign(a, _, b) | StmtKind::StrAppend(a, b) => {

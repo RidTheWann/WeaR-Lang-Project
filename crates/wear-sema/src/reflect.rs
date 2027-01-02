@@ -6,7 +6,7 @@
 
 use crate::decorate::{attr, blocks_mut, call, ident, exprs_mut, name, no_result, param, rewrite_expr, stmt};
 use crate::scan::{self, Name};
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::source::Span;
@@ -46,7 +46,7 @@ pub fn body(module: &Block, class: &Name, b: &mut Block) {
 }
 
 fn classes(body: &Block) -> HashMap<Name, Class> {
-    let mut classes = HashMap::new();
+    let mut classes = HashMap::default();
     for s in body.iter() {
         if let StmtKind::Class(c) = &s.kind {
             let last = |b: &TypeExpr| match &b.kind {
@@ -216,7 +216,7 @@ impl Pass {
                 if spread || methods.iter().any(|m| no_result(m) != silent || !self.owners(m).is_empty()) {
                     return *e = self.choice(key, default, &methods, spread, span);
                 }
-                let entry = |m: &Rc<FuncDef>| (Some(Expr { kind: ExprKind::Str(m.name.name.clone()), span }), attr("self", &m.name, span));
+                let entry = |m: &Rc<FuncDef>| (Some(Expr { kind: ExprKind::Str(m.name.name.into()), span }), attr("self", &m.name, span));
                 let table = Expr { kind: ExprKind::Dict(methods.iter().map(entry).collect()), span };
                 Some(match default {
                     None => call(name(FROM_TABLE, span), vec![table, key.clone()], span),
@@ -317,7 +317,7 @@ impl Pass {
 
     /// `key` is the name of one of these methods, and `self` has it.
     fn is_method(&self, key: &Expr, methods: &[Rc<FuncDef>], span: Span) -> Expr {
-        let text = |m: &Rc<FuncDef>| Expr { kind: ExprKind::Str(m.name.name.clone()), span };
+        let text = |m: &Rc<FuncDef>| Expr { kind: ExprKind::Str(m.name.name.into()), span };
         let (all, some): (Vec<_>, Vec<_>) = methods.iter().partition(|m| self.owners(m).is_empty());
         let compare = |op: CmpOp, e: Expr| Expr { kind: ExprKind::Compare(Box::new(key.clone()), vec![(op, e)]), span };
         let first = (!all.is_empty() || some.is_empty()).then(|| compare(CmpOp::In, Expr { kind: ExprKind::List(all.into_iter().map(text).collect()), span }));
@@ -386,7 +386,7 @@ impl Pass {
             },
             ExprKind::FString(parts) => match &parts[..] {
                 [FPart::Lit(s), FPart::Expr { expr, .. }] => (s.clone(), expr),
-                [FPart::Lit(s), ..] => return Some((s.clone(), Rest::Other)),
+                [FPart::Lit(s), ..] => return Some((Name::new(s), Rest::Other)),
                 _ => return None,
             },
             ExprKind::Name(n) => {
@@ -414,7 +414,7 @@ impl Pass {
             },
             _ => None,
         };
-        Some((begin, class.map_or(Rest::Other, |x| Rest::Class(x, lower))))
+        Some((Name::new(&begin), class.map_or(Rest::Other, |x| Rest::Class(x, lower))))
     }
 
     /// Methods of the class, of the classes above it and below it, whose names begin like this.
@@ -468,7 +468,7 @@ impl Pass {
         let first = pairs.first()?.1;
         // An object of a subclass has another name.
         let compare = |x: Expr, op: CmpOp, y: Expr| Expr { kind: ExprKind::Compare(Box::new(call(name("type", span), vec![x], span)), vec![(op, y)]), span };
-        let (all, some): (Vec<_>, Vec<_>) = pairs.iter().partition(|p| self.owners(p.1).is_empty());
+        let (all, some): (Vec<&(Name, _)>, Vec<_>) = pairs.iter().partition(|p| self.owners(p.1).is_empty());
         let kinds = Expr { kind: ExprKind::Tuple(all.iter().map(|p| name(&p.0, span)).collect()), span };
         let every = (!all.is_empty()).then(|| compare(x.clone(), CmpOp::In, kinds));
         let others = some.into_iter().flat_map(|(c, m)| self.if_owned(m, compare(x.clone(), CmpOp::Is, name(c, span))));
@@ -555,7 +555,7 @@ fn held(b: &Block, out: &mut Vec<Name>) {
                 }
             }
         }
-        scan::child_blocks(s).into_iter().for_each(|b| held(b, out));
+        scan::child_blocks(s).for_each(|b| held(b, out));
     }
 }
 
@@ -570,8 +570,8 @@ fn calls_of<'a>(b: &'a Block, n: &Name, out: &mut Vec<&'a [Arg]>) {
         scan::each_child(e, &mut |x| look(x, n, out));
     }
     for s in b {
-        scan::stmt_exprs(s).into_iter().for_each(|e| look(e, n, out));
-        scan::child_blocks(s).into_iter().for_each(|b| calls_of(b, n, out));
+        scan::stmt_exprs(s).for_each(|e| look(e, n, out));
+        scan::child_blocks(s).for_each(|b| calls_of(b, n, out));
     }
 }
 
@@ -606,6 +606,6 @@ fn assigned<'a>(b: &'a Block, n: &Name, out: &mut Vec<Option<&'a Expr>>) {
             }
             _ => {}
         }
-        scan::child_blocks(s).into_iter().for_each(|b| assigned(b, n, out));
+        scan::child_blocks(s).for_each(|b| assigned(b, n, out));
     }
 }

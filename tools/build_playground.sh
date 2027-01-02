@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds docs/playground/wear_playground.wasm: the compiler for the web playground.
-# Needs: rustup target add wasm32-unknown-unknown
+# Builds the web playground and a standalone HTML copy in the Cargo target directory.
+# Needs Python 3 and: rustup target add wasm32-unknown-unknown
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -20,3 +20,4 @@ else
 fi
 chmod 644 "$out"
 printf '%s: %s bytes\n' "$out" "$(wc -c < "$out" | tr -d ' ')"
+python3 tools/package_playground.py "${CARGO_TARGET_DIR:-target}/WeaR-Playground.html"

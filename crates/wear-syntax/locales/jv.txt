@@ -46,6 +46,7 @@ export = ekspor
 extend = jembarna
 type = jinis
 weak = ringkih
+test = uji
 
 [library]
 print = cithak cetak

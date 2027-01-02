@@ -5,7 +5,7 @@ use crate::build::{self, Kind};
 use crate::front::{self, Unit, EXIT_COMPILE_ERROR, EXIT_USAGE};
 use crate::toolchain::{self, JsEngine};
 use crate::ui::{self, tr};
-use crate::{cache, proc, wasm};
+use crate::{again, cache, clock, kilat, proc, project, wasm};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -15,9 +15,15 @@ use wear_backend_c::CTarget;
 pub struct Runnable {
     pub file: PathBuf,
     engine: Option<JsEngine>,
+    /// Made by the built-in code generator, so it depends on nothing but the files of the program and the compiler.
+    pub quick: bool,
 }
 
 impl Runnable {
+    pub fn quick(file: PathBuf) -> Runnable {
+        Runnable { file, engine: None, quick: true }
+    }
+
     pub fn command(&self, args: &[String]) -> Command {
         let mut cmd = match &self.engine {
             Some(engine) => engine.command(&self.file),
@@ -28,29 +34,14 @@ impl Runnable {
     }
 }
 
-/// The main file: the argument, `main.wr` inside a directory argument, or `main.wr` right here.
-pub fn main_file(opts: &Opts) -> Result<PathBuf, i32> {
-    match opts.files.first() {
-        Some(name) => {
-            let path = PathBuf::from(name);
-            let inner = path.join("main.wr");
-            Ok(if path.is_dir() && inner.is_file() { inner } else { path })
-        }
-        None if Path::new("main.wr").is_file() => Ok(PathBuf::from("main.wr")),
-        None => {
-            ui::error(&tr!("which file? Example: wear run main.wr", "berkas yang mana? Contoh: wear run main.wr"));
-            Err(EXIT_USAGE)
-        }
-    }
-}
-
-/// Decides between the C compiler and a JavaScript engine.
+/// Decides between native code and a JavaScript engine.
 pub fn run_kind(opts: &Opts) -> Result<Kind, i32> {
     let kind = Kind::parse(opts.target.as_deref()).map_err(|message| {
         ui::error(&message);
         EXIT_USAGE
     })?;
     match kind {
+        Kind::Native if kilat::wanted(&kind, opts.mode.unwrap_or_default(), opts) => Ok(kind),
         Kind::Native if toolchain::native_cc(opts.cc.as_deref()).is_none() && opts.cc.is_none() => {
             if opts.target.is_none() && toolchain::js_engine().is_some() {
                 ui::note(&tr!(
@@ -136,7 +127,7 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
                 write_new(&file, output.code.as_bytes())?;
                 cache::trim(&dir);
             }
-            Ok(Runnable { file, engine: Some(engine) })
+            Ok(Runnable { file, engine: Some(engine), quick: false })
         }
         Kind::Wasm => {
             let engine = need_engine()?.for_wasm();
@@ -147,9 +138,17 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
             if !cache::claim(&file) {
                 write_new(&file, module.as_bytes())?;
             }
-            Ok(Runnable { file, engine: Some(engine) })
+            Ok(Runnable { file, engine: Some(engine), quick: false })
         }
         _ => {
+            if let Some(code) = kilat::build(program, &unit.map, kind, mode, opts) {
+                let file = dir.join(format!("{}{}", cache::quick_key(&[&code]), if cfg!(windows) { ".exe" } else { ".kilat" }));
+                if !cache::claim(&file) {
+                    build::write_program(&file, &code)?;
+                    cache::trim(&dir);
+                }
+                return Ok(Runnable::quick(file));
+            }
             let output = build::emit_c(program, &unit.map, CTarget::Native, mode, false)?;
             let cc = build::need_cc(kind, opts)?;
             let (before, after) = build::cc_flags(&cc, mode, opts, &program.std_modules);
@@ -160,7 +159,7 @@ pub fn prepare(unit: &Unit, kind: &Kind, mode: Mode, opts: &Opts) -> Result<Runn
                 build::compile_c(&cc, &output.source, &before, &after, &file, opts)?;
                 cache::trim(&dir);
             }
-            Ok(Runnable { file, engine: None })
+            Ok(Runnable { file, engine: None, quick: false })
         }
     }
 }
@@ -196,10 +195,18 @@ fn warn_about_misplaced_options(opts: &Opts, unit: &Unit) {
 }
 
 pub fn run(opts: &Opts) -> Result<i32, i32> {
-    let path = main_file(opts)?;
-    let kind = run_kind(opts)?;
+    let path = project::main_file(opts, "run")?;
     let start = Instant::now();
+    if let Some(file) = again::find(&path, opts, "") {
+        if opts.verbose {
+            ui::note(&format!("unchanged, total {:.1?}: {}", start.elapsed(), file.display()));
+        }
+        return start_program(Runnable::quick(file), opts);
+    }
+    let kind = run_kind(opts)?;
+    let before = again::before();
     let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
+    clock::step("check");
     let front_time = start.elapsed();
     warn_about_misplaced_options(opts, &unit);
     let runnable = prepare(&unit, &kind, opts.mode.unwrap_or_default(), opts)?;
@@ -207,7 +214,16 @@ pub fn run(opts: &Opts) -> Result<i32, i32> {
         let (total, file) = (start.elapsed(), runnable.file.display());
         ui::note(&format!("front end {front_time:.1?}, total {total:.1?}: {file}"));
     }
+    if unit.diags.is_empty() && runnable.quick {
+        again::remember(&path, opts, "", &unit.inputs, &before, &runnable.file);
+    }
     drop(unit);
+    start_program(runnable, opts)
+}
+
+fn start_program(runnable: Runnable, opts: &Opts) -> Result<i32, i32> {
+    clock::step("write");
+    clock::show();
     if opts.no_run {
         ui::outln(&runnable.file.display().to_string());
         return Ok(0);
@@ -223,7 +239,7 @@ pub fn stamps(files: &[PathBuf]) -> Vec<Option<SystemTime>> {
 }
 
 pub fn watch(opts: &Opts) -> Result<i32, i32> {
-    let path = main_file(opts)?;
+    let path = project::main_file(opts, "watch")?;
     let kind = run_kind(opts)?;
     let shown = path.display();
     loop {
@@ -274,12 +290,15 @@ pub fn watch(opts: &Opts) -> Result<i32, i32> {
 // -------------------------------------------------------------------- bench
 
 pub fn bench(opts: &Opts) -> Result<i32, i32> {
-    let path = main_file(opts)?;
+    let path = project::main_file(opts, "bench")?;
     let kind = run_kind(opts)?;
     let count = opts.count.unwrap_or(10).max(1);
+    // Optimised, unless only the built-in code generator is there.
+    let quick = kind == Kind::Native && kilat::wanted(&kind, Mode::Quick, opts) && toolchain::native_cc(None).is_none();
+    let mode = opts.mode.unwrap_or(if quick { Mode::Quick } else { Mode::Release });
     let start = Instant::now();
     let unit = front::compile_file(&path, kind.sema_target(opts), opts.dialect.as_deref())?;
-    let runnable = prepare(&unit, &kind, opts.mode.unwrap_or(Mode::Release), opts)?;
+    let runnable = prepare(&unit, &kind, mode, opts)?;
     let built = start.elapsed();
     let mut times = vec![];
     for _ in 0..count {

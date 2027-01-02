@@ -5,14 +5,15 @@
 //! * [`lower`]: functions, statements, expressions
 //! * [`host`]: entry point, foreign functions, exports, JavaScript glue
 
-mod bits;
-mod cursor;
-mod effects;
-mod ends;
+// The analyses are shared with the built-in code generator (`wear-backend-native`).
+pub mod bits;
+pub mod cursor;
+pub mod effects;
+pub mod ends;
 mod host;
-mod live;
+pub mod live;
 mod lower;
-mod types;
+pub mod types;
 use wear_ir::walk;
 
 #[cfg(test)]
@@ -119,7 +120,7 @@ fn with_host<R>(program: &Program, map: &SourceMap, options: &COptions, f: impl 
 }
 
 /// Functions that are called through tables or from outside and therefore borrow all parameters.
-fn fixed_signatures(p: &Program) -> bits::BitSet {
+pub fn fixed_signatures(p: &Program) -> bits::BitSet {
     let mut fixed = bits::BitSet::default();
     let mut add = |f: FuncId| {
         fixed.insert(f.0 as usize);

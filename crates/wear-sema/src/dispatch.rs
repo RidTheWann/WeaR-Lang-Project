@@ -29,7 +29,7 @@ use crate::decorate::{blocks_mut, call, ident, name, param, rewrite, stmt};
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::Name;
-use std::collections::HashMap;
+use wear_syntax::map::HashMap;
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -312,5 +312,5 @@ fn chooser(f: &Family, defs: &HashMap<Name, Rc<FuncDef>>, open: &[usize], left_o
         [] => f.func.name.clone(),
         _ => ident(without(&f.func.name.name, left_out.iter().map(|i| &f.func.params[*i].name.name)), at),
     };
-    FuncDef { name: own, params, body, ret: None, ..(*f.func).clone() }
+    FuncDef { name: own, params, body: body.into(), ret: None, ..(*f.func).clone() }
 }

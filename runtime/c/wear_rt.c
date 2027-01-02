@@ -2278,12 +2278,14 @@ static double wr_round_even(double x) { return __builtin_rint(x); }
 
 static char wr_out_buf[WR_OUT_SIZE];
 static wr_len wr_out_len;
-/* What stdout is: 0 not known yet, 1 a file or pipe, 2 a terminal. */
+/* What stdout is: 0 not known yet, 1 a file or pipe, 2 a terminal, 3 watched by `wear test`, which may end the program at
+ * any time and shows what it has printed until then. */
 static int wr_out_kind;
 static bool wr_out_failed;
 
 static bool wr_sys_write(int fd, const char *bytes, wr_len len);
 static bool wr_sys_is_terminal(int fd);
+static bool wr_sys_is_tested(void);
 
 static void wr_flush(void) {
     if (!wr_out_len) return;
@@ -2298,7 +2300,7 @@ static WR_NOINLINE void wr_write_slow(int fd, const char *bytes, wr_len len) {
         wr_sys_write(2, bytes, len);
         return;
     }
-    if (!wr_out_kind) wr_out_kind = wr_sys_is_terminal(1) ? 2 : 1;
+    if (!wr_out_kind) wr_out_kind = wr_sys_is_terminal(1) ? 2 : wr_sys_is_tested() ? 3 : 1;
     if (len > WR_OUT_SIZE - wr_out_len) wr_flush();
     if (len > WR_OUT_SIZE) {
         if (!wr_sys_write(1, bytes, len)) wr_out_failed = true;
@@ -2306,7 +2308,7 @@ static WR_NOINLINE void wr_write_slow(int fd, const char *bytes, wr_len len) {
     }
     memcpy(wr_out_buf + wr_out_len, bytes, (size_t)len);
     wr_out_len += len;
-    if (wr_out_kind == 2 && wr_memchr(bytes, '\n', (size_t)len)) wr_flush();
+    if (wr_out_kind == 3 || (wr_out_kind == 2 && wr_memchr(bytes, '\n', (size_t)len))) wr_flush();
 }
 
 static void wr_write(int fd, const char *bytes, wr_len len) {
@@ -2461,6 +2463,7 @@ static bool wr_sys_write(int fd, const char *bytes, wr_len len) {
     return true;
 }
 static bool wr_sys_is_terminal(int fd) { return wr_host_is_terminal(fd); }
+static bool wr_sys_is_tested(void) { return wr_host_env("WEAR_TEST", 9) >= 0; }
 _Noreturn static void wr_sys_exit(int code) { wr_host_exit(code); }
 
 static wr_str *wr_host_bytes(int len) {
@@ -2622,6 +2625,7 @@ static bool wr_is_console(HANDLE h) {
     return GetConsoleMode(h, &mode) != 0;
 }
 static bool wr_sys_is_terminal(int fd) { return wr_is_console(wr_handle(fd)); }
+static bool wr_sys_is_tested(void) { return GetEnvironmentVariableW(L"WEAR_TEST", NULL, 0) != 0; }
 
 /* UTF-16 text for the W functions, NULL when that is impossible; release with free. */
 static wchar_t *wr_wide(const wr_str *s) {
@@ -2855,13 +2859,31 @@ static bool wr_store_file(const wr_str *path, const char *p, wr_len len, int64_t
 
 static bool wr_file_exists(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    bool ok = w && GetFileAttributesW(w) != INVALID_FILE_ATTRIBUTES;
+    DWORD a = w ? GetFileAttributesW(w) : INVALID_FILE_ATTRIBUTES;
+    bool ok = a != INVALID_FILE_ATTRIBUTES;
+    if (ok && (a & FILE_ATTRIBUTE_REPARSE_POINT)) { /* these are the ones of the link, which may lead nowhere */
+        HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        else ok = GetLastError() == 1920; /* there, but not to be opened: programs of the store */
+    }
     free(w);
     return ok;
 }
+/* A symbolic link or a junction that leads to a folder. Folders of OneDrive have the same attribute and are none. */
+static bool wr_is_folder_link(const wchar_t *w) {
+    DWORD both = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT, a = GetFileAttributesW(w);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & both) != both) return false;
+    WIN32_FIND_DATAW data;
+    HANDLE h = FindFirstFileW(w, &data);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FindClose(h);
+    return data.dwReserved0 == IO_REPARSE_TAG_SYMLINK || data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT;
+}
+/* Windows removes a link to a folder only as a folder. What it leads to stays. */
 static bool wr_remove_file(const wr_str *path) {
     wchar_t *w = wr_wide(path);
-    bool ok = (w && DeleteFileW(w)) || wr_open_failed(path);
+    bool ok = (w && (wr_is_folder_link(w) ? RemoveDirectoryW(w) : DeleteFileW(w))) || wr_open_failed(path);
     free(w);
     return ok;
 }
@@ -2933,6 +2955,7 @@ static bool wr_sys_is_terminal(int fd) {
     errno = e;
     return r;
 }
+static bool wr_sys_is_tested(void) { return getenv("WEAR_TEST") != NULL; }
 
 /* Notes why a file operation failed. Every system uses the numbers of Linux. */
 static bool wr_file_failed(void) {

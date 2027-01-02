@@ -24,10 +24,10 @@ pub enum Op {
 #[derive(Clone)]
 pub enum Why {
     Value,
-    Arg { func: String, param: Name },
-    Assign(String),
-    Return(String),
-    Field(String),
+    Arg { func: Name, param: Name },
+    Assign(Name),
+    Return(Name),
+    Field(Name),
     /// A new value for `xs[i]`.
     Element,
     /// An element of a literal or a comprehension.
@@ -41,13 +41,17 @@ pub enum Why {
     Step,
 }
 
+/// `-> none`
+fn is_nothing(te: &TypeExpr) -> bool {
+    matches!(&te.kind, TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() && matches!(&*path[0].name, "none" | "void" | "None" | "kosong"))
+}
+
 impl<'a> Checker<'a> {
     // -------------------------------------------------- resolving variables
 
     /// Fixes the type of an int literal.
     fn default_lit(&mut self, v: u32) {
-        let origins = self.t.vars[v as usize].origins.clone();
-        let float = origins.iter().any(|o| match o.owner {
+        let float = self.t.vars[v as usize].origins.iter().any(|o| match o.owner {
             Owner::Program => self.global_promos.contains(&o.span),
             Owner::Inst(i) => {
                 self.ctxs.iter().rev().find(|c| c.inst.0 == i).is_some_and(|c| c.promos.lits.contains(&o.span))
@@ -68,6 +72,9 @@ impl<'a> Checker<'a> {
 
     /// The type as far as it is known, with an undecided literal fixed. May still be a variable.
     pub fn concrete(&mut self, t: Ty) -> Ty {
+        if self.t.is_plain(t) {
+            return t;
+        }
         if self.t.open_lit(t) {
             if let Some(v) = self.t.lit_var(t) {
                 self.default_lit(v);
@@ -88,6 +95,9 @@ impl<'a> Checker<'a> {
 
     /// Replaces all variables that are known, and fixes all literals inside.
     pub fn settle(&mut self, t: Ty) -> Ty {
+        if self.t.is_plain(t) {
+            return t;
+        }
         let mut vars = vec![];
         self.t.free_vars(t, &mut vars);
         for v in vars {
@@ -119,18 +129,36 @@ impl<'a> Checker<'a> {
         self.lower_type_in(te, module, &generics)
     }
 
+    /// The same for a type that stands in the program, such as that of a parameter, which every call looks up.
+    pub fn written_type(&mut self, te: &'a TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
+        if !generics.is_empty() {
+            return self.lower_type_in(te, m, generics);
+        }
+        if let Some(t) = self.written.get(&std::ptr::from_ref(te)) {
+            return *t;
+        }
+        let noted = |s: &Self| (s.needs.len(), s.t.vars.len(), s.ctxs.get(s.cur).map_or(&s.diags, |c| &c.diags).len());
+        let before = noted(self);
+        let t = self.lower_type_in(te, m, generics);
+        // Nothing has to be said about it every time, and nothing will be found out about it.
+        if self.t.is_plain(t) && !self.t.has_error(t) && noted(self) == before {
+            self.written.insert(te, t);
+        }
+        t
+    }
+
+    /// The same for the type behind `->`.
+    pub fn written_ret(&mut self, te: &'a TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
+        if is_nothing(te) { UNIT } else { self.written_type(te, m, generics) }
+    }
+
     /// Return types may also be `none`/`void`.
     pub fn lower_ret_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
         self.lower_ret(te, m, generics, 0)
     }
 
     fn lower_ret(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)], depth: u32) -> Ty {
-        if let TypeExprKind::Name { path, args } = &te.kind {
-            if path.len() == 1 && args.is_empty() && matches!(&*path[0].name, "none" | "void" | "None" | "kosong") {
-                return UNIT;
-            }
-        }
-        self.lower_te(te, m, generics, depth)
+        if is_nothing(te) { UNIT } else { self.lower_te(te, m, generics, depth) }
     }
 
     pub fn lower_type_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
@@ -169,7 +197,7 @@ impl<'a> Checker<'a> {
             }
             TypeExprKind::Weak(t) => {
                 let mut c = self.lower_te(t, m, generics, d);
-                if let TyK::Optional(inner) = self.t.get(c) {
+                if let &TyK::Optional(inner) = self.t.kind_ref(c) {
                     c = inner;
                 }
                 if !self.is_class(c) {
@@ -222,8 +250,8 @@ impl<'a> Checker<'a> {
             let t = self.lower_te(t, m, generics, depth);
             return self.t.mk(TyK::Step(t));
         }
-        let entry = self.d.lookup_path(m, path);
-        let own = entry.as_ref().is_some_and(|e| e.ty.is_some() || e.alias.is_some());
+        let entry = self.d.lookup_path(m, path).map(|e| (e.ty, e.alias));
+        let own = entry.is_some_and(|(ty, alias)| ty.is_some() || alias.is_some());
         if path.len() == 1 && !own {
             let simple = match &**name {
                 "int" | "i64" | "bulat" => Some(INT),
@@ -287,10 +315,10 @@ impl<'a> Checker<'a> {
                 };
             }
         }
-        if let Some(e) = &entry {
+        if let Some((ty, alias)) = entry {
             // `Generator[int, None, None]` also names what is sent in and what is returned: nothing. It is
             // the only alias of the library with three parameters.
-            let is_gen = e.alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
+            let is_gen = alias.map(|a| &self.d.aliases[a.ix()]).is_some_and(|a| a.generics.len() == 3 && self.is_std_mod(a.module));
             let nothing = |a: &TypeExpr| matches!(&a.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && &*path[0].name == "none");
             let mut lower = |a: &TypeExpr| match nothing(a) {
                 true if is_gen => NONE_T,
@@ -299,7 +327,7 @@ impl<'a> Checker<'a> {
                 false => self.lower_te(a, m, generics, depth),
             };
             let mut ts: Vec<Ty> = args.iter().map(&mut lower).collect();
-            if let Some(a) = e.alias {
+            if let Some(a) = alias {
                 let al = &self.d.aliases[a.ix()];
                 let (params, body, module) = (al.generics.clone(), al.ty, al.module);
                 // `Generator[int]` is `Generator[int, None, None]`.
@@ -311,7 +339,7 @@ impl<'a> Checker<'a> {
                 let t = self.lower_te(body, module, &env, depth);
                 return self.with_default(t, te.span);
             }
-            if let Some(d) = e.ty {
+            if let Some(d) = ty {
                 let n = self.d.ty(d).generics.len();
                 let Some(ts) = self.type_args(te, name, ts, n) else { return ERROR };
                 return self.t.mk(TyK::Nom(d, ts.into()));
@@ -352,7 +380,7 @@ impl<'a> Checker<'a> {
     /// `type[Shape]`: a class that makes a `Shape`, which is a function. Subclasses are made with the
     /// arguments of the first class that takes some.
     fn class_value(&mut self, t: Ty, m: ModId, span: Span) -> Ty {
-        let TyK::Nom(d, _) = self.t.get(t) else { return self.open(span, 0) };
+        let &TyK::Nom(d, _) = self.t.kind_ref(t) else { return self.open(span, 0) };
         if !self.is_class(t) {
             return self.open(span, 0);
         }
@@ -447,7 +475,7 @@ impl<'a> Checker<'a> {
         self.note_apart(from, to);
         self.note_odd_parts(from, to);
         self.same_kinds(from, to);
-        if matches!(why, Why::Element) && self.t.get(to) == TyK::Str && self.is_data(from) {
+        if matches!(why, Why::Element) && *self.t.kind_ref(to) == TyK::Str && self.is_data(from) {
             self.want_cells();
         }
         let (f, t) = (self.show(from), self.show(to));
@@ -590,18 +618,18 @@ impl<'a> Checker<'a> {
             }
             _ => d,
         };
-        if self.coro_result(to).is_none() && !matches!(self.t.get(to), TyK::Func(..)) {
+        if self.coro_result(to).is_none() && !matches!(self.t.kind_ref(to), TyK::Func(..)) {
             d = self.about_coroutine(d, from);
         }
         self.diag(d);
     }
 
     /// The parameter that gets a new value, with its place.
-    fn is_param(&mut self, why: &Why) -> Option<(String, Span)> {
+    fn is_param(&mut self, why: &Why) -> Option<(Name, Span)> {
         let Why::Assign(n) = why else { return None };
         let super::exprs::Res::Var(v) = self.resolve(n) else { return None };
         let info = &self.cxr().vars[v.ix()];
-        (info.kind == VarKind::Param).then(|| (n.clone(), info.span))
+        (info.kind == VarKind::Param).then_some((*n, info.span))
     }
 
     /// Class `a` has all methods that the abstract class or protocol `b` asks for.
@@ -620,7 +648,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn is_complex_type(&self, t: Ty) -> bool {
-        matches!(self.t.get(t), TyK::Nom(d, _) if self.is_complex(d))
+        matches!(self.t.kind_ref(t), &TyK::Nom(d, _) if self.is_complex(d))
     }
 
     pub(super) fn complex_type(&mut self) -> Option<Ty> {
@@ -690,6 +718,11 @@ impl<'a> Checker<'a> {
 
     /// Converts `e` to type `to` where the language allows it, else reports an error.
     pub fn coerce(&mut self, e: TExpr, to: Ty, why: &Why) -> TExpr {
+        // A known type that is the same one, and not that of values of any kind, needs no second look.
+        let from = self.t.shallow(e.ty);
+        if from == self.t.shallow(to) && !matches!(self.t.kind_ref(from), TyK::Var(_)) && !self.is_json(from) {
+            return e;
+        }
         if matches!(why, Why::Return(_) | Why::Assign(_) | Why::Field(_)) && self.is_inferred(to) {
             self.note_number(e.span, e.ty, to);
         }
@@ -713,7 +746,7 @@ impl<'a> Checker<'a> {
                 let span = e.span;
                 self.try_coerce(e, to).unwrap_or(TExpr::error(span))
             }
-            Err(e) if to == INT && matches!(why, Why::Index) && self.t.get(e.ty) == TyK::Bool => self.cast(e, INT),
+            Err(e) if to == INT && matches!(why, Why::Index) && *self.t.kind_ref(e.ty) == TyK::Bool => self.cast(e, INT),
             Err(e) if to == INT && self.stands_for_index(e.ty, why) => {
                 let span = e.span;
                 let n = self.method_call_typed(e, "__index__", vec![], span);
@@ -731,8 +764,8 @@ impl<'a> Checker<'a> {
 
     /// A value that may be none for a place that only takes values, if everything else fits.
     pub(super) fn present(&mut self, e: TExpr, to: Ty, why: &Why) -> Result<TExpr, TExpr> {
-        let TyK::Optional(t) = self.t.get(e.ty) else { return Err(e) };
-        if !self.lenient() || matches!(self.t.get(to), TyK::Optional(_)) {
+        let &TyK::Optional(t) = self.t.kind_ref(e.ty) else { return Err(e) };
+        if !self.lenient() || matches!(self.t.kind_ref(to), TyK::Optional(_)) {
             return Err(e);
         }
         let want = self.python_name(to);
@@ -848,7 +881,7 @@ impl<'a> Checker<'a> {
             }
             match kf {
                 TyK::Float(_) => {
-                    if self.t.get(sto) == TyK::Int(IntKind::I64) || self.t.open_lit(to) {
+                    if *self.t.kind_ref(sto) == TyK::Int(IntKind::I64) || self.t.open_lit(to) {
                         self.t.promote(to, FLOAT);
                         if self.t.shallow(to) == INT {
                             // Checked again later with the right type.
@@ -895,7 +928,7 @@ impl<'a> Checker<'a> {
         if d.help.is_some() || self.from_hook(from).is_none() || self.find_method(from, "__float__", None).is_none() {
             return d;
         }
-        if matches!(self.t.get(from), TyK::Nom(n, _) if self.is_bytes(n)) {
+        if matches!(self.t.kind_ref(from), &TyK::Nom(n, _) if self.is_bytes(n)) {
             return d.help("turn bytes into text with `x.decode()`", "ubah byte menjadi teks dengan `x.decode()`");
         }
         d.help("convert it with `int(...)`, `float(...)` or `str(...)`", "ubah dengan `int(...)`, `float(...)`, atau `str(...)`")
@@ -918,7 +951,7 @@ impl<'a> Checker<'a> {
 
     /// The static method `__from__` of a type, which makes it accept values of other types.
     pub fn from_hook(&mut self, to: Ty) -> Option<(FnId, Ty)> {
-        let TyK::Nom(d, _) = self.t.get(to) else { return None };
+        let &TyK::Nom(d, _) = self.t.kind_ref(to) else { return None };
         let f = *self.d.ty(d).methods.get("__from__")?.first()?;
         self.d.func(f).is_static.then_some((f, to))
     }
@@ -946,12 +979,12 @@ impl<'a> Checker<'a> {
     }
 
     fn is_frozenset(&self, t: Ty) -> bool {
-        matches!(self.t.get(t), TyK::Nom(d, _) if &*self.d.ty(d).name == "frozenset" && self.is_std_mod(self.d.ty(d).module))
+        matches!(self.t.kind_ref(t), &TyK::Nom(d, _) if &*self.d.ty(d).name == "frozenset" && self.is_std_mod(self.d.ty(d).module))
     }
 
     /// `need <= frozenset(have)`: a set beside a frozen one becomes one, too.
     pub(super) fn both_frozen(&mut self, a: TExpr, b: TExpr) -> (TExpr, TExpr) {
-        let sets = [a.ty, b.ty].map(|t| matches!(self.t.get(t), TyK::Set(_)));
+        let sets = [a.ty, b.ty].map(|t| matches!(self.t.kind_ref(t), TyK::Set(_)));
         let to = match sets {
             [true, false] if self.is_frozenset(b.ty) => b.ty,
             [false, true] if self.is_frozenset(a.ty) => a.ty,
@@ -994,7 +1027,7 @@ impl<'a> Checker<'a> {
         if let Some(v) = self.json_variant(e.ty, to) {
             return Ok(TExpr::new(TK::EnumLit(v, vec![e]), to, span));
         }
-        if self.is_json(to) && matches!(self.t.get(e.ty), TyK::Func(..)) && !self.strict {
+        if self.is_json(to) && matches!(self.t.kind_ref(e.ty), TyK::Func(..)) && !self.strict {
             return self.function_value(e.clone(), span).ok_or(e);
         }
         if self.is_json(to) && !self.strict && !self.cxr().env.is_std {
@@ -1182,7 +1215,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 // `def hit(): score += 1` among functions that give a `str?`: it gives none.
-                let gives_none = self.is_unit(*r) && !self.strict && !self.cxr().env.is_std && matches!(self.t.get(*q), TyK::Optional(_));
+                let gives_none = self.is_unit(*r) && !self.strict && !self.cxr().env.is_std && matches!(self.t.kind_ref(*q), TyK::Optional(_));
                 let fits = ps.len() == qs.len()
                     && (*q == UNIT || gives_none || self.stands_for(*r, *q))
                     && qs.iter().zip(ps.iter()).all(|(q, p)| self.stands_for(*q, *p));
@@ -1204,7 +1237,7 @@ impl<'a> Checker<'a> {
     }
 
     fn is_unit(&self, t: Ty) -> bool {
-        self.t.get(t) == TyK::Unit
+        *self.t.kind_ref(t) == TyK::Unit
     }
 
     /// Every value of type `a` can be used as a `b`.
@@ -1236,12 +1269,12 @@ impl<'a> Checker<'a> {
     /// A call that never returns, used where a value is expected.
     pub(super) fn never_as(&mut self, e: TExpr, to: Ty) -> TExpr {
         let span = e.span;
-        if self.t.get(to) == TyK::Unit {
+        if *self.t.kind_ref(to) == TyK::Unit {
             return e;
         }
         let opt = self.t.optional(to);
         let none = TExpr::new(TK::None, opt, span);
-        let value = if matches!(self.t.get(to), TyK::Optional(_) | TyK::Weak(_)) {
+        let value = if matches!(self.t.kind_ref(to), TyK::Optional(_) | TyK::Weak(_)) {
             TExpr { ty: to, ..none }
         } else {
             TExpr::new(TK::Unwrap(none.boxed(), true), to, span)
@@ -1251,11 +1284,11 @@ impl<'a> Checker<'a> {
 
     /// `Some(true)` when `sub` is a proper subclass of `base`, `Some(false)` when they are equal.
     pub fn upcast_path(&mut self, sub: Ty, base: Ty) -> Option<bool> {
-        let TyK::Nom(target, _) = self.t.get(base) else { return None };
+        let &TyK::Nom(target, _) = self.t.kind_ref(base) else { return None };
         let mut at = sub;
         let mut moved = false;
         loop {
-            let TyK::Nom(d, _) = self.t.get(at) else { return None };
+            let &TyK::Nom(d, _) = self.t.kind_ref(at) else { return None };
             if d == target {
                 return self.t.unify(at, base).then_some(moved);
             }
@@ -1494,6 +1527,9 @@ impl<'a> Checker<'a> {
         // Registered before looking inside, so that recursive types end.
         if !known {
             self.ops.insert((op, ty), None);
+            if matches!(op, Op::Str | Op::Repr) && self.is_class(ty) {
+                self.text_places.add(self.op_log.len(), self.d_of(ty));
+            }
             self.op_log.push((op, ty));
         }
         // Something inside the type cannot do it, which was reported already.
@@ -1651,7 +1687,7 @@ impl<'a> Checker<'a> {
         if !matches!(op, Op::Str | Op::Repr) {
             return;
         }
-        for c in self.constructed.clone() {
+        for c in self.made_below(ty) {
             if self.t.shallow(c) != self.t.shallow(ty) && self.is_subtype(c, ty) {
                 self.need(op, c, span);
             }
@@ -1659,6 +1695,9 @@ impl<'a> Checker<'a> {
     }
 
     pub fn is_subtype(&mut self, sub: Ty, base: Ty) -> bool {
+        if self.is_unrelated(sub, base) {
+            return false;
+        }
         let base = self.t.zonk(base);
         let mut at = Some(self.t.zonk(sub));
         while let Some(c) = at {

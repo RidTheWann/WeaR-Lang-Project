@@ -852,6 +852,10 @@ const $fileSystem = $fs ?? ($node ? await import(/* @vite-ignore */ /* webpackIg
 
 const $terminal = $node && !!(process.getBuiltinModule?.("tty") ?? { isatty: () => process.stdout.isTTY }).isatty(1);
 
+// `wear test` may end the program at any time and shows what it has printed until then. Deno would ask the user.
+const $tested = $node && (globalThis.Deno?.permissions.querySync({ name: "env", variable: "WEAR_TEST" }).state ?? "granted") === "granted" &&
+  process.env.WEAR_TEST !== undefined;
+
 // Output is collected and written in large pieces, at the latest when the running code returns to
 // the event loop.
 function $print(text) {
@@ -860,7 +864,7 @@ function $print(text) {
     queueMicrotask($turn);
   }
   $buffer += text;
-  if ($buffer.length > 32768 || (text.endsWith("\n") && ($terminal || $watched()))) {
+  if ($buffer.length > 32768 || $tested || (text.endsWith("\n") && ($terminal || $watched()))) {
     const all = $buffer;
     $buffer = "";
     $write(1, all);

@@ -23,7 +23,7 @@ use crate::func_attrs::{defines, methods};
 use crate::imported::{self, Imported};
 use crate::modules::ModId;
 use crate::scan::{self, Name};
-use std::collections::{HashMap, HashSet};
+use wear_syntax::map::{HashMap, HashSet};
 use std::rc::Rc;
 use wear_syntax::ast::*;
 use wear_syntax::diag::Diag;
@@ -280,7 +280,7 @@ impl<'a> Reader<'a> {
                 }
                 _ => {}
             }
-            scan::child_blocks(s).into_iter().for_each(|b| self.block(b, func));
+            scan::child_blocks(s).for_each(|b| self.block(b, func));
         }
     }
 
@@ -354,9 +354,9 @@ impl<'a> Reader<'a> {
 
 // ------------------------------------------------------- understanding calls
 
-fn text_of(e: &Expr) -> Option<&Name> {
+fn text_of(e: &Expr) -> Option<Name> {
     match &e.kind {
-        ExprKind::Str(s) => Some(s),
+        ExprKind::Str(s) => Some(Name::new(s)),
         _ => None,
     }
 }
@@ -472,7 +472,7 @@ impl Pass<'_> {
         let action = get(args, "action");
         let kind = match action {
             None => if many { Kind::Many } else { Kind::One },
-            Some(a) => match (text_of(a).map(|t| &**t), self.lib.real(a)) {
+            Some(a) => match (text_of(a).map(Name::as_str), self.lib.real(a)) {
                 (Some("store"), _) => if many { Kind::Many } else { Kind::One },
                 (Some("store_true"), _) => Kind::True,
                 (Some("store_false"), _) => Kind::False,
@@ -600,7 +600,7 @@ fn maybe_none(e: &Expr) -> bool {
 pub fn expr(kind: ExprKind, span: Span) -> Expr {
     Expr { kind, span }
 }
-pub fn text(s: impl Into<Name>, span: Span) -> Expr {
+pub fn text(s: impl Into<Rc<str>>, span: Span) -> Expr {
     expr(ExprKind::Str(s.into()), span)
 }
 pub fn field(obj: Expr, n: &str, span: Span) -> Expr {
@@ -797,7 +797,7 @@ impl Pass<'_> {
         let ExprKind::Attr { obj, .. } = &callee.kind else { return None };
         let at = e.span;
         let set = match get(args, "dest").and_then(text_of) {
-            Some(d) => self.setter(family, &d.clone(), true, |_, v| v, at),
+            Some(d) => self.setter(family, &d, true, |_, v| v, at),
             None => {
                 let class = named_type(&self.families[family].class, at);
                 let pass = vec![stmt(StmtKind::Pass, at)];
@@ -1052,7 +1052,7 @@ impl Pass<'_> {
             ExprKind::Lambda { body: LambdaBody::Block(b), .. } => self.block(Rc::make_mut(b)),
             ExprKind::Call { callee, args } => {
                 if let ExprKind::Name(n) = &callee.kind {
-                    let field_of = |x: &Expr| text_of(x).cloned();
+                    let field_of = |x: &Expr| text_of(x);
                     match (&**n, &args[..]) {
                         ("vars", [a]) => {
                             *e = method_call(a.value.clone(), "__dict", vec![], span);
@@ -1149,8 +1149,8 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
         lib: &lib,
         family: Groups::default(),
         same: Groups::default(),
-        funcs: HashMap::new(),
-        classes: HashMap::new(),
+        funcs: HashMap::default(),
+        classes: HashMap::default(),
         scopes: vec![],
         class: None,
         made: vec![],
@@ -1177,7 +1177,7 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
     let taken: HashSet<Name> = classes.keys().cloned().chain(lib.names.keys().cloned()).collect();
     let mut roots: Vec<Node> = vec![];
     let mut families: Vec<Family> = vec![];
-    let mut owner = HashMap::new();
+    let mut owner = HashMap::default();
     for span in &made {
         if parts.contains(span) {
             continue;
@@ -1194,7 +1194,7 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
         owner.insert(*span, i);
     }
     let sub_roots: HashSet<Node> = parts.iter().map(|s| same.root(&Node::Made(*s))).collect();
-    let mut partial = HashSet::new();
+    let mut partial = HashSet::default();
     let mut lost = vec![];
     for (e, node) in &calls {
         let place = node.as_ref().map(|n| family.root(n));
@@ -1221,16 +1221,16 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
         families,
         owner,
         partial,
-        handlers: HashMap::new(),
-        mixed: HashSet::new(),
-        silent: HashSet::new(),
+        handlers: HashMap::default(),
+        mixed: HashSet::default(),
+        silent: HashSet::default(),
         program: program.to_string(),
     };
     pass.lib.modules.clone_from(&lib.modules);
     pass.lib.names.clone_from(&lib.names);
     let before = pass.diags.len();
     // The functions given to each field: whether they return something, and the first one that does.
-    let mut returning: HashMap<(usize, Name), (bool, Option<Expr>)> = HashMap::new();
+    let mut returning: HashMap<(usize, Name), (bool, Option<Expr>)> = HashMap::default();
     for span in lost {
         pass.error(
             span,
@@ -1254,7 +1254,7 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
             "add_subparsers" => {
                 if let Some(d) = get(args, "dest").and_then(text_of) {
                     let required = matches!(get(args, "required").map(|r| &r.kind), Some(ExprKind::Bool(true)));
-                    pass.add(i, Field { dest: d.clone(), base: plain("str"), depth: 0, optional: !required, partial, span: e.span });
+                    pass.add(i, Field { dest: d, base: plain("str"), depth: 0, optional: !required, partial, span: e.span });
                 }
             }
             _ => {
@@ -1330,19 +1330,19 @@ pub fn run(ast: &mut Module, imports: &mut HashMap<Span, ModId>, program: &str, 
 fn returns_nothing(f: &FuncDef) -> bool {
     match &f.ret {
         Some(t) => matches!(&t.kind, TypeExprKind::Name { path, .. } if path.len() == 1 && matches!(&*path[0].name, "none" | "void" | "None" | "kosong")),
-        None => !scan::returns_value(&f.body) && !scan::yields(&f.body),
+        None => !f.body.returns_value() && !f.body.yields(),
     }
 }
 
 /// `fn(Namespace) -> R` if the definition tells what R is.
 fn handler_type(f: &FuncDef, class: &Name, span: Span) -> Option<TypeExpr> {
     let own = f.params.iter().filter(|p| &*p.name.name != "self" && p.default.is_none()).count();
-    if own != 1 || scan::yields(&f.body) {
+    if own != 1 || f.body.yields() {
         return None;
     }
     let ret = match &f.ret {
         Some(t) => Some(Box::new(t.clone())),
-        None if scan::returns_value(&f.body) => return None,
+        None if f.body.returns_value() => return None,
         None => None,
     };
     let ret = ret.filter(|_| !returns_nothing(f));

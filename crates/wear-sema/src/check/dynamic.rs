@@ -46,7 +46,7 @@ impl<'a> Checker<'a> {
             TyK::Optional(t) | TyK::List(t) => self.is_data(t),
             TyK::Tuple(ts) => ts.iter().all(|t| self.is_data(*t)),
             // Numbers as keys would become texts.
-            TyK::Dict(k, v) => (self.t.get(k) == TyK::Str || self.t.open_var(k).is_some() && !self.t.open_lit(k)) && self.is_data(v),
+            TyK::Dict(k, v) => (*self.t.kind_ref(k) == TyK::Str || self.t.open_var(k).is_some() && !self.t.open_lit(k)) && self.is_data(v),
             TyK::Nom(..) => self.is_json(t) || self.long_tuple(t).is_some_and(|t| self.is_data(t)),
             _ => false,
         }
@@ -118,7 +118,7 @@ impl<'a> Checker<'a> {
     pub(super) fn json_variant(&self, from: Ty, to: Ty) -> Option<u32> {
         let name = match self.t.get(from) {
             TyK::List(t) if self.is_json(t) => "List",
-            TyK::Dict(k, t) if self.is_json(t) && self.t.get(k) == TyK::Str => "Object",
+            TyK::Dict(k, t) if self.is_json(t) && *self.t.kind_ref(k) == TyK::Str => "Object",
             _ => return None,
         };
         let d = self.json_decl().filter(|_| self.is_json(to))?;
@@ -224,7 +224,7 @@ impl<'a> Checker<'a> {
     /// The type for two parts of a literal. None among values of several types is a `Json`, not an optional one.
     pub(super) fn join_parts(&mut self, a: Ty, b: Ty, span: Span) -> Option<Ty> {
         for (x, y) in [(a, b), (b, a)] {
-            if self.is_json(x) && self.t.get(y) == TyK::NoneT {
+            if self.is_json(x) && *self.t.kind_ref(y) == TyK::NoneT {
                 return Some(x);
             }
         }
@@ -326,7 +326,7 @@ impl<'a> Checker<'a> {
     /// A type like `Decimal`, whose `__from__` takes an int.
     pub(super) fn takes_int(&mut self, t: Ty) -> bool {
         let hook = self.from_hook(t).and_then(|(f, owner)| self.hook_param(f, owner));
-        hook.is_some_and(|p| matches!(self.t.get(p), TyK::Int(_)))
+        hook.is_some_and(|p| matches!(self.t.kind_ref(p), TyK::Int(_)))
     }
 
     /// `list(j["tags"])` and the like: nobody else has this list.
@@ -352,7 +352,7 @@ impl<'a> Checker<'a> {
         };
         let span = e.span;
         match self.t.get(to) {
-            TyK::Optional(inner) if matches!(self.t.get(inner), TyK::List(_) | TyK::Dict(..)) => {
+            TyK::Optional(inner) if matches!(self.t.kind_ref(inner), TyK::List(_) | TyK::Dict(..)) => {
                 let (s, j) = self.temp("j", e);
                 let null = self.method_call_typed(j.clone(), "is_null", vec![], span);
                 let x = self.json_copy(j, inner)?;
@@ -370,7 +370,7 @@ impl<'a> Checker<'a> {
 
     /// `", ".join(names)` with a `list[Json]`: functions of the library only read such an argument, so a copy will do.
     pub(super) fn plain_elements(&mut self, e: TExpr, to: Ty) -> TExpr {
-        let to = if let TyK::Optional(t) = self.t.get(to) { t } else { to };
+        let to = if let &TyK::Optional(t) = self.t.kind_ref(to) { t } else { to };
         if self.t.zonk(e.ty) == self.t.zonk(to) { e } else { self.json_elements(e, to, true).unwrap_or_else(|e| e) }
     }
 
@@ -380,7 +380,7 @@ impl<'a> Checker<'a> {
         let long = |s: &Self, t: Ty| s.long_tuple(t);
         let (from, item) = match (self.t.get(e.ty), self.t.get(to)) {
             (TyK::List(a), TyK::List(b)) | (TyK::Set(a), TyK::Set(b)) => (a, b),
-            (TyK::Dict(k, a), TyK::Dict(l, b)) if self.t.get(k) == TyK::Str && self.t.get(l) == TyK::Str => (a, b),
+            (TyK::Dict(k, a), TyK::Dict(l, b)) if *self.t.kind_ref(k) == TyK::Str && *self.t.kind_ref(l) == TyK::Str => (a, b),
             (TyK::Nom(..), TyK::Nom(..)) => match (long(self, e.ty), long(self, to)) {
                 (Some(a), Some(b)) => (a, b),
                 _ => return Err(e),
@@ -434,7 +434,7 @@ impl<'a> Checker<'a> {
         match self.t.get(t) {
             TyK::Optional(t) => self.reads(t, deep),
             TyK::List(t) if deep => self.reads(t, deep),
-            TyK::Dict(k, t) if deep => self.t.get(k) == TyK::Str && self.reads(t, deep),
+            TyK::Dict(k, t) if deep => *self.t.kind_ref(k) == TyK::Str && self.reads(t, deep),
             _ => self.plain_reader(t).is_some() || self.is_json(t),
         }
     }
