@@ -592,6 +592,8 @@ pub struct Checker<'a> {
     nom_log: Vec<DeclId>,
     /// The type expression that is being looked up, and how many parts it has so far.
     lowered: (u32, Span),
+    /// What written types mean, by the places of their trees, if they always mean the same.
+    written: HashMap<*const ast::TypeExpr, Ty>,
     /// Classes of which objects are created.
     pub constructed: Vec<Ty>,
     pub virt: Vec<VirtReq>,
@@ -895,6 +897,7 @@ impl<'a> Checker<'a> {
             noms,
             nom_log: vec![],
             lowered: (0, Span::default()),
+            written: HashMap::default(),
             constructed: vec![],
             virt: vec![],
             needs: vec![],

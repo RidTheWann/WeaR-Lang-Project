@@ -139,7 +139,7 @@ impl<'a> Checker<'a> {
     // ----------------------------------------------------------- statements
 
     /// Name and element type of the generator around a `yield`; reports places without one.
-    fn generator_here(&mut self, span: Span) -> Option<(String, Ty)> {
+    fn generator_here(&mut self, span: Span) -> Option<(Name, Ty)> {
         let elem = self.frame().ret.gen;
         let own = self.cxr().env.frames.len() == 1;
         if own && self.cxr().init.is_some() {
@@ -163,12 +163,12 @@ impl<'a> Checker<'a> {
     }
 
     /// Name of the innermost function, for messages.
-    pub fn function_name(&self) -> String {
+    pub fn function_name(&self) -> Name {
         match self.cxr().env.frames.last().and_then(|f| f.lambda) {
-            Some(l) => self.lambdas[l.ix()].name.clone(),
+            Some(l) => Name::new(&self.lambdas[l.ix()].name),
             None => match &self.insts[self.cxr().inst.ix()].kind {
-                InstKind::Fn(f) => self.d.func(*f).name().to_string(),
-                _ => String::new(),
+                InstKind::Fn(f) => *self.d.func(*f).name(),
+                _ => Name::default(),
             },
         }
     }
@@ -192,7 +192,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Sends a value out. The first one fixes the element type.
-    fn yield_value(&mut self, x: TExpr, elem: Ty, name: String, span: Span) -> TBlock {
+    fn yield_value(&mut self, x: TExpr, elem: Ty, name: Name, span: Span) -> TBlock {
         let at = x.span;
         if *self.t.kind_ref(x.ty) == TyK::Never {
             return vec![st(TS::Expr(x), span)];
@@ -219,7 +219,7 @@ impl<'a> Checker<'a> {
             }
             match self.try_coerce(x, elem) {
                 Ok(x) => x,
-                Err(x) if self.widen(x.ty, elem, &Why::Return(name.clone()), at) => return vec![],
+                Err(x) if self.widen(x.ty, elem, &Why::Return(name), at) => return vec![],
                 Err(x) => {
                     let (a, b) = (self.show(elem), self.show(x.ty));
                     let mut d = Diag::error(

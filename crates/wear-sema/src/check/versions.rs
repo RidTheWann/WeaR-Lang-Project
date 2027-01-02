@@ -128,7 +128,7 @@ impl<'a> Checker<'a> {
         for g in given {
             let p = &def.params[g.param];
             let ty = params[g.param];
-            let why = Why::Arg { func: def.name.name.to_string(), param: p.name.name.clone() };
+            let why = Why::Arg { func: def.name.name, param: p.name.name };
             let x = match (g.x, &g.value) {
                 (Some(x), _) => x,
                 (None, Some(value)) => self.av(value, Some(ty)),

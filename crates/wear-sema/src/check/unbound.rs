@@ -95,7 +95,7 @@ impl<'a> Checker<'a> {
         if let Some(at) = line {
             return self.unbound_in_line(at, name, me, args.split_off(1), want, span);
         }
-        let me = self.coerce(me, ty, &Why::Arg { func: name.name.to_string(), param: "self".into() });
+        let me = self.coerce(me, ty, &Why::Arg { func: name.name, param: "self".into() });
         let rest = args.split_off(1);
         self.itself_at = Some(span);
         Some(Self::devirtualize(self.method_call(me, &name.name, name.span, rest, want, span)))

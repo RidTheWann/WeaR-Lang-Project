@@ -24,10 +24,10 @@ pub enum Op {
 #[derive(Clone)]
 pub enum Why {
     Value,
-    Arg { func: String, param: Name },
-    Assign(String),
-    Return(String),
-    Field(String),
+    Arg { func: Name, param: Name },
+    Assign(Name),
+    Return(Name),
+    Field(Name),
     /// A new value for `xs[i]`.
     Element,
     /// An element of a literal or a comprehension.
@@ -41,13 +41,17 @@ pub enum Why {
     Step,
 }
 
+/// `-> none`
+fn is_nothing(te: &TypeExpr) -> bool {
+    matches!(&te.kind, TypeExprKind::Name { path, args } if path.len() == 1 && args.is_empty() && matches!(&*path[0].name, "none" | "void" | "None" | "kosong"))
+}
+
 impl<'a> Checker<'a> {
     // -------------------------------------------------- resolving variables
 
     /// Fixes the type of an int literal.
     fn default_lit(&mut self, v: u32) {
-        let origins = self.t.vars[v as usize].origins.clone();
-        let float = origins.iter().any(|o| match o.owner {
+        let float = self.t.vars[v as usize].origins.iter().any(|o| match o.owner {
             Owner::Program => self.global_promos.contains(&o.span),
             Owner::Inst(i) => {
                 self.ctxs.iter().rev().find(|c| c.inst.0 == i).is_some_and(|c| c.promos.lits.contains(&o.span))
@@ -125,18 +129,36 @@ impl<'a> Checker<'a> {
         self.lower_type_in(te, module, &generics)
     }
 
+    /// The same for a type that stands in the program, such as that of a parameter, which every call looks up.
+    pub fn written_type(&mut self, te: &'a TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
+        if !generics.is_empty() {
+            return self.lower_type_in(te, m, generics);
+        }
+        if let Some(t) = self.written.get(&std::ptr::from_ref(te)) {
+            return *t;
+        }
+        let noted = |s: &Self| (s.needs.len(), s.t.vars.len(), s.ctxs.get(s.cur).map_or(&s.diags, |c| &c.diags).len());
+        let before = noted(self);
+        let t = self.lower_type_in(te, m, generics);
+        // Nothing has to be said about it every time, and nothing will be found out about it.
+        if self.t.is_plain(t) && !self.t.has_error(t) && noted(self) == before {
+            self.written.insert(te, t);
+        }
+        t
+    }
+
+    /// The same for the type behind `->`.
+    pub fn written_ret(&mut self, te: &'a TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
+        if is_nothing(te) { UNIT } else { self.written_type(te, m, generics) }
+    }
+
     /// Return types may also be `none`/`void`.
     pub fn lower_ret_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
         self.lower_ret(te, m, generics, 0)
     }
 
     fn lower_ret(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)], depth: u32) -> Ty {
-        if let TypeExprKind::Name { path, args } = &te.kind {
-            if path.len() == 1 && args.is_empty() && matches!(&*path[0].name, "none" | "void" | "None" | "kosong") {
-                return UNIT;
-            }
-        }
-        self.lower_te(te, m, generics, depth)
+        if is_nothing(te) { UNIT } else { self.lower_te(te, m, generics, depth) }
     }
 
     pub fn lower_type_in(&mut self, te: &TypeExpr, m: ModId, generics: &[(Name, Ty)]) -> Ty {
@@ -603,11 +625,11 @@ impl<'a> Checker<'a> {
     }
 
     /// The parameter that gets a new value, with its place.
-    fn is_param(&mut self, why: &Why) -> Option<(String, Span)> {
+    fn is_param(&mut self, why: &Why) -> Option<(Name, Span)> {
         let Why::Assign(n) = why else { return None };
         let super::exprs::Res::Var(v) = self.resolve(n) else { return None };
         let info = &self.cxr().vars[v.ix()];
-        (info.kind == VarKind::Param).then(|| (n.clone(), info.span))
+        (info.kind == VarKind::Param).then_some((*n, info.span))
     }
 
     /// Class `a` has all methods that the abstract class or protocol `b` asks for.

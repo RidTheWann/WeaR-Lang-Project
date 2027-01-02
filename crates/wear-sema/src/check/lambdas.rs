@@ -140,7 +140,7 @@ impl<'a> Checker<'a> {
                 let ty = p.ty.as_ref().map(|t| self.lower_type(t));
                 let x = self.value(e, ty);
                 let ty = ty.unwrap_or(x.ty);
-                let x = self.coerce(x, ty, &Why::Assign(p.name.name.to_string()));
+                let x = self.coerce(x, ty, &Why::Assign(p.name.name));
                 let v = self.declare(&p.name.name, ty, p.name.span, VarKind::Block);
                 self.flow().set_var(v);
                 fixed.push(TStmt { kind: TS::Let(v, Some(x)), span });

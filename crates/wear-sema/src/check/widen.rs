@@ -382,7 +382,7 @@ impl<'a> Checker<'a> {
             match self.t.get(new) {
                 TyK::Float(_) => self.note_floats(name, from, span),
                 // With a third type every value keeps its own.
-                _ => drop(self.floats.remove(name)),
+                _ => drop(self.floats.remove(&**name)),
             }
         }
         self.joined += u32::from(matches!(why, Why::Assign(_)) && self.is_class_result(new));

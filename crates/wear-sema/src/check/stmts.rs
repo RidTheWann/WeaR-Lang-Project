@@ -13,7 +13,7 @@ use wear_syntax::ast::{Block, DeclKind, Expr, ExprKind, Handler, Ident, Stmt, St
 pub(super) enum Dest {
     Place {
         place: TExpr,
-        name: String,
+        name: Name,
         /// Field of the object that `__init__` is filling in.
         init: Option<u32>,
     },
@@ -396,7 +396,7 @@ impl<'a> Checker<'a> {
             let place = TExpr::new(TK::Global(g), self.globals[g.ix()].ty, value.span);
             let x = self.typed_value(value, place.ty, None);
             let literal = self.globals[g.ix()].literal.is_some();
-            let assign = self.store(Dest::Place { place, name: name.to_string(), init: None }, x, span);
+            let assign = self.store(Dest::Place { place, name, init: None }, x, span);
             if !literal {
                 out.extend(assign);
             }
@@ -437,7 +437,7 @@ impl<'a> Checker<'a> {
             if !scan::free_in_expr(d).iter().any(|n| matches!(self.resolve(n), Res::Var(_))) {
                 continue;
             }
-            let x = self.expr_to(d, *ty, &Why::Assign(p.name.name.to_string()));
+            let x = self.expr_to(d, *ty, &Why::Assign(p.name.name));
             let v = self.declare(&default_name(f, p), *ty, p.name.span, VarKind::Block);
             self.flow().set_var(v);
             out.push(st(TS::Let(v, Some(x)), p.name.span));
@@ -561,7 +561,7 @@ impl<'a> Checker<'a> {
     }
 
     pub(super) fn dest_name(&mut self, name: &Name, span: Span) -> Dest {
-        let own = |place: TExpr| Dest::Place { place, name: name.to_string(), init: None };
+        let own = |place: TExpr| Dest::Place { place, name: *name, init: None };
         match self.resolve(name) {
             Res::Var(v) => {
                 let info = &self.cxr().vars[v.ix()];
@@ -619,7 +619,7 @@ impl<'a> Checker<'a> {
                     );
                     return Dest::Bad;
                 };
-                self.dest_global(g, name, span)
+                self.dest_global(g, *name, span)
             }
             Res::None => {
                 self.unknown_name(name, span, false);
@@ -640,15 +640,15 @@ impl<'a> Checker<'a> {
         );
     }
 
-    fn dest_global(&mut self, g: GlobId, name: &str, span: Span) -> Dest {
+    fn dest_global(&mut self, g: GlobId, name: Name, span: Span) -> Dest {
         let decl = &self.d.globals[g.ix()];
         if decl.is_const && decl.span != span {
             let at = decl.span;
-            self.const_error(name, span, at);
+            self.const_error(&name, span, at);
             return Dest::Bad;
         }
         let place = TExpr::new(TK::Global(g), self.globals[g.ix()].ty, span);
-        Dest::Place { place, name: name.to_string(), init: None }
+        Dest::Place { place, name, init: None }
     }
 
     /// Checks the target of an assignment.
@@ -749,7 +749,7 @@ impl<'a> Checker<'a> {
         if let Some(en) = self.static_entry(obj) {
             if let Some(m) = en.module {
                 return match self.d.scopes[m.0 as usize].get(&name.name).and_then(|e| e.var) {
-                    Some(g) => self.dest_global(g, &name.name, span),
+                    Some(g) => self.dest_global(g, name.name, span),
                     None => {
                         self.no_member(m, name);
                         Dest::Bad
@@ -761,7 +761,7 @@ impl<'a> Checker<'a> {
                 while let Some(c) = at {
                     if let Some(g) = self.d.ty(c).consts.iter().find(|c| c.0 == name.name).map(|c| c.1) {
                         self.note_variable_store(c, g, &name.name, span);
-                        return self.dest_global(g, &name.name, span);
+                        return self.dest_global(g, name.name, span);
                     }
                     at = self.d.ty(c).base_decl;
                 }
@@ -790,7 +790,7 @@ impl<'a> Checker<'a> {
         if let (true, Some(class)) = (on_self, self.cxr().init.as_ref().map(|i| i.class)) {
             if let Some((i, ty)) = self.field(class, &name.name) {
                 if let Some(place) = self.init_place(i, ty, span) {
-                    return Dest::Place { place, name: name.name.to_string(), init: Some(i) };
+                    return Dest::Place { place, name: name.name, init: Some(i) };
                 }
             }
         }
@@ -890,7 +890,7 @@ impl<'a> Checker<'a> {
             if !known {
                 // This assignment tells the type.
                 let place = TExpr::new(TK::Field(o.boxed(), i), ty, span);
-                return Dest::Place { place, name: name.name.to_string(), init: None };
+                return Dest::Place { place, name: name.name, init: None };
             }
         }
         let _ = self.kind(o.ty);
@@ -901,7 +901,7 @@ impl<'a> Checker<'a> {
             let more = self.field_of(o, &Ident { name: crate::open_attrs::MORE.into(), span: name.span }, span, None);
             let &TyK::Dict(_, v) = self.t.kind_ref(more.ty) else { return Dest::Bad };
             let place = TExpr::new(TK::DictIndex(more.boxed(), str_lit(&name.name, name.span).boxed()), v, span);
-            return Dest::Place { place, name: name.name.to_string(), init: None };
+            return Dest::Place { place, name: name.name, init: None };
         }
         if missing && self.find_method(o.ty, &hook(GET, &name.name), Some(0)).is_some() {
             let shown = self.show(o.ty);
@@ -920,7 +920,7 @@ impl<'a> Checker<'a> {
         }
         let place = self.field_of(o, name, span, None);
         match &place.kind {
-            TK::Field(..) => Dest::Place { place, name: name.name.to_string(), init: None },
+            TK::Field(..) => Dest::Place { place, name: name.name, init: None },
             TK::Error => Dest::Bad,
             TK::Global(_) | TK::Int(_) | TK::Float(_) | TK::Str(_) | TK::Bool(_) => {
                 self.const_error(&name.name, span, name.span);
@@ -1498,7 +1498,7 @@ impl<'a> Checker<'a> {
         let var_kind = if kind == DeclKind::Const { VarKind::Const } else { VarKind::Block };
         if let Some(g) = global {
             if self.d.globals[g.ix()].span == target.span {
-                let d = self.dest_global(g, name, target.span);
+                let d = self.dest_global(g, *name, target.span);
                 let Some(value) = value else { return vec![] };
                 let want = self.dest_type(&d);
                 let x = self.value_for(value, want, ty);
@@ -1523,7 +1523,7 @@ impl<'a> Checker<'a> {
             let (new, have) = (self.concrete(new), self.concrete(have));
             if kind != DeclKind::Const && self.t.zonk(new) == self.t.zonk(have) {
                 let Some(x) = x else { return vec![] };
-                let d = self.dest_global(g, name, target.span);
+                let d = self.dest_global(g, *name, target.span);
                 return self.store(d, x, span);
             }
             return self.declare_with(name, target.span, declared, x, var_kind, span);
@@ -1569,7 +1569,7 @@ impl<'a> Checker<'a> {
         let hope = self.hope(&value);
         let value = if declared.is_none() { self.none_is_optional(value) } else { value };
         let ty = declared.unwrap_or(value.ty);
-        let x = self.coerce(value, ty, &Why::Assign(name.to_string()));
+        let x = self.coerce(value, ty, &Why::Assign(*name));
         let v = self.declare(name, ty, at, kind);
         self.flow().set_var(v);
         let place = TExpr::new(TK::Var(v), ty, at);
@@ -2058,7 +2058,7 @@ impl<'a> Checker<'a> {
         // `f.raw` calls itself as `f`.
         let called = name.strip_suffix(".raw");
         if (own || called.is_some()) && self.t.open_var(rt).is_some() {
-            self.cx().result = Some(called.unwrap_or(&name).into());
+            self.cx().result = Some(called.map_or(name, Name::new));
         }
         let x = self.expr(e, want);
         done(self);
@@ -2152,7 +2152,7 @@ impl<'a> Checker<'a> {
             return vec![];
         }
         // Before the first `return` the type is a guess from an earlier pass.
-        let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name.clone()) };
+        let why = if ret.inferred && ret.first.is_none() { Why::Element } else { Why::Return(name) };
         // `return "unknown"` and later `return handlers[name](text)`: nobody knows that this is a text, too.
         if ret.inferred && self.gives_any(x.ty, ret.ty, ret.first.is_none(), &why, x.span) || self.takes_any(from, ret.ty, &why, x.span) {
             return vec![];
@@ -2187,7 +2187,7 @@ impl<'a> Checker<'a> {
                         );
                     }
                     // `-> str` and a value that may be none
-                    None => match self.present(x, ret.ty, &Why::Return(name.clone())) {
+                    None => match self.present(x, ret.ty, &Why::Return(name)) {
                         Ok(x) => return vec![st(TS::Return(Some(x)), span)],
                         Err(x) => self.mismatch(x.span, x.ty, ret.ty, &Why::Return(name)),
                     },

@@ -363,7 +363,7 @@ impl<'a> Checker<'a> {
                     }
                 };
                 let ty = self.var_ty(v);
-                let value = self.coerce(value, ty, &Why::Assign(n.name.to_string()));
+                let value = self.coerce(value, ty, &Why::Assign(n.name));
                 fill.push(TStmt { kind: TS::Assign(TExpr::new(TK::Var(v), ty, n.span), value), span });
             }
             let one = if fill.is_empty() { test } else { and(test, block(fill, boolean(true, span))) };

@@ -188,7 +188,7 @@ impl<'a> Checker<'a> {
                 from = own;
                 let place = TExpr::new(TK::Global(own), self.globals[own.ix()].ty, span);
                 let value = TExpr::new(TK::Global(above), self.globals[above.ix()].ty, span);
-                let copy = self.store(Dest::Place { place, name: name.to_string(), init: None }, value, span);
+                let copy = self.store(Dest::Place { place, name: name.into(), init: None }, value, span);
                 let test = not(TExpr::new(TK::Global(set), BOOL, span));
                 self.cx().stmt_last.push(TStmt { kind: TS::If(test, copy, vec![]), span });
             }

@@ -614,11 +614,11 @@ impl<'a> Checker<'a> {
         };
         let generic = (!annotated && (!method_params.is_empty() || !env.is_empty())) || def.cls.is_some();
         // The steps of a generator, see `sends.rs`, get one thing more than the program writes.
-        let shown = self.t.show_all(&method_params[usize::from(def.name.name.contains('~') && !method_params.is_empty())..]);
+        let shown = || self.t.show_all(&method_params[usize::from(def.name.name.contains('~') && !method_params.is_empty())..]);
         // `Proxy.__getattr__ size`; the name of a type may have a space, too.
         let (generic, name) = match base_name.rsplit_once(' ').filter(|_| own_name.contains(' ') && test.is_none()) {
-            Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown)),
-            None if generic => (true, [&base_name, "(", &shown, ")"].concat()),
+            Some((f, attr)) => (true, crate::attr_hooks::show(f, attr, &shown())),
+            None if generic => (true, [&base_name, "(", &shown(), ")"].concat()),
             None => (false, base_name),
         };
         let is_struct_init = has_self && &*def.name.name == "__init__" && self_ty.is_some_and(|t| !self.is_class(t));
@@ -631,7 +631,7 @@ impl<'a> Checker<'a> {
             (self.generator_ret(def, module, &env, (trace, def.name.span, 0)), def.ret.is_none())
         } else {
             let (ret, inferred) = match &def.ret {
-                Some(te) => (self.lower_ret_in(te, module, &env), false),
+                Some(te) => (self.written_ret(te, module, &env), false),
                 None if scan::returns_none(&def.body) => {
                     let v = self.open_at((trace, def.name.span, 0));
                     (self.t.optional(v), true)
@@ -1107,7 +1107,7 @@ impl<'a> Checker<'a> {
             s.default_value(&name, e, |s| {
                 let x = s.expr(e, Some(ty));
                 s.field_keeps_default(x.ty, class, index);
-                s.coerce(x, ty, &Why::Field(name.to_string()))
+                s.coerce(x, ty, &Why::Field(name))
             })
         }))
     }
