@@ -444,6 +444,68 @@ if (existsSync(join(root, "docs/playground/wear_playground.wasm"))) {
     equal(await editor.inputValue(), "print(123)", "unknown lesson");
     equal(await page.locator("#lesson-bar").isVisible(), false, "unknown lesson uses normal editor");
   });
+  await test("playground pipes and tests", async (page) => {
+    for (const [id, word, explanation] of [
+      ["en-pipes", "|>", "calls"], ["en-tests", "test", "test blocks"],
+      ["id-pipa", "|>", "memanggil"], ["id-uji", "uji", "blok uji"],
+    ]) {
+      await page.goto(docs.url + "/playground/?lesson=" + id);
+      await page.locator("#run:enabled").waitFor();
+      equal(await page.locator("#lessons").inputValue(), id, "lesson link");
+      equal((await page.locator("#highlight .k").allTextContents()).includes(word), true, id + " highlight");
+      equal(await page.locator("#syntax-word").innerText(), word, id + " syntax help");
+      const hint = await page.locator("#explanation").innerText();
+      equal(hint.includes(word === "|>" ? "f(x, 2)" : "wear test"), true, id + " explanation");
+      equal(hint.includes(explanation), true, id + " explanation language");
+      await page.locator("#run").click();
+      await page.locator("#matches").waitFor();
+      equal(await page.locator("#output").textContent(), await page.locator("#expected-text").textContent(), id);
+    }
+  });
+  await test("playground completions", async (page) => {
+    await page.goto(docs.url + "/playground/");
+    await page.locator("#run:enabled").waitFor();
+    const editor = page.locator("#source"), suggestion = page.locator("#complete");
+    equal(await page.locator("#syntax-help").isVisible(), false, "no help for unrelated code");
+    await editor.fill('test = 1\nuji = test | 2\nobj.test("abc")\n# test "abc" |>\nprint("uji |>")');
+    equal(await page.locator("#highlight .k").count(), 0, "ordinary names, bitwise OR, comments and strings");
+    for (const text of ['# te', '"unfinished |', '"""\nuj', 'x.te', 'x ||', '#lang en\nuj']) {
+      await editor.fill(text);
+      equal(await suggestion.isVisible(), false, "no suggestion in " + text);
+    }
+    await editor.fill("9 |");
+    await editor.press("Tab");
+    equal(await editor.inputValue(), "9 |> ", "complete pipe");
+    await editor.press("ArrowLeft");
+    await page.locator("#syntax-word").waitFor();
+    equal(await page.locator("#syntax-word").textContent(), "|>", "pipe at the caret");
+    await editor.fill("tes");
+    await editor.press("Tab");
+    equal(await editor.inputValue(), 'test "name":', "complete test");
+    await page.keyboard.type("example");
+    equal(await editor.inputValue(), 'test "example":', "replace selected test name");
+    // The English keyword and all aliases for the selected dialect remain ordinary names outside declarations.
+    for (const [dialect, word] of [
+      ["id", "uji"], ["jv", "uji"], ["ms", "uji"], ["en", "test"], ["de", "prüfung"], ["de", "pruefung"],
+      ["nl", "proef"], ["es", "prueba"], ["fr", "essai"], ["pt", "teste"], ["ja", "テスト"],
+    ]) {
+      await editor.fill(`#lang ${dialect}\n${word} = 1\n${word.slice(0, -1)}`);
+      equal(await suggestion.locator("code").textContent(), word, dialect + " suggestion");
+      await editor.press("Tab");
+      equal((await page.locator("#highlight .k").allTextContents()).join(), word, dialect + " soft keyword");
+    }
+    await page.locator("#language").click();
+    await page.setViewportSize({ width: 360, height: 720 });
+    await editor.fill("uj");
+    equal(await suggestion.getAttribute("aria-label"), "Sisipkan uji dengan Tab", "translated suggestion");
+    await suggestion.click();
+    equal(await editor.inputValue(), 'uji "nama":', "tap to complete uji");
+    await editor.press("Control+z");
+    equal(await editor.inputValue(), "uj", "undo completion");
+    equal(await page.evaluate(() => document.body.scrollWidth), 360, "mobile suggestion width");
+    await editor.press("Escape");
+    equal(await suggestion.isVisible(), false, "dismiss suggestion");
+  });
   await test("playground GPU", async (page) => {
     // A GPU program needs the page's canvas even without importing web or game.
     await page.goto(docs.url + "/playground/");

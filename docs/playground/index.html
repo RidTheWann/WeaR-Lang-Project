@@ -92,6 +92,13 @@ section + section { border-left: 1px solid var(--line); }
 .k { color: var(--keyword); font-weight: 600; } .s { color: var(--string); } .n { color: var(--number); }
 .c { color: var(--comment); font-style: italic; } .b { color: var(--builtin); } .t { color: var(--type); }
 
+#syntax-help {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+#syntax-help code { color: var(--keyword); font: 600 14px var(--mono); }
+#complete kbd { margin-left: 8px; color: var(--soft); font: inherit; }
+
 #problems {
   border-top: 1px solid var(--line); background: var(--panel); max-height: 34%; overflow: auto;
   margin: 0; padding: 4px 0; list-style: none; font-size: 13px;
@@ -199,6 +206,11 @@ section + section { border-left: 1px solid var(--line); }
         <pre id="marks" aria-hidden="true"></pre>
         <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off" data-label="editor"></textarea>
       </div>
+    </div>
+    <div id="syntax-help" hidden>
+      <button type="button" id="complete" aria-keyshortcuts="Tab" aria-describedby="explanation"><code></code><kbd>Tab</kbd></button>
+      <code id="syntax-word"></code>
+      <span id="explanation" role="status"></span>
     </div>
     <ul id="problems" hidden aria-live="polite"></ul>
   </section>
@@ -346,6 +358,9 @@ const TEXT = {
     noCompiler: "The compiler could not be loaded. Serve this folder over HTTP and reload the page.",
     crash: "The compiler crashed. Please report this program:", slow: "The compiler took too long and was restarted.",
     welcome: "Press Run or Ctrl+Enter.", formatFailed: "Fix the errors first, then format.",
+    pipeHint: "x |> f(2) calls f(x, 2). Use _ to pass x elsewhere, as in x |> f(2, _).",
+    testHint: "Give a top-level test a name in quotes. The playground skips test blocks. Run wear test in a terminal.",
+    complete: (word) => `Insert ${word} with Tab`,
     switchTo: "Ganti ke Bahasa Indonesia", replaced: "Example loaded; undo with Ctrl+Z",
   },
   id: {
@@ -363,6 +378,9 @@ const TEXT = {
     noCompiler: "Kompiler tidak bisa dimuat. Sajikan folder ini lewat HTTP lalu muat ulang halaman.",
     crash: "Kompiler mengalami galat. Mohon laporkan program ini:", slow: "Kompiler terlalu lama dan dimulai ulang.",
     welcome: "Tekan Jalankan atau Ctrl+Enter.", formatFailed: "Perbaiki galatnya dulu, lalu rapikan.",
+    pipeHint: "x |> f(2) memanggil f(x, 2). Gunakan _ untuk memilih posisi x, misalnya x |> f(2, _).",
+    testHint: "Tulis uji di tingkat atas dengan nama dalam tanda petik. Playground melewati blok uji. Jalankan wear test di terminal.",
+    complete: (word) => `Sisipkan ${word} dengan Tab`,
     switchTo: "Switch to English", replaced: "Contoh dimuat; batalkan dengan Ctrl+Z",
   },
 };
@@ -385,6 +403,7 @@ function applyLanguage() {
   applyTheme();
   fillExamples();
   fillDialects();
+  showHint();
 }
 
 // ---------------------------------------------------------------- theme
@@ -445,7 +464,7 @@ const TYPES = new Set(("int float bool str list dict set i8 i16 i32 i64 u8 u16 u
   "string teks bulat desimal logika daftar kamus himpunan").split(" "));
 const BUILTINS = ("print cetak eprint input len str repr abs min max sum round floor ceil pow divmod sorted reversed range " +
   "enumerate zip map filter any all ord chr hex bin hash type args exit panic read_file write_file append_file file_exists super").split(" ");
-const TOKEN = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|((?:[rfRF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?))|((?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?))|(\.?[\p{L}_][\p{L}\p{N}_]*)/gu;
+const TOKEN = /(#[^\n]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|((?:[rfRF]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?))|((?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?))|(\.?[\p{L}_][\p{L}\p{N}_]*)|(\|>?)/gu;
 // `//` divides, unless the program writes its comments with it.
 const TOKEN_DIVIDE = new RegExp(TOKEN.source.replace("\\/\\/[^\\n]*|", ""), "gu");
 /** Coloured words: English, plus Indonesian or the dialect that a `#lang es` line selects. */
@@ -455,9 +474,13 @@ function wordsFor(text) {
   const extra = dialects.find((d) => name && [d.code, d.name.toLowerCase(), d.native.toLowerCase()].includes(name));
   const code = extra?.code ?? "id";
   if (!wordCache.has(code)) {
-    const words = { keywords: new Set(), builtins: new Set(BUILTINS) };
+    const words = { keywords: new Set(), builtins: new Set(BUILTINS), testWords: [] };
     for (const d of dialects.filter((d) => d.code === "en" || d.code === code)) {
       d.keywords.forEach((w) => words.keywords.add(w));
+      // Prefer the selected dialect for shared prefixes such as Portuguese "tes".
+      const aliases = d.testWords ?? []; // An older compiler may still be cached.
+      if (d.code === code) words.testWords.unshift(...aliases);
+      else words.testWords.push(...aliases);
       d.library.forEach((w) => words.builtins.add(w));
     }
     if (dialects.length === 0) return words;
@@ -467,18 +490,34 @@ function wordsFor(text) {
 }
 const escapeHtml = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 
+// Textarea offsets for the same tokens we colour. Strings and comments are never suggestions.
+const hints = [];
 function highlight(text) {
+  hints.length = 0;
   let html = "", at = 0;
-  const { keywords, builtins } = wordsFor(text);
+  const { keywords, builtins, testWords } = wordsFor(text);
   const add = (cls, s) => { html += cls ? `<span class="${cls}">${escapeHtml(s)}</span>` : escapeHtml(s); };
   for (const m of text.matchAll(/^[ \t]*\/\//m.test(text) ? TOKEN : TOKEN_DIVIDE)) {
     if (m.index > at) add("", text.slice(at, m.index));
     at = m.index + m[0].length;
     const word = m[4];
+    const target = word?.length >= 2 && testWords.find((w) => w.startsWith(word));
     if (m[1]) add("c", m[0]);
     else if (m[2]) add("s", m[0]);
     else if (m[3]) add("n", m[0]);
-    else if (word[0] === ".") add("", word);
+    else if (m[5]) {
+      const pipe = m[5] === "|>";
+      if (pipe || (text[at - 2] !== "|" && (!text[at] || text[at] === "\n"))) {
+        hints.push({ start: m.index, end: at, word: "|>", complete: !pipe });
+      }
+      add(pipe ? "k" : "", m[5]);
+    } else if (target) {
+      // These are ordinary identifiers unless a quoted name follows on this line.
+      const named = testWords.includes(word) && /^[ \t]*[rf]{0,2}["']/i.test(text.slice(at));
+      const prefix = (m.index === 0 || text[m.index - 1] === "\n") && (!text[at] || text[at] === "\n");
+      if (named || prefix) hints.push({ start: m.index, end: at, word: named ? word : target, complete: !named });
+      add(named ? "k" : "", word);
+    } else if (word[0] === ".") add("", word);
     else if (TYPES.has(word)) add("t", word);
     else if (builtins.has(word)) add("b", word);
     else if (keywords.has(word)) add("k", word);
@@ -528,6 +567,7 @@ function drawMarks() {
 
 function redraw() {
   $("highlight").innerHTML = highlight(source.value);
+  showHint();
   drawMarks();
   syncScroll();
 }
@@ -555,12 +595,51 @@ function setText(text) {
   source.scrollTop = scrollTop;
 }
 
+// Show the explanation at the caret, or introduce a new construct when its lesson opens.
+function hintAtCaret() {
+  const { selectionStart: start, selectionEnd: end } = source;
+  return hints.find((h) => h.complete ? start === end && end === h.end : start >= h.start && end <= h.end);
+}
+function showHint() {
+  const hint = document.activeElement === source ? hintAtCaret()
+    : lesson && source.value === lesson.code ? hints.find((h) => !h.complete) : null;
+  $("syntax-help").hidden = !hint;
+  if (!hint) return;
+  $("complete").hidden = !hint.complete;
+  $("syntax-word").hidden = hint.complete;
+  if (hint.complete) {
+    $("complete").querySelector("code").textContent = hint.word;
+    $("complete").setAttribute("aria-label", t("complete", hint.word));
+  } else $("syntax-word").textContent = hint.word;
+  const text = t(hint.word === "|>" ? "pipeHint" : "testHint");
+  if ($("explanation").textContent !== text) $("explanation").textContent = text;
+}
+function complete() {
+  const hint = hintAtCaret();
+  if (!hint?.complete || $("syntax-help").hidden) return false;
+  if (hint.word === "|>") insert("> ");
+  else {
+    const name = hint.word === "uji" ? "nama" : "name";
+    source.setSelectionRange(hint.start, hint.end);
+    insert(`${hint.word} "${name}":`);
+    const start = hint.start + hint.word.length + 2;
+    source.setSelectionRange(start, start + name.length);
+  }
+  return true;
+}
+source.addEventListener("focus", showHint);
+source.addEventListener("blur", showHint);
+source.addEventListener("selectionchange", showHint);
+$("complete").onpointerdown = (e) => e.preventDefault(); // keep the caret while tapping
+$("complete").onclick = complete;
+
 let leaveWithTab = false;
 source.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); return; }
-  if (e.key === "Escape") { leaveWithTab = true; return; }
+  if (e.key === "Escape") { $("syntax-help").hidden = true; leaveWithTab = true; return; }
   if (e.key === "Tab" && !leaveWithTab && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault();
+    if (!e.shiftKey && !e.isComposing && complete()) return;
     const { value, selectionStart: lo, selectionEnd: hi } = source;
     const start = value.lastIndexOf("\n", lo - 1) + 1;
     if (!e.shiftKey && !value.slice(lo, hi).includes("\n")) {
