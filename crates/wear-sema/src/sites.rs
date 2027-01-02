@@ -5,8 +5,9 @@
 //! one instead. `SiteRaise` remembers where an error was raised, for the report about an error that
 //! nobody caught.
 
-use crate::walk::{walk_expr, walk_stmt, Visit};
-use wear_syntax::map::HashSet;
+use crate::draft::Draft;
+use crate::walk::{walk_expr, Visit};
+use wear_ir::uses::{Use, Uses};
 use wear_ir::*;
 use wear_syntax::source::{FileId, SourceMap, Span};
 
@@ -14,16 +15,22 @@ pub fn is_std(map: &SourceMap, file: FileId) -> bool {
     map.files.get(file.0 as usize).is_some_and(|f| f.path.starts_with("<std>"))
 }
 
-pub fn sites(p: &mut Program, map: &SourceMap) {
+pub fn sites(d: &mut Draft, map: &SourceMap) {
+    let Draft { program: p, uses, .. } = d;
     let std: Vec<bool> = p.funcs.iter().map(|f| is_std(map, f.span.file)).collect();
-    let fails = failing(p, &std);
+    let fails = failing(p, uses, &std);
     let virtuals: Vec<bool> = (0..p.slots.len())
         .map(|s| p.classes.iter().any(|c| c.vtable[s].is_some_and(|f| std[f.0 as usize] && fails[f.0 as usize])))
         .collect();
     let inout: Vec<bool> = p.funcs.iter().map(|f| f.self_inout).collect();
+    let risky = |u: &Use| match u {
+        Use::Call(f) => fails[f.0 as usize],
+        Use::Virtual(s) => virtuals[s.0 as usize],
+        _ => false,
+    };
     for (i, f) in p.funcs.iter_mut().enumerate() {
-        let mut m = Marker { map, inout: &inout, std: &std, fails: &fails, virtuals: &virtuals, in_std: std[i], locals: &mut f.locals, caught: vec![] };
-        if !std[i] || raises_in(&mut f.body) {
+        if uses.raises(i) || !std[i] && (uses.blocks(i) || uses.of(i).iter().any(risky)) {
+            let mut m = Marker { map, inout: &inout, std: &std, fails: &fails, virtuals: &virtuals, in_std: std[i], locals: &mut f.locals, caught: vec![] };
             m.block(&mut f.body);
         }
     }
@@ -52,11 +59,10 @@ fn number(v: i128, span: Span) -> Expr {
 // ------------------------------------------------------------ what can fail
 
 /// Library functions that can end in a panic or raise an error.
-fn failing(p: &mut Program, std: &[bool]) -> Vec<bool> {
+fn failing(p: &mut Program, uses: &Uses, std: &[bool]) -> Vec<bool> {
     struct Scan<'a> {
         types: &'a TypeTable,
         fails: bool,
-        calls: HashSet<u32>,
     }
     impl Visit for Scan<'_> {
         fn expr(&mut self, e: &mut Expr) {
@@ -89,26 +95,19 @@ fn failing(p: &mut Program, std: &[bool]) -> Vec<bool> {
                 },
                 _ => false,
             };
-            if let ExprKind::Call(f, _) = &e.kind {
-                self.calls.insert(f.0);
-            }
             walk_expr(self, e);
         }
     }
-    let mut fails = vec![];
-    let mut calls = vec![];
-    for (i, f) in p.funcs.iter_mut().enumerate() {
-        let mut s = Scan { types: &p.types, fails: f.raises, calls: HashSet::default() };
-        if std[i] {
-            s.block(&mut f.body);
-        }
-        fails.push(s.fails && std[i]);
-        calls.push(s.calls);
+    let mut fails = vec![false; p.funcs.len()];
+    for (i, f) in p.funcs.iter_mut().enumerate().filter(|(i, _)| std[*i]) {
+        let mut s = Scan { types: &p.types, fails: f.raises };
+        s.block(&mut f.body);
+        fails[i] = s.fails;
     }
     loop {
         let mut changed = false;
-        for i in 0..fails.len() {
-            if !fails[i] && calls[i].iter().any(|&c| fails[c as usize]) {
+        for i in (0..fails.len()).filter(|i| std[*i]) {
+            if !fails[i] && uses.of(i).iter().any(|u| matches!(u, Use::Call(f) if fails[f.0 as usize])) {
                 fails[i] = true;
                 changed = true;
             }
@@ -120,19 +119,6 @@ fn failing(p: &mut Program, std: &[bool]) -> Vec<bool> {
 }
 
 // ------------------------------------------------------------------- marking
-
-fn raises_in(b: &mut Block) -> bool {
-    struct Raises(bool);
-    impl Visit for Raises {
-        fn stmt(&mut self, s: &mut Stmt) {
-            self.0 |= matches!(s.kind, StmtKind::Raise(_));
-            walk_stmt(self, s);
-        }
-    }
-    let mut r = Raises(false);
-    r.block(b);
-    r.0
-}
 
 struct Marker<'a> {
     map: &'a SourceMap,
@@ -220,8 +206,12 @@ impl Marker<'_> {
     }
 
     fn block(&mut self, b: &mut Block) {
-        let mut out = Vec::with_capacity(b.len());
-        for mut s in std::mem::take(b) {
+        // What goes in front of which statement.
+        let mut marks: Vec<(usize, Stmt)> = vec![];
+        for i in 0..b.len() {
+            // `hoist` knows the position.
+            let hoisted = i > 0 && matches!(&b[i - 1].kind, StmtKind::Expr(Expr { kind: ExprKind::Builtin(Builtin::SiteRaise, _), .. }));
+            let s = &mut b[i];
             let span = s.span;
             let mark = match &mut s.kind {
                 StmtKind::Let(_, Some(x)) | StmtKind::Expr(x) | StmtKind::Return(Some(x)) => self.header(&mut [x]),
@@ -264,18 +254,16 @@ impl Marker<'_> {
                     self.block(b);
                     None
                 }
-                // `hoist` knows the position.
-                StmtKind::Raise(_) if matches!(out.last(), Some(Stmt { kind: StmtKind::Expr(Expr { kind: ExprKind::Builtin(Builtin::SiteRaise, _), .. }), .. })) => None,
+                StmtKind::Raise(_) if hoisted => None,
                 StmtKind::Raise(x) => {
                     let mark = self.header(&mut [x]);
-                    let x = std::mem::replace(x, number(0, span));
-                    out.extend(mark);
-                    self.raise(x, span, &mut out);
-                    continue;
+                    marks.extend(mark.map(|m| (i, m)));
+                    self.raise(x, span, &mut |s| marks.push((i, s)));
+                    None
                 }
                 StmtKind::Let(_, None) | StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => None,
             };
-            out.extend(mark);
+            marks.extend(mark.map(|m| (i, m)));
             // A block in an expression has a value, which a call without a result does not have.
             if let StmtKind::Expr(Expr { kind: ExprKind::Block(ss, v), ty: TypeTable::UNIT, .. }) = &mut s.kind {
                 let mut ss = std::mem::take(ss);
@@ -283,33 +271,43 @@ impl Marker<'_> {
                 ss.push(Stmt { kind: StmtKind::Expr(v), span });
                 s.kind = StmtKind::Block(ss);
             }
+        }
+        if marks.is_empty() {
+            return;
+        }
+        let mut out = Vec::with_capacity(b.len() + marks.len());
+        let mut marks = marks.into_iter().peekable();
+        for (i, s) in std::mem::take(b).into_iter().enumerate() {
+            while let Some((_, m)) = marks.next_if(|m| m.0 == i) {
+                out.push(m);
+            }
             out.push(s);
         }
         *b = out;
     }
 
-    fn raise(&mut self, x: Expr, span: Span, out: &mut Block) {
+    /// Puts what remembers the position of a `raise` in front of it. Afterwards `x` is the variable with the error.
+    fn raise(&mut self, x: &mut Expr, span: Span, before: &mut dyn FnMut(Stmt)) {
         let at = if self.in_std { 0 } else { position(self.map, span) };
         // Raising a caught error again: where it came from says more.
         let again = matches!(x.kind, ExprKind::Local(l) if self.caught.contains(&l));
         let kept = self.in_std && matches!(&x.kind, ExprKind::Unwrap { expr, .. } if matches!(expr.kind, ExprKind::Local(_)));
         let at = number(if again { -at } else if kept { KEEP } else { at }, span);
-        let ty = x.ty;
         if again && self.in_std {
-            out.push(Stmt { kind: StmtKind::Raise(x), span });
             return;
         }
+        let ty = x.ty;
         let error = match x.kind {
             ExprKind::Local(l) => l,
             _ => {
                 let l = self.new_local("raised", ty);
-                out.push(Stmt { kind: StmtKind::Let(l, Some(x)), span });
+                let value = std::mem::replace(x, number(0, span));
+                before(Stmt { kind: StmtKind::Let(l, Some(value)), span });
                 l
             }
         };
-        let error = Expr { kind: ExprKind::Local(error), ty, span };
-        out.push(unit(ExprKind::Builtin(Builtin::SiteRaise, vec![error.clone(), at]), span));
-        out.push(Stmt { kind: StmtKind::Raise(error), span });
+        *x = Expr { kind: ExprKind::Local(error), ty, span };
+        before(unit(ExprKind::Builtin(Builtin::SiteRaise, vec![x.clone(), at]), span));
     }
 
     fn new_local(&mut self, name: &str, ty: TypeId) -> LocalId {

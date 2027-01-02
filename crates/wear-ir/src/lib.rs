@@ -8,6 +8,7 @@ pub mod dump;
 pub mod errors;
 pub mod hir;
 pub mod types;
+pub mod uses;
 pub mod verify;
 pub mod walk;
 

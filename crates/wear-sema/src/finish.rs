@@ -2,15 +2,17 @@
 //! everything unreachable, and the facts about errors and variables the backends rely on.
 
 use crate::check::{Checker, InstKind, Op};
+use crate::draft::{Draft, Live};
 use crate::lower::{bi, concat, ex, st, text, Lower, Syn};
 use crate::ty::*;
 use crate::walk::{walk_expr, walk_stmt, Visit};
 use std::collections::BTreeMap;
-use wear_syntax::map::{HashMap, HashSet};
-use wear_ir::errors::{function_values, Errors};
+use wear_ir::errors::Errors;
+use wear_ir::uses::{Use, Uses};
 use wear_ir::verify::is_subclass;
 use wear_ir::walk::{each_expr, each_stmt, Node};
 use wear_ir::*;
+use wear_syntax::map::{HashMap, HashSet};
 use wear_syntax::diag::Diag;
 use wear_syntax::name::push_number;
 use wear_syntax::source::Span;
@@ -34,7 +36,7 @@ fn literal(e: &wear_syntax::ast::Expr) -> Option<ExprKind> {
 }
 
 /// Turns a checked program into IR.
-pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<Diag>> {
+pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Draft, Vec<Diag>> {
     let modules = c.module_insts.clone();
     let (uncaught, at_end) = (c.uncaught, c.at_end);
     let mut exports = vec![];
@@ -183,9 +185,10 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
         coroutines: std::mem::take(&mut l.coroutines),
     };
     crate::generators::expand(&mut p, made, &mut defaults, l.c.target == crate::Target::Js);
-    direct_calls(&mut p, &defaults);
-    exit_handlers(&mut p);
-    raising(&mut p);
+    let mut uses = Uses::new(&p);
+    direct_calls(&mut p, &mut uses, &defaults);
+    exit_handlers(&mut p, &mut uses);
+    raising(&mut p, &uses);
     if p.funcs[main.0 as usize].raises {
         // Nothing may escape: the prelude prints what is left over and ends the program.
         if let Some(handler) = uncaught {
@@ -196,33 +199,36 @@ pub fn finish(c: &mut Checker, std_modules: Vec<String>) -> Result<Program, Vec<
             let body = std::mem::take(&mut f.body);
             let catches = vec![Catch { class: error_class, var: Some(LocalId(0)), body: vec![report] }];
             f.body = vec![st(StmtKind::Try { body, catches, finally: None }, Span::default())];
+            uses.update(&p, main.0 as usize);
         }
     }
     p.uncaught = uncaught.filter(|_| host_sees_errors(&p));
-    prune(&mut p);
-    if unused_globals(&mut p) {
+    let mut live = Live::trim(&mut p, &mut uses);
+    if unused_globals(&mut p, &mut uses) {
         let empty: Vec<bool> = p.funcs.iter().map(|f| f.body.is_empty()).collect();
         let calls_nothing = |s: &Stmt| matches!(&s.kind, StmtKind::Expr(Expr { kind: ExprKind::Call(f, _), .. }) if empty[f.0 as usize]);
-        let start = &mut p.funcs[p.main.0 as usize].body;
+        let start = &mut p.funcs[main.0 as usize].body;
         match &mut start[..] {
             [Stmt { kind: StmtKind::Try { body, .. }, .. }] => body.retain(|s| !calls_nothing(s)),
             _ => start.retain(|s| !calls_nothing(s)),
         }
-        prune(&mut p);
+        uses.update(&p, main.0 as usize);
+        live = Live::trim(&mut p, &mut uses);
     }
-    local_globals(&mut p);
-    for g in &mut p.globals {
-        g.needs_check = !matches!(
-            p.types.get(g.ty),
-            Type::Int(_) | Type::Float(_) | Type::Bool | Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Optional(_)
-        );
+    local_globals(&mut p, &mut uses, &mut live);
+    for (i, g) in p.globals.iter_mut().enumerate() {
+        g.needs_check = live.globals[i]
+            && !matches!(
+                p.types.get(g.ty),
+                Type::Int(_) | Type::Float(_) | Type::Bool | Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Optional(_)
+            );
     }
-    checked_globals(&mut p);
-    raising(&mut p);
-    mutations(&mut p);
-    symbols(&mut p);
-    let problems = quiet_functions(&p);
-    if problems.is_empty() { Ok(p) } else { Err(problems) }
+    checked_globals(&mut p, &uses);
+    raising(&mut p, &uses);
+    mutations(&mut p, &uses);
+    symbols(&mut p, &live);
+    let problems = quiet_functions(&p, &uses);
+    if problems.is_empty() { Ok(Draft { program: p, uses, live }) } else { Err(problems) }
 }
 
 /// Errors can leave functions that the program gives to the host: callbacks and exports.
@@ -298,7 +304,7 @@ fn text_call(l: &mut Lower, i: crate::tir::InstId, x: Expr, span: Span) -> Expr 
 // --------------------------------------------------------------- virtual calls
 
 /// Calls that can reach only one method become direct calls.
-fn direct_calls(p: &mut Program, defaults: &[FuncId]) {
+fn direct_calls(p: &mut Program, uses: &mut Uses, defaults: &[FuncId]) {
     struct Direct<'a> {
         p: &'a Program,
         defaults: &'a [FuncId],
@@ -340,11 +346,13 @@ fn direct_calls(p: &mut Program, defaults: &[FuncId]) {
             }
         }
     }
-    let mut bodies: Vec<Block> = p.funcs.iter_mut().map(|f| std::mem::take(&mut f.body)).collect();
-    let mut v = Direct { p, defaults };
-    bodies.iter_mut().for_each(|b| v.block(b));
-    for (f, b) in p.funcs.iter_mut().zip(bodies) {
-        f.body = b;
+    for f in 0..p.funcs.len() {
+        if uses.of(f).iter().any(|u| matches!(u, Use::Virtual(_))) {
+            let mut body = std::mem::take(&mut p.funcs[f].body);
+            Direct { p, defaults }.block(&mut body);
+            p.funcs[f].body = body;
+            uses.update(p, f);
+        }
     }
 }
 
@@ -365,8 +373,8 @@ fn module_starts(p: &Program) -> Vec<FuncId> {
 }
 
 /// Finds the functions that may end with an error.
-fn raising(p: &mut Program) {
-    let e = Errors::new(p);
+fn raising(p: &mut Program, uses: &Uses) {
+    let e = Errors::new(p, uses);
     let (funcs, slots, closures) = (e.funcs, e.slots, e.closures);
     p.funcs.iter_mut().zip(funcs).for_each(|(f, s)| f.raises = s != 0);
     p.slots.iter_mut().zip(slots).for_each(|(x, s)| x.raises = s != 0);
@@ -375,29 +383,31 @@ fn raising(p: &mut Program) {
 
 /// The checker puts `except SystemExit: raise` before every `except Exception`, and the same for
 /// `KeyboardInterrupt`. Removes it where no such error can leave the body of the `try`.
-fn exit_handlers(p: &mut Program) {
-    crate::scan::EXITS.iter().for_each(|name| exit_handler(p, name));
+fn exit_handlers(p: &mut Program, uses: &mut Uses) {
+    crate::scan::EXITS.iter().for_each(|name| exit_handler(p, uses, name));
 }
 
-fn exit_handler(p: &mut Program, name: &str) {
+fn exit_handler(p: &mut Program, uses: &mut Uses, name: &str) {
     let Some(exit) = p.classes.iter().position(|c| c.name == name) else { return };
     let exit = ClassId(exit as u32);
     let again = |c: &Catch| matches!(&c.body[..], [Stmt { kind: StmtKind::Raise(e), .. }] if matches!(e.kind, ExprKind::Local(v) if Some(v) == c.var));
-    let mut found: Vec<(&Stmt, &Block, usize)> = vec![];
-    for f in &p.funcs {
+    let mut found: Vec<(usize, &Stmt, &Block, usize)> = vec![];
+    for (i, f) in p.funcs.iter().enumerate().filter(|(i, _)| uses.tries(*i)) {
         each_stmt(Node::Block(&f.body), &mut |s| {
             if let StmtKind::Try { body, catches, .. } = &s.kind {
                 let at = catches.iter().position(|c| c.class == exit && again(c)).filter(|_| catches.len() > 1);
-                found.extend(at.map(|at| (s, body, at)));
+                found.extend(at.map(|at| (i, s, body, at)));
             }
         });
     }
     if found.is_empty() {
         return;
     }
-    let e = Errors::new(p);
-    found.retain(|(_, body, _)| e.block(body) & e.raised(exit) == 0);
-    let useless: HashMap<*const Stmt, usize> = found.into_iter().map(|(s, _, at)| (s as *const Stmt, at)).collect();
+    let e = Errors::new(p, uses);
+    found.retain(|(_, _, body, _)| e.block(body) & e.raised(exit) == 0);
+    let mut funcs: Vec<usize> = found.iter().map(|f| f.0).collect();
+    funcs.dedup();
+    let useless: HashMap<*const Stmt, usize> = found.into_iter().map(|(_, s, _, at)| (s as *const Stmt, at)).collect();
     struct Drop(HashMap<*const Stmt, usize>);
     impl Visit for Drop {
         fn stmt(&mut self, s: &mut Stmt) {
@@ -409,16 +419,19 @@ fn exit_handler(p: &mut Program, name: &str) {
         }
     }
     let mut d = Drop(useless);
-    p.funcs.iter_mut().for_each(|f| d.block(&mut f.body));
+    for f in funcs {
+        d.block(&mut p.funcs[f].body);
+        uses.update(p, f);
+    }
 }
 
 /// The runtime calls these where nobody could catch an error.
-fn quiet_functions(p: &Program) -> Vec<Diag> {
+fn quiet_functions(p: &Program, uses: &Uses) -> Vec<Diag> {
     let mut out: Vec<Diag> = vec![];
     if p.key_ops.is_empty() && p.classes.iter().all(|c| c.del.is_none()) {
         return out;
     }
-    let errors = Errors::new(p);
+    let errors = Errors::new(p, uses);
     let mut report = |f: FuncId, name: &str, en: &str, id: &str| {
         let (left, f) = (errors.funcs[f.0 as usize], &p.funcs[f.0 as usize]);
         if left != 0 {
@@ -443,204 +456,34 @@ fn quiet_functions(p: &Program) -> Vec<Diag> {
     out
 }
 
-// --------------------------------------------------------------- reachability
-
-struct Reach<'a> {
-    p: &'a Program,
-    funcs: Vec<bool>,
-    slots: Vec<bool>,
-    externs: Vec<bool>,
-    globals: Vec<bool>,
-    made: Vec<bool>,
-    todo: Vec<FuncId>,
-}
-
-impl Reach<'_> {
-    fn func(&mut self, f: FuncId) {
-        if !std::mem::replace(&mut self.funcs[f.0 as usize], true) {
-            self.todo.push(f);
-        }
-    }
-    fn slot(&mut self, s: SlotId) {
-        if std::mem::replace(&mut self.slots[s.0 as usize], true) {
-            return;
-        }
-        for (i, c) in self.p.classes.iter().enumerate() {
-            if let (true, Some(f)) = (self.made[i], c.vtable[s.0 as usize]) {
-                self.func(f);
-            }
-        }
-    }
-    fn class(&mut self, c: ClassId) {
-        if std::mem::replace(&mut self.made[c.0 as usize], true) {
-            return;
-        }
-        let class = &self.p.classes[c.0 as usize];
-        class.del.into_iter().for_each(|f| self.func(f));
-        for (s, f) in class.vtable.iter().enumerate() {
-            if let (true, Some(f)) = (self.slots[s], f) {
-                self.func(*f);
-            }
-        }
-    }
-}
-
-impl Visit for Reach<'_> {
-    fn expr(&mut self, e: &mut Expr) {
-        walk_expr(self, e);
-        match &e.kind {
-            ExprKind::Call(f, _) | ExprKind::FuncRef(f) | ExprKind::Closure { func: f, .. } => self.func(*f),
-            ExprKind::CallVirtual(s, _) => self.slot(*s),
-            ExprKind::CallExtern(x, _) => self.externs[x.0 as usize] = true,
-            ExprKind::Global(g) => self.globals[g.0 as usize] = true,
-            ExprKind::New(c) => self.class(*c),
-            _ => {}
-        }
-    }
-}
-
-struct Renumber {
-    funcs: Vec<u32>,
-    slots: Vec<u32>,
-    externs: Vec<u32>,
-    globals: Vec<u32>,
-}
-
-impl Visit for Renumber {
-    fn expr(&mut self, e: &mut Expr) {
-        walk_expr(self, e);
-        match &mut e.kind {
-            ExprKind::Call(f, _) | ExprKind::FuncRef(f) | ExprKind::Closure { func: f, .. } => f.0 = self.funcs[f.0 as usize],
-            ExprKind::CallVirtual(s, _) => s.0 = self.slots[s.0 as usize],
-            ExprKind::CallExtern(x, _) => x.0 = self.externs[x.0 as usize],
-            ExprKind::Global(g) => g.0 = self.globals[g.0 as usize],
-            _ => {}
-        }
-    }
-}
-
-fn numbers(keep: &[bool]) -> Vec<u32> {
-    let mut n = 0;
-    keep.iter()
-        .map(|k| {
-            n += u32::from(*k);
-            n.wrapping_sub(1)
-        })
-        .collect()
-}
-
-fn filter<T>(v: &mut Vec<T>, keep: &[bool]) {
-    let mut it = keep.iter();
-    v.retain(|_| it.next().copied().unwrap_or(false));
-}
-
-/// Removes what the program never uses.
-pub fn prune(p: &mut Program) {
-    let mut bodies: Vec<Block> = p.funcs.iter_mut().map(|f| std::mem::take(&mut f.body)).collect();
-    let mut r = Reach {
-        p,
-        funcs: vec![false; p.funcs.len()],
-        slots: vec![false; p.slots.len()],
-        externs: vec![false; p.externs.len()],
-        globals: vec![false; p.globals.len()],
-        made: vec![false; p.classes.len()],
-        todo: vec![],
-    };
-    r.func(p.main);
-    p.uncaught.into_iter().for_each(|f| r.func(f));
-    for (i, f) in p.funcs.iter().enumerate() {
-        if f.export.is_some() {
-            r.func(FuncId(i as u32));
-        }
-    }
-    for k in p.key_ops.values() {
-        r.func(k.hash);
-        r.func(k.eq);
-    }
-    while let Some(f) = r.todo.pop() {
-        r.block(&mut bodies[f.0 as usize]);
-    }
-    let Reach { funcs, slots, externs, globals, made, .. } = r;
-    let mut n = Renumber { funcs: numbers(&funcs), slots: numbers(&slots), externs: numbers(&externs), globals: numbers(&globals) };
-    for (f, mut b) in p.funcs.iter_mut().zip(bodies) {
-        n.block(&mut b);
-        f.body = b;
-    }
-    filter(&mut p.funcs, &funcs);
-    filter(&mut p.slots, &slots);
-    filter(&mut p.externs, &externs);
-    filter(&mut p.globals, &globals);
-    p.main.0 = n.funcs[p.main.0 as usize];
-    p.uncaught = p.uncaught.map(|f| FuncId(n.funcs[f.0 as usize]));
-    for k in p.key_ops.values_mut() {
-        k.hash.0 = n.funcs[k.hash.0 as usize];
-        k.eq.0 = n.funcs[k.eq.0 as usize];
-    }
-    for (c, made) in p.classes.iter_mut().zip(made) {
-        filter(&mut c.vtable, &slots);
-        for f in c.vtable.iter_mut().chain([&mut c.del]) {
-            *f = f.filter(|_| made).map(|f| FuncId(n.funcs[f.0 as usize]));
-        }
-    }
-}
-
 // -------------------------------------------------------------------- globals
-
-/// Global variables a block uses.
-struct Globals(HashSet<GlobalId>);
-
-impl Visit for Globals {
-    fn expr(&mut self, e: &mut Expr) {
-        if let ExprKind::Global(g) = e.kind {
-            self.0.insert(g);
-        }
-        walk_expr(self, e);
-    }
-}
-
-struct Rename<'a>(&'a HashMap<GlobalId, LocalId>, &'a [u32]);
-
-impl Visit for Rename<'_> {
-    fn expr(&mut self, e: &mut Expr) {
-        if let ExprKind::Global(g) = &mut e.kind {
-            match self.0.get(g) {
-                Some(l) => e.kind = ExprKind::Local(*l),
-                None => g.0 = self.1[g.0 as usize],
-            }
-        }
-        walk_expr(self, e);
-    }
-}
 
 /// Removes top-level variables that are filled in but never read, such as the tables of library
 /// modules. True when something was removed.
-fn unused_globals(p: &mut Program) -> bool {
-    struct Count(Vec<u32>);
-    impl Visit for Count {
-        fn expr(&mut self, e: &mut Expr) {
-            if let ExprKind::Global(g) = e.kind {
-                self.0[g.0 as usize] += 1;
-            }
-            walk_expr(self, e);
-        }
-    }
+fn unused_globals(p: &mut Program, uses: &mut Uses) -> bool {
     let mut any = false;
     loop {
-        let mut n = Count(vec![0; p.globals.len()]);
-        p.funcs.iter_mut().for_each(|f| n.block(&mut f.body));
+        let mut count = vec![0u32; p.globals.len()];
+        uses.all().for_each(|u| if let Use::Global(g) = u { count[g.0 as usize] += 1 });
         let types = &p.types;
-        let mut changed = false;
-        for f in &mut p.funcs {
+        let mut changed = vec![];
+        for (i, f) in p.funcs.iter_mut().enumerate() {
+            if !uses.of(i).iter().any(|u| matches!(u, Use::Global(_))) {
+                continue;
+            }
+            let before = f.body.len();
             f.body.retain(|s| {
                 let StmtKind::Assign(Expr { kind: ExprKind::Global(g), .. }, v) = &s.kind else { return true };
-                let keep = n.0[g.0 as usize] > 1 || !is_harmless(types, v);
-                changed |= !keep;
-                keep
+                count[g.0 as usize] > 1 || !is_harmless(types, v)
             });
+            if f.body.len() < before {
+                changed.push(i);
+            }
         }
-        if !changed {
+        if changed.is_empty() {
             return any;
         }
+        changed.into_iter().for_each(|f| uses.update(p, f));
         any = true;
     }
 }
@@ -668,70 +511,79 @@ fn is_harmless(t: &TypeTable, e: &Expr) -> bool {
 }
 
 /// Top-level variables that no function uses are ordinary locals of the top-level code.
-fn local_globals(p: &mut Program) {
+fn local_globals(p: &mut Program, uses: &mut Uses, live: &mut Live) {
     let mut users: Vec<Vec<usize>> = vec![vec![]; p.globals.len()];
-    for (i, f) in p.funcs.iter_mut().enumerate() {
-        let mut g = Globals(HashSet::default());
-        g.block(&mut f.body);
-        g.0.iter().for_each(|g| users[g.0 as usize].push(i));
+    let mut called = vec![0u32; p.funcs.len()];
+    for f in 0..p.funcs.len() {
+        for u in uses.of(f) {
+            match u {
+                Use::Global(g) if users[g.0 as usize].last() != Some(&f) => users[g.0 as usize].push(f),
+                Use::Call(g) => called[g.0 as usize] += 1,
+                _ => {}
+            }
+        }
     }
     // Functions `main` calls without arguments: the top-level code of the modules.
     let once: HashSet<usize> = module_starts(p).into_iter().map(|f| f.0 as usize).collect();
-    let mut called: HashMap<FuncId, u32> = HashMap::default();
-    struct Count<'a>(&'a mut HashMap<FuncId, u32>);
-    impl Visit for Count<'_> {
-        fn expr(&mut self, e: &mut Expr) {
-            if let ExprKind::Call(f, _) = &e.kind {
-                *self.0.entry(*f).or_default() += 1;
-            }
-            walk_expr(self, e);
+    let mut moved: BTreeMap<usize, HashMap<GlobalId, LocalId>> = BTreeMap::new();
+    for (g, users) in users.iter().enumerate() {
+        let [f] = users[..] else { continue };
+        if once.contains(&f) && called[f] == 1 && !p.funcs[f].is_closure {
+            live.globals[g] = false;
+            let (f, g, info) = (f, GlobalId(g as u32), &p.globals[g]);
+            let locals = &mut p.funcs[f].locals;
+            moved.entry(f).or_default().insert(g, LocalId(locals.len() as u32));
+            locals.push(Local { name: info.name.clone(), ty: info.ty, boxed: false, mutated: false, hidden: false });
         }
     }
-    p.funcs.iter_mut().for_each(|f| Count(&mut called).block(&mut f.body));
+    for (f, locals) in moved {
+        let body = std::mem::take(&mut p.funcs[f].body);
+        let mut moving = Moving { locals, declared: HashSet::default(), first: vec![] };
+        let mut out = Vec::with_capacity(body.len() + moving.locals.len());
+        for mut s in body {
+            let target = if let StmtKind::Assign(Expr { kind: ExprKind::Global(g), .. }, _) = s.kind { Some(g) } else { None };
+            moving.stmt(&mut s);
+            // Every variable is declared in front of the first statement that has it, or by this statement.
+            moving.first.sort_by_key(|(g, ..)| *g);
+            for (g, l, times) in moving.first.drain(..) {
+                if target == Some(g) && times == 1 {
+                    let StmtKind::Assign(_, v) = &mut s.kind else { continue };
+                    s.kind = StmtKind::Let(l, Some(std::mem::replace(v, text("", s.span))));
+                } else {
+                    let zero = natural(&p.types, p.globals[g.0 as usize].ty, s.span);
+                    out.push(st(StmtKind::Let(l, zero), s.span));
+                }
+            }
+            out.push(s);
+        }
+        p.funcs[f].body = out;
+        uses.update(p, f);
+    }
+}
 
-    let keep: Vec<bool> = users
-        .iter()
-        .map(|u| !matches!(u[..], [f] if once.contains(&f) && called.get(&FuncId(f as u32)) == Some(&1) && !p.funcs[f].is_closure))
-        .collect();
-    let new = numbers(&keep);
-    for i in 0..p.funcs.len() {
-        let mine: Vec<usize> = (0..keep.len()).filter(|g| !keep[*g] && users[*g] == [i]).collect();
-        let mut map: HashMap<GlobalId, LocalId> = HashMap::default();
-        let mut body = std::mem::take(&mut p.funcs[i].body);
-        for g in mine {
-            let id = GlobalId(g as u32);
-            let info = &p.globals[g];
-            let f = &mut p.funcs[i];
-            let l = LocalId(f.locals.len() as u32);
-            f.locals.push(Local { name: info.name.clone(), ty: info.ty, boxed: false, mutated: false, hidden: false });
-            map.insert(id, l);
-            let uses = |s: &mut Stmt| {
-                let mut u = Globals(HashSet::default());
-                u.stmt(s);
-                u.0.contains(&id)
-            };
-            let Some(at) = body.iter_mut().position(uses) else { continue };
-            let span = body[at].span;
-            let mut first = None;
-            if let StmtKind::Assign(Expr { kind: ExprKind::Global(h), .. }, v) = &mut body[at].kind {
-                let mut u = Globals(HashSet::default());
-                u.expr(v);
-                if *h == id && !u.0.contains(&id) {
-                    first = Some(std::mem::replace(v, text("", span)));
+/// Puts locals in the place of globals.
+struct Moving {
+    locals: HashMap<GlobalId, LocalId>,
+    declared: HashSet<GlobalId>,
+    /// The variables that the statement has and none before it, and how often it has them.
+    first: Vec<(GlobalId, LocalId, u32)>,
+}
+
+impl Visit for Moving {
+    fn expr(&mut self, e: &mut Expr) {
+        if let ExprKind::Global(g) = e.kind {
+            if let Some(l) = self.locals.get(&g) {
+                e.kind = ExprKind::Local(*l);
+                if self.declared.insert(g) {
+                    self.first.push((g, *l, 1));
+                } else if let Some(f) = self.first.iter_mut().find(|f| f.0 == g) {
+                    f.2 += 1;
                 }
             }
-            match first {
-                Some(v) => body[at].kind = StmtKind::Let(l, Some(v)),
-                None => {
-                    let zero = natural(&p.types, info.ty, span);
-                    body.insert(at, st(StmtKind::Let(l, zero), span));
-                }
-            }
+            return;
         }
-        Rename(&map, &new).block(&mut body);
-        p.funcs[i].body = body;
+        walk_expr(self, e);
     }
-    filter(&mut p.globals, &keep);
 }
 
 /// Value a variable has before its first assignment, for cheap types.
@@ -748,86 +600,53 @@ pub fn natural(t: &TypeTable, ty: TypeId, span: Span) -> Option<Expr> {
 }
 
 /// Drops the check of globals that are assigned before anything that could read them runs.
-fn checked_globals(p: &mut Program) {
+fn checked_globals(p: &mut Program, uses: &Uses) {
     if !p.globals.iter().any(|g| g.needs_check) {
         return;
     }
-    struct Refs {
-        funcs: HashSet<FuncId>,
-        slots: HashSet<SlotId>,
-        closures: bool,
-        /// Objects may be released, which runs `__del__`.
-        globals: HashSet<GlobalId>,
-    }
-    impl Visit for Refs {
-        fn expr(&mut self, e: &mut Expr) {
-            walk_expr(self, e);
-            match &e.kind {
-                ExprKind::Call(f, _) => {
-                    self.funcs.insert(*f);
-                }
-                ExprKind::CallVirtual(s, _) => {
-                    self.slots.insert(*s);
-                }
-                ExprKind::CallClosure(..) | ExprKind::CallExtern(..) => self.closures = true,
-                ExprKind::Global(g) => {
-                    self.globals.insert(*g);
-                }
-                _ => {}
-            }
-        }
-    }
-    let collect = |b: &mut dyn FnMut(&mut Refs)| {
-        let mut r = Refs { funcs: HashSet::default(), slots: HashSet::default(), closures: false, globals: HashSet::default() };
-        b(&mut r);
-        r
-    };
-    let mut refs = vec![];
-    let mut values = function_values(p);
-    for f in &mut p.funcs {
-        refs.push(collect(&mut |r| r.block(&mut f.body)));
-    }
+    let values = uses.all().filter_map(|u| if let Use::Value(f) = u { Some(f) } else { None });
+    let mut values: HashSet<FuncId> = values.collect();
     values.extend(p.funcs.iter().enumerate().filter(|(_, f)| f.export.is_some()).map(|(i, _)| FuncId(i as u32)));
-    // Functions the runtime may call at any time.
+    // Functions the runtime may call at any time. Objects may be released, which runs `__del__`.
     let hidden: Vec<FuncId> = p.classes.iter().filter_map(|c| c.del).chain(p.key_ops.values().flat_map(|k| [k.hash, k.eq])).collect();
     let mut reached: HashSet<FuncId> = HashSet::default();
     let mut early: HashSet<GlobalId> = HashSet::default();
     let mut safe: HashSet<GlobalId> = HashSet::default();
-    let mut reach = |start: Refs, early: &mut HashSet<GlobalId>| {
-        let mut todo: Vec<FuncId> = vec![];
-        let add = |r: &Refs, todo: &mut Vec<FuncId>, early: &mut HashSet<GlobalId>| {
-            early.extend(&r.globals);
-            todo.extend(&r.funcs);
-            if r.closures {
+    let mut reach = |start: &[Use], safe: &HashSet<GlobalId>, early: &mut HashSet<GlobalId>| {
+        let mut todo: Vec<FuncId> = hidden.clone();
+        let add = |found: &[Use], todo: &mut Vec<FuncId>| {
+            for u in found {
+                match u {
+                    Use::Call(f) => todo.push(*f),
+                    Use::Virtual(s) => todo.extend(p.classes.iter().filter_map(|c| c.vtable[s.0 as usize])),
+                    _ => {}
+                }
+            }
+            if found.iter().any(|u| matches!(u, Use::Closure | Use::Extern(_))) {
                 todo.extend(&values);
             }
-            for s in &r.slots {
-                todo.extend(p.classes.iter().filter_map(|c| c.vtable[s.0 as usize]));
-            }
         };
-        todo.extend(&hidden);
-        add(&start, &mut todo, early);
+        let globals = |found: &[Use]| -> Vec<GlobalId> { found.iter().filter_map(|u| if let Use::Global(g) = u { Some(*g) } else { None }).collect() };
+        early.extend(globals(start).into_iter().filter(|g| !safe.contains(g)));
+        add(start, &mut todo);
         while let Some(f) = todo.pop() {
             if reached.insert(f) {
-                add(&refs[f.0 as usize], &mut todo, early);
+                early.extend(globals(uses.of(f.0 as usize)));
+                add(uses.of(f.0 as usize), &mut todo);
             }
         }
     };
     for f in module_starts(p) {
-        let mut top = p.funcs[f.0 as usize].body.clone();
-        for s in &mut top {
-            if let StmtKind::Assign(Expr { kind: ExprKind::Global(g), .. }, v) = &mut s.kind {
-                let g = *g;
-                reach(collect(&mut |r| r.expr(v)), &mut early);
-                if !early.contains(&g) {
-                    safe.insert(g);
+        for s in &p.funcs[f.0 as usize].body {
+            if let StmtKind::Assign(Expr { kind: ExprKind::Global(g), .. }, v) = &s.kind {
+                reach(&Uses::within(p, Node::Expr(v)), &HashSet::default(), &mut early);
+                if !early.contains(g) {
+                    safe.insert(*g);
                 }
                 continue;
             }
             // A `return` or an error at the top level ends the whole program.
-            let mut r = collect(&mut |r| r.stmt(s));
-            r.globals.retain(|g| !safe.contains(g));
-            reach(r, &mut early);
+            reach(&Uses::within(p, Node::Block(std::slice::from_ref(s))), &safe, &mut early);
         }
     }
     for g in safe {
@@ -837,48 +656,12 @@ fn checked_globals(p: &mut Program) {
 
 // ------------------------------------------------------------------ variables
 
-struct Mutated<'a> {
-    types: &'a TypeTable,
-    inout: &'a [bool],
-    locals: HashSet<LocalId>,
-}
-
-impl Mutated<'_> {
-    fn root(&mut self, e: &Expr) {
-        match &e.kind {
-            ExprKind::Local(l) => {
-                self.locals.insert(*l);
+fn mutations(p: &mut Program, uses: &Uses) {
+    for (i, f) in p.funcs.iter_mut().enumerate() {
+        for u in uses.of(i) {
+            if let Use::Change(l) = u {
+                f.locals[l.0 as usize].mutated = true;
             }
-            ExprKind::Field(o, _) if matches!(self.types.get(o.ty), Type::Struct(_)) => self.root(o),
-            _ => {}
-        }
-    }
-}
-
-impl Visit for Mutated<'_> {
-    fn expr(&mut self, e: &mut Expr) {
-        walk_expr(self, e);
-        if let ExprKind::Call(f, args) = &e.kind {
-            if self.inout[f.0 as usize] {
-                self.root(&args[0]);
-            }
-        }
-    }
-    fn stmt(&mut self, s: &mut Stmt) {
-        walk_stmt(self, s);
-        if let StmtKind::Assign(p, _) | StmtKind::OpAssign(p, ..) | StmtKind::StrAppend(p, _) = &s.kind {
-            self.root(p);
-        }
-    }
-}
-
-fn mutations(p: &mut Program) {
-    let inout: Vec<bool> = p.funcs.iter().map(|f| f.self_inout).collect();
-    for f in &mut p.funcs {
-        let mut m = Mutated { types: &p.types, inout: &inout, locals: HashSet::default() };
-        m.block(&mut f.body);
-        for l in m.locals {
-            f.locals[l.0 as usize].mutated = true;
         }
     }
 }
@@ -886,7 +669,7 @@ fn mutations(p: &mut Program) {
 // ---------------------------------------------------------------------- names
 
 /// Readable identifiers that are valid and unique in C and JavaScript.
-fn symbols(p: &mut Program) {
+fn symbols(p: &mut Program, live: &Live) {
     let mut n = 0;
     let mut name = |s: &str| {
         let mut out = String::with_capacity(s.len().min(48) + 8);
@@ -912,6 +695,6 @@ fn symbols(p: &mut Program) {
     p.classes.iter_mut().for_each(|c| c.symbol = name(&c.name));
     p.structs.iter_mut().for_each(|c| c.symbol = name(&c.name));
     p.enums.iter_mut().for_each(|c| c.symbol = name(&c.name));
-    p.globals.iter_mut().for_each(|c| c.symbol = name(&c.name));
-    p.funcs.iter_mut().for_each(|c| c.symbol = name(&c.name));
+    p.globals.iter_mut().zip(&live.globals).filter(|(_, l)| **l).for_each(|(c, _)| c.symbol = name(&c.name));
+    p.funcs.iter_mut().zip(&live.funcs).filter(|(_, l)| **l).for_each(|(c, _)| c.symbol = name(&c.name));
 }
