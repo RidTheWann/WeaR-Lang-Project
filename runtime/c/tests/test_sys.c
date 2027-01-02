@@ -129,7 +129,8 @@ static void test_bytes(void) {
             if (!n) continue;
             size_t at = below(n), other = below(n);
             s[at] = s[other] = 200;
-            ok = ok && memchr(s, 200, n) == s + (at < other ? at : other) && memchr(s, 200 - 256, n) == memchr(s, 200, n);
+            ok = ok && memchr(s, 200, n) == s + (at < other ? at : other);
+            ok = ok && memchr(s, 200 - 256, n) == memchr(s, 200, n);
             if (s > page) s[-1] = 200;
             ok = ok && memchr(s, 200, n) == s + (at < other ? at : other);
             s[n - 1] = 0;
@@ -137,12 +138,25 @@ static void test_bytes(void) {
             ok = ok && strlen((char *)s) == at && strlen((char *)s + n - 1) == 0;
         }
     check("memchr, strlen", ok);
-    say("strcmp", "", (strcmp("a", "b") < 0) + 2 * (strcmp("b", "a") > 0) + 4 * (strcmp("", "") == 0) + 8 * (strcmp("\xff", "a") > 0) + 16 * (strcmp("ab", "a") > 0));
+    check("strcmp", strcmp("a", "b") < 0 && strcmp("b", "a") > 0 && strcmp("", "") == 0 && strcmp("\xff", "a") > 0 &&
+                        strcmp("ab", "a") > 0);
     say("strchr", strchr("abcabc", 'c'), 0);
     say("strchr", strchr("abcabc", 'x'), strchr("abc", 0) != NULL);
 }
 
 /* ---- memory */
+
+/* Small blocks are filled completely, big ones at both ends and in the middle. */
+static void fill_block(unsigned char *p, size_t n, unsigned char tag) {
+    p[0] = p[n - 1] = p[n / 2] = tag;
+    if (n <= 600) memset(p, tag, n);
+}
+/* Are the first `kept` bytes of a block that had n bytes still there? */
+static bool block_kept(const unsigned char *p, size_t n, size_t kept, unsigned char tag) {
+    bool ok = p[0] == tag && (n / 2 >= kept || p[n / 2] == tag) && (n > kept || p[n - 1] == tag);
+    for (size_t i = 0; n <= 600 && i < kept; i++) ok = ok && p[i] == tag;
+    return ok;
+}
 
 static void test_memory(void) {
     enum { N = 400 };
@@ -151,7 +165,7 @@ static void test_memory(void) {
     for (int step = 0; step < 60000; step++) {
         size_t i = below(N), n = step % 7 ? below(6000) : step % 77 ? below(200000) : below(3000000);
         unsigned char *p = live[i].p;
-        if (p && (p[0] != live[i].tag || p[live[i].n - 1] != live[i].tag || p[live[i].n / 2] != live[i].tag)) ok = false;
+        if (p && !block_kept(p, live[i].n, live[i].n, live[i].tag)) ok = false;
         n++;
         if (p && below(3)) {
             free(p);
@@ -161,11 +175,11 @@ static void test_memory(void) {
         unsigned char *q = (unsigned char *)realloc(p, n);
         if (!q || (uintptr_t)q % 16) ok = false;
         size_t kept = !p ? 0 : n < live[i].n ? n : live[i].n;
-        if (kept && (q[0] != live[i].tag || q[kept - 1] != (kept == n && kept != live[i].n ? q[kept - 1] : live[i].tag))) ok = false;
+        if (kept && !block_kept(q, live[i].n, kept, live[i].tag)) ok = false;
         live[i].p = q;
         live[i].n = n;
         live[i].tag = (unsigned char)step;
-        q[0] = q[n - 1] = q[n / 2] = (unsigned char)step;
+        fill_block(q, n, (unsigned char)step);
     }
     for (int i = 0; i < N; i++) free(live[i].p);
     free(NULL);
@@ -290,8 +304,9 @@ static void test_files(void) {
     char here[4096];
     size_t cut = strlen(getcwd(here, sizeof here));
     static const char *const paths[] = {
-        ".", "", "/", "//", "/..", "/../..", "d", "./d/.", "d/..", "d/../d/other", "d/other", "d/other/", "d/other/.", "d/other/..", "to_d", "to_d/",
-        "to_d/other", "d/back", "to_d/back", "loop_a", "loop_a/x", "root", "root/", "root/tmp/..", "dangling", "dangling/x", "none", "none/..", "none/x",
+        ".", "", "/", "//", "/..", "/../..", "d", "./d/.", "d/..", "d/../d/other", "d/other", "d/other/", "d/other/.",
+        "d/other/..", "to_d", "to_d/", "to_d/other", "d/back", "to_d/back", "loop_a", "loop_a/x", "root", "root/",
+        "root/tmp/..", "dangling", "dangling/x", "none", "none/..", "none/x",
         "d/none", "d//other", "../", "/usr/bin/../lib/.", "to_d/../root/usr", "d/other/x"};
     for (size_t i = 0; i < sizeof paths / sizeof *paths; i++) {
         char *p = realpath(paths[i], NULL);
@@ -336,7 +351,8 @@ static void test_files(void) {
 
     char name[] = "tempXXXXXX";
     fd = mkstemp(name);
-    check("mkstemp", fd >= 0 && !strncmp(name, "temp", 4) && strcmp(name, "tempXXXXXX") && stat(name, &s) == 0 && (s.st_mode & 0777) == 0600);
+    check("mkstemp", fd >= 0 && !strncmp(name, "temp", 4) && strcmp(name, "tempXXXXXX") && stat(name, &s) == 0 &&
+                         (s.st_mode & 0777) == 0600);
     close(fd);
     char bad[] = "none/XXXXXX";
     result("mkstemp", mkstemp(bad));
@@ -497,7 +513,8 @@ static void test_system(void) {
         int ok = clock_gettime(clocks[i], &x);
         long r = clock_by_call(clocks[i], &y);
         ok |= clock_gettime(clocks[i], &z);
-        check("clock", !ok && !r && seconds(&x) <= seconds(&y) + 1e-6 && seconds(&y) <= seconds(&z) + 1e-6 && seconds(&z) - seconds(&x) < 0.1);
+        check("clock", !ok && !r && seconds(&x) <= seconds(&y) + 1e-6 && seconds(&y) <= seconds(&z) + 1e-6 &&
+                           seconds(&z) - seconds(&x) < 0.1);
     }
     struct timespec x, y, t = {.tv_sec = 0, .tv_nsec = 20000000};
     result("clock", clock_gettime(12345, &x));

@@ -63,7 +63,8 @@ WRK_INLINE long wrk_call(long n, long a, long b, long c, long d, long e, long f)
     register long r8 __asm__("r8") = e;
     register long r9 __asm__("r9") = f;
     long r;
-    __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
+    __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9)
+                     : "rcx", "r11", "memory");
     return r;
 }
 
@@ -84,8 +85,8 @@ WRK_INLINE long wrk_result(long r) {
 
 /* In a loop: keeps the compiler from replacing it by a call of the function it is in. */
 #define WRK_LOOP __asm__ volatile("" : : : "memory")
-/* From this size on the instruction that copies or fills by itself is faster than a loop. */
-#define WRK_REP_MIN 2048
+/* From this size on the instruction that fills by itself is faster than a loop. */
+#define WRK_STOS_MIN 2048
 
 WRK_INLINE __m128i wrk_get16(const void *p) { return _mm_loadu_si128((const __m128i *)p); }
 WRK_INLINE void wrk_put16(void *p, __m128i x) { _mm_storeu_si128((__m128i *)p, x); }
@@ -133,7 +134,8 @@ void *memmove(void *to, const void *from, size_t n) {
     }
     if (n <= 128) {
         __m128i a = wrk_get16(s), b = wrk_get16(s + 16), c = wrk_get16(s + 32), e = wrk_get16(s + 48);
-        __m128i w = wrk_get16(s + n - 64), x = wrk_get16(s + n - 48), y = wrk_get16(s + n - 32), z = wrk_get16(s + n - 16);
+        __m128i w = wrk_get16(s + n - 64), x = wrk_get16(s + n - 48);
+        __m128i y = wrk_get16(s + n - 32), z = wrk_get16(s + n - 16);
         wrk_put16(d, a);
         wrk_put16(d + 16, b);
         wrk_put16(d + 32, c);
@@ -146,22 +148,17 @@ void *memmove(void *to, const void *from, size_t n) {
     }
     if ((uintptr_t)d - (uintptr_t)s >= n) { /* forwards: nothing is written that is still to be read */
         __m128i a = wrk_get16(s);
-        __m128i w = wrk_get16(s + n - 64), x = wrk_get16(s + n - 48), y = wrk_get16(s + n - 32), z = wrk_get16(s + n - 16);
-        size_t i = 16 - ((uintptr_t)d & 15);
-        if (n >= WRK_REP_MIN && (uintptr_t)s - (uintptr_t)d >= 64) {
-            char *at = d + i;
-            const char *of = s + i;
-            size_t words = (n - i) / 8;
-            __asm__ volatile("rep movsq" : "+D"(at), "+S"(of), "+c"(words) : : "memory");
-        } else {
-            for (; i < n - 64; i += 64) {
-                __m128i p = wrk_get16(s + i), q = wrk_get16(s + i + 16), r = wrk_get16(s + i + 32), t = wrk_get16(s + i + 48);
-                _mm_store_si128((__m128i *)(void *)(d + i), p);
-                _mm_store_si128((__m128i *)(void *)(d + i + 16), q);
-                _mm_store_si128((__m128i *)(void *)(d + i + 32), r);
-                _mm_store_si128((__m128i *)(void *)(d + i + 48), t);
-                WRK_LOOP;
-            }
+        __m128i w = wrk_get16(s + n - 64), x = wrk_get16(s + n - 48);
+        __m128i y = wrk_get16(s + n - 32), z = wrk_get16(s + n - 16);
+        /* `rep movsq` is slower for all sizes, at least on some processors. */
+        for (size_t i = 16 - ((uintptr_t)d & 15); i < n - 64; i += 64) {
+            __m128i p = wrk_get16(s + i), q = wrk_get16(s + i + 16);
+            __m128i r = wrk_get16(s + i + 32), t = wrk_get16(s + i + 48);
+            _mm_store_si128((__m128i *)(void *)(d + i), p);
+            _mm_store_si128((__m128i *)(void *)(d + i + 16), q);
+            _mm_store_si128((__m128i *)(void *)(d + i + 32), r);
+            _mm_store_si128((__m128i *)(void *)(d + i + 48), t);
+            WRK_LOOP;
         }
         wrk_put16(d, a);
         wrk_put16(d + n - 64, w);
@@ -173,7 +170,8 @@ void *memmove(void *to, const void *from, size_t n) {
         __m128i z = wrk_get16(s + n - 16);
         size_t i = n - (((uintptr_t)d + n) & 15);
         for (; i > 64; i -= 64) {
-            __m128i p = wrk_get16(s + i - 64), q = wrk_get16(s + i - 48), r = wrk_get16(s + i - 32), t = wrk_get16(s + i - 16);
+            __m128i p = wrk_get16(s + i - 64), q = wrk_get16(s + i - 48);
+            __m128i r = wrk_get16(s + i - 32), t = wrk_get16(s + i - 16);
             _mm_store_si128((__m128i *)(void *)(d + i - 64), p);
             _mm_store_si128((__m128i *)(void *)(d + i - 48), q);
             _mm_store_si128((__m128i *)(void *)(d + i - 32), r);
@@ -215,10 +213,11 @@ void *memset(void *to, int c, size_t n) {
     wrk_put16(d + n - 48, x);
     wrk_put16(d + n - 64, x);
     size_t i = 32 - ((uintptr_t)d & 15);
-    if (n >= WRK_REP_MIN) {
+    if (n >= WRK_STOS_MIN) {
         char *at = d + i;
         size_t words = (n - i) / 8;
-        __asm__ volatile("rep stosq" : "+D"(at), "+c"(words) : "a"(0x0101010101010101ull * (unsigned char)c) : "memory");
+        uint64_t word = 0x0101010101010101ull * (unsigned char)c;
+        __asm__ volatile("rep stosq" : "+D"(at), "+c"(words) : "a"(word) : "memory");
         return to;
     }
     for (; i < n - 64; i += 64) {
@@ -231,34 +230,54 @@ void *memset(void *to, int c, size_t n) {
     return to;
 }
 
+/* The order of two numbers whose first byte in memory is the one that counts most. Most texts that are compared are
+ * equal: the processor guesses that at the jump, and goes on with the 0 before it has even loaded the texts. */
+WRK_INLINE int wrk_order(uint64_t a, uint64_t b) {
+    if (a == b) return 0;
+    return __builtin_bswap64(a) < __builtin_bswap64(b) ? -1 : 1;
+}
 int memcmp(const void *a, const void *b, size_t n) {
     const unsigned char *x = (const unsigned char *)a, *y = (const unsigned char *)b;
     if (n < 16) {
+        uint64_t p = 0, q = 0;
         if (n >= 8) {
-            uint64_t p, q;
             __builtin_memcpy(&p, x, 8);
             __builtin_memcpy(&q, y, 8);
-            if (p == q) {
-                __builtin_memcpy(&p, x + n - 8, 8);
-                __builtin_memcpy(&q, y + n - 8, 8);
-            }
-            p = __builtin_bswap64(p);
-            q = __builtin_bswap64(q);
-            return (p > q) - (p < q);
+            if (p != q) return wrk_order(p, q);
+            __builtin_memcpy(&p, x + n - 8, 8);
+            __builtin_memcpy(&q, y + n - 8, 8);
+        } else if (n >= 4) {
+            uint32_t p0, p1, q0, q1;
+            __builtin_memcpy(&p0, x, 4);
+            __builtin_memcpy(&p1, x + n - 4, 4);
+            __builtin_memcpy(&q0, y, 4);
+            __builtin_memcpy(&q1, y + n - 4, 4);
+            p = p0 | (uint64_t)p1 << 32;
+            q = q0 | (uint64_t)q1 << 32;
+        } else if (n) {
+            p = x[0] | (uint64_t)x[n >> 1] << 8 | (uint64_t)x[n - 1] << 16;
+            q = y[0] | (uint64_t)y[n >> 1] << 8 | (uint64_t)y[n - 1] << 16;
         }
-        for (; n; n--, x++, y++)
-            if (*x != *y) return *x - *y;
-        return 0;
+        return wrk_order(p, q);
     }
-    for (size_t i = 0;; i += 16) {
+    size_t i = 0;
+    while (n - i >= 64) {
+        __m128i p = _mm_cmpeq_epi8(wrk_get16(x + i), wrk_get16(y + i));
+        __m128i q = _mm_cmpeq_epi8(wrk_get16(x + i + 16), wrk_get16(y + i + 16));
+        __m128i r = _mm_cmpeq_epi8(wrk_get16(x + i + 32), wrk_get16(y + i + 32));
+        __m128i t = _mm_cmpeq_epi8(wrk_get16(x + i + 48), wrk_get16(y + i + 48));
+        if (_mm_movemask_epi8(_mm_and_si128(_mm_and_si128(p, q), _mm_and_si128(r, t))) != 0xFFFF) break;
+        i += 64;
+    }
+    for (; i < n; i += 16) {
         if (i > n - 16) i = n - 16;
         unsigned differ = wrk_equal16(wrk_get16(x + i), wrk_get16(y + i)) ^ 0xFFFF;
         if (differ) {
             i += (size_t)__builtin_ctz(differ);
             return x[i] - y[i];
         }
-        if (i == n - 16) return 0;
     }
+    return 0;
 }
 int bcmp(const void *a, const void *b, size_t n) __attribute__((alias("memcmp")));
 
@@ -354,7 +373,10 @@ void qsort(void *data, size_t n, size_t size, int (*compare)(const void *, const
     for (size_t run = 1; run < n; run *= 2) {
         for (size_t at = 0; at < n; at += 2 * run) {
             size_t i = at, m = n - at > run ? at + run : n, j = m, end = n - m > run ? m + run : n;
-            for (size_t k = at; k < end; k++) to[k] = j == end || (i < m && compare(&from[i], &from[j]) <= 0) ? from[i++] : from[j++];
+            for (size_t k = at; k < end; k++) {
+                bool first = j == end || (i < m && compare(&from[i], &from[j]) <= 0);
+                to[k] = first ? from[i++] : from[j++];
+            }
         }
         void **x = from;
         from = to;
@@ -424,7 +446,9 @@ static size_t wrk_block_take(wrk_block *b) {
     return size;
 }
 
-static void *wrk_map(size_t size) { return mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); }
+static void *wrk_map(size_t size) {
+    return mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+}
 WRK_INLINE size_t wrk_pages(size_t size) { return (size + WRK_PAGE - 1) & ~(size_t)(WRK_PAGE - 1); }
 
 /* A new region with a free block of at least `need` bytes. */
@@ -447,10 +471,11 @@ static wrk_block *wrk_region(size_t need) {
     return b;
 }
 
-/* Cuts a block that is in no list to `need` bytes, if the rest is worth it. */
+/* Cuts a block that is in no list to `need` bytes, if the rest is worth it. A big block keeps the rest of its last
+ * page: it must stay alone in its region to grow without being copied. */
 static void wrk_block_cut(wrk_block *b, size_t need) {
     size_t rest = b->size - need;
-    if (rest < 64) return;
+    if (rest < (need < WRK_OWN_MIN ? 64 : WRK_PAGE)) return;
     b->size = need;
     b = wrk_block_at(b, need);
     b->before = need;
@@ -607,7 +632,9 @@ int chmod(const char *path, mode_t mode) { return (int)WRK_SYS(SYS_chmod, path, 
 int utimensat(int folder, const char *path, const struct timespec times[2], int flags) {
     return (int)WRK_SYS(SYS_utimensat, folder, path, times, flags);
 }
-ssize_t readlink(const char *restrict path, char *restrict text, size_t size) { return WRK_SYS(SYS_readlink, path, text, size); }
+ssize_t readlink(const char *restrict path, char *restrict text, size_t size) {
+    return WRK_SYS(SYS_readlink, path, text, size);
+}
 
 /* The system writes entries in the layout of `struct dirent`. */
 struct __dirstream { int fd; size_t at, len; _Alignas(8) char entries[32768]; };
@@ -787,9 +814,12 @@ void *mmap(void *at, size_t size, int access, int flags, int fd, off_t offset) {
     return (void *)WRK_SYS(SYS_mmap, at, size, access, flags, fd, offset);
 }
 int munmap(void *p, size_t size) { return (int)WRK_SYS(SYS_munmap, p, size); }
-void *mremap(void *p, size_t size, size_t to, int flags, ...) { return (void *)WRK_SYS(SYS_mremap, p, size, to, flags); }
+void *mremap(void *p, size_t size, size_t to, int flags, ...) {
+    return (void *)WRK_SYS(SYS_mremap, p, size, to, flags);
+}
 
-/* Only the number of processors: those in the list of ranges that the system shows, or else those this process may use. */
+/* Only the number of processors: those in the list of ranges that the system shows, or else those this process may
+ * use. */
 long sysconf(int what) {
     char text[256];
     unsigned long allowed[128];
@@ -961,7 +991,8 @@ int execvp(const char *file, char *const args[]) {
             memcpy(path + k, file, n + 1);
             wrk_exec(path, args);
             if (errno == EACCES) denied = true;
-            else if (errno != ENOENT && errno != ENOTDIR && errno != ESTALE && errno != ENODEV && errno != ETIMEDOUT) return -1;
+            else if (errno != ENOENT && errno != ENOTDIR && errno != ESTALE && errno != ENODEV && errno != ETIMEDOUT)
+                return -1;
         }
         p = end;
         if (!*p) break;

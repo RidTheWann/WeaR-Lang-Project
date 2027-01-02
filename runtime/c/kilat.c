@@ -4,10 +4,10 @@
  *
  * crates/wear-backend-native/build.rs compiles it in two variants and puts both into the compiler:
  *
- *   full   linked with libc and libm, for programs that use them
+ *   full       linked with libc and libm, for programs that use them
  *   WRK_CORE   without any library, on top of system calls (kilat_sys.h). It has everything but mathematical functions
- *          and most native code of the library. Nothing is loaded or initialised before such a program runs, so it starts
- *          several times faster than a C program.
+ *              and some native code of the library. Nothing is loaded or initialised before such a program runs, so it
+ *              starts several times faster than a C program.
  *
  * and, when a test asks for it, a third one with WRK_CHECKED, see the end of kilat.h and kilat_check.h.
  *
@@ -153,6 +153,13 @@ static wrk_list *wrk_list_new(int64_t cap, uint32_t size) { /* _new */
 static void wrk_list_end(void *p);
 
 static WR_HOT_NOINLINE void wrk_list_drop(wrk_list *l, const wrk_elem *e) { /* _drop */
+    if (e->kind == WRK_PLAIN) { /* nothing in it needs to be released */
+        void *data = l->data;
+        size_t bytes = (size_t)l->cap * e->size;
+        wr_free(l, sizeof(wrk_list));
+        wr_free(data, bytes);
+        return;
+    }
     if (e->deep) {
         if (WR_UNLIKELY(wr_drop_depth >= WR_DROP_LIMIT)) {
             /* The list is dead: its count and the gap behind it can hold what the elements are. */
@@ -453,9 +460,10 @@ WR_INLINE char *wrk_table_add_new(wrk_table *d, uint32_t h, const wrk_entry *e) 
 
 /* The value that a new entry has until the caller has assigned another one. */
 WR_INLINE void *wrk_table_zero_value(char *p, const wrk_entry *e) {
-    char *val = p + e->val, *w = val, *end = p + e->size;
-    for (; (end - w) & 7; w++) *w = 0;
-    for (; w < end; w += 8) *(wrk_word *)(void *)w = 0;
+    char *val = p + e->val;
+    size_t size = e->size - e->val;
+    if (WR_LIKELY(size == 8)) *(wrk_word *)(void *)val = 0;
+    else memset(val, 0, size);
     return val;
 }
 
@@ -625,23 +633,25 @@ again:
  * wrk_search_last: first tries the entry of the previous lookup: `d[k] = d.get(k) + 1`. */
 #define WRK_SEARCH_FNS(S, K) \
     WR_INLINE char *wrk_search_##S(wrk_table *d, K k, uint32_t h, const wrk_entry *e) { /* _find */ \
-        size_t size = e->size; \
-        if (!d->idx) { \
+        const wr_slot *idx = d->idx; \
+        if (!idx) { \
             char *p = d->ent; \
-            for (wr_len i = 0, n = d->used; i < n; i++, p += size) \
+            for (wr_len i = 0, n = d->used; i < n; i++, p += e->size) \
                 if (WRK_HASH(p) == h && wrk_eq_##S(p, k, e)) { \
                     d->last = i; \
                     return p; \
                 } \
             return NULL; \
         } \
-        for (uint32_t i = h >> d->shift;; i = (i + 1) & (0xFFFFFFFFu >> d->shift)) { \
-            wr_slot s = d->idx[i]; \
-            if (!s.pos) return NULL; \
-            if (s.hash != h) continue; \
-            char *p = d->ent + (size_t)(s.pos - 1) * size; \
+        uint32_t shift = d->shift; \
+        for (uint32_t i = h >> shift;; i = (i + 1) & (0xFFFFFFFFu >> shift)) { \
+            uint32_t pos = idx[i].pos; \
+            if (!pos) return NULL; \
+            if (idx[i].hash != h) continue; \
+            size_t at = pos - 1; \
+            char *p = d->ent + at * e->size; \
             if (wrk_eq_##S(p, k, e)) { \
-                d->last = (wr_len)s.pos - 1; \
+                d->last = (wr_len)at; \
                 return p; \
             } \
         } \

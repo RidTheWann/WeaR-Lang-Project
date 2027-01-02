@@ -170,17 +170,22 @@ for cc in compilers if has_layer else []:
 
 # The containers of programs made without a C compiler against those of generated C code. (wear_obj.h compares
 # unsigned numbers with 0 for some types, which -Wextra does not like.)
-CHECKS = ["-O1", "-DWRK_CHECKED", "-DWR_DEBUG", "-DWR_LIBC_MALLOC", "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"]
+CHECKS = ["-O1", "-DWRK_CHECKED", "-DWR_DEBUG", "-DWR_LIBC_MALLOC",
+          "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free"]
 for cc in compilers:
-    for label, flags in [("asan", SAN + ["-DWR_LIBC_MALLOC", "-DWR_DEBUG"]), ("O2", ["-O2"]), ("O3 fwrapv", ["-O3", "-fwrapv"]),
-                         ("ubsan debug", UB + ["-O1", "-DWR_DEBUG"])] + [("checked", CHECKS), ("without libc", LAYER)] * has_layer:
+    variants = [("asan", SAN + ["-DWR_LIBC_MALLOC", "-DWR_DEBUG"]), ("O2", ["-O2"]), ("O3 fwrapv", ["-O3", "-fwrapv"]),
+                ("ubsan debug", UB + ["-O1", "-DWR_DEBUG"])]
+    if has_layer:
+        variants += [("checked", CHECKS), ("without libc", LAYER)]
+    for label, flags in variants:
         t0 = time.time()
         name = f"{cc} kilat {label}"
         exe = os.path.join(tmp, f"kilat_{cc}_{label.replace(' ', '_')}")
         if compile(name, [cc, *WARN, "-Wno-type-limits", *flags, os.path.join(here, "test_kilat.c"), "-o", exe, "-lm"]):
             r = run([exe], env={"WR_TEST_TMP": tmp})
             if r.returncode or not r.stdout.endswith(b" 0 failed\n") or r.stderr:
-                bad(name, f"exit {r.returncode}\n{r.stdout.decode(errors='replace')}\n{r.stderr.decode(errors='replace')[:3000]}")
+                e = r.stderr.decode(errors="replace")[:3000]
+                bad(name, f"exit {r.returncode}\n{r.stdout.decode(errors='replace')}\n{e}")
             else:
                 print(f"ok     {name}: {r.stdout.decode().strip()} ({time.time() - t0:.1f} s)")
 

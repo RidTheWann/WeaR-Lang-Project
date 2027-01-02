@@ -7,7 +7,8 @@
  *
  * A mistake ends the process with exit code 99 and a line such as
  *
- *   checked run: release of a dead object, by 0x100002f3 (block 17 of 40 bytes, made by 0x10000123, ended by 0x100001c8)
+ *   checked run: release of a dead object, by 0x100002f3 (block 17 of 40 bytes, made by 0x10000123,
+ *   ended by 0x100001c8)
  *
  * The addresses are those behind the calls; Stub::function_at tells which function that is. The environment variable
  * WRK_LEAKS=1 adds a list of the blocks that are still alive to the report of leaks.
@@ -108,7 +109,9 @@ _Noreturn static void wrk_check_fail(const char *what, const void *caller, const
     _exit(99);
 }
 
-static size_t wrk_block_home(const void *p) { return (size_t)((uintptr_t)p * 0x9E3779B97F4A7C15ull >> 20) & (wrk_block_room - 1); }
+static size_t wrk_block_home(const void *p) {
+    return (size_t)((uintptr_t)p * 0x9E3779B97F4A7C15ull >> 20) & (wrk_block_room - 1);
+}
 static wrk_block *wrk_block_find(const void *p) {
     if (!wrk_block_room) return NULL;
     for (size_t i = wrk_block_home(p);; i = (i + 1) & (wrk_block_room - 1)) {
@@ -139,11 +142,14 @@ static bool wrk_filled(const unsigned char *p, size_t n, unsigned char with) {
     return true;
 }
 static void wrk_block_verify(const wrk_block *b, const void *caller) {
-    if (!wrk_filled(b->p - WRK_GUARD_SIZE, WRK_GUARD_SIZE, WRK_GUARD)) wrk_check_fail("something was written in front of a block", caller, b);
-    if (!wrk_filled(b->p + b->size, WRK_GUARD_SIZE, WRK_GUARD)) wrk_check_fail("something was written behind a block", caller, b);
+    if (!wrk_filled(b->p - WRK_GUARD_SIZE, WRK_GUARD_SIZE, WRK_GUARD))
+        wrk_check_fail("something was written in front of a block", caller, b);
+    if (!wrk_filled(b->p + b->size, WRK_GUARD_SIZE, WRK_GUARD))
+        wrk_check_fail("something was written behind a block", caller, b);
     if (!b->ended || wrk_filled(b->p, b->size, WRK_DEAD)) return;
     bool counted = b->size >= 4 && !wrk_filled(b->p, 4, WRK_DEAD) && wrk_filled(b->p + 4, b->size - 4, WRK_DEAD);
-    wrk_check_fail(counted ? "a dead object was retained or released by the runtime" : "a dead block was changed", caller, b);
+    wrk_check_fail(counted ? "a dead object was retained or released by the runtime" : "a dead block was changed",
+                   caller, b);
 }
 
 static void *wrk_block_new(size_t size, const void *caller) {
@@ -218,7 +224,8 @@ static bool wrk_check_static(const void *p) {
     uintptr_t at = (uintptr_t)p;
     for (unsigned long n = getauxval(AT_PHNUM); n; n--, part++) {
         extern char __executable_start[];
-        uintptr_t start = part->p_vaddr + (part->p_vaddr < (uintptr_t)__executable_start ? (uintptr_t)__executable_start : 0);
+        uintptr_t base = (uintptr_t)__executable_start;
+        uintptr_t start = part->p_vaddr + (part->p_vaddr < base ? base : 0);
         if (part->p_type == PT_LOAD && at >= start && at < start + part->p_memsz) return at % 4 == 0;
     }
     return false;
@@ -269,7 +276,8 @@ static WR_NOINLINE void wrk_checked_free(void *p, size_t size) {
     wrk_block *b = wrk_block_find(p);
     if (!b) wrk_check_fail("something was freed that is no block", WRK_CALLER, NULL);
     /* The runtime asks libc for one byte when a block has none. */
-    if (b->size != size && !(b->size == 1 && !size) && !b->ended) wrk_check_fail("a block was freed with the wrong size", WRK_CALLER, b);
+    if (b->size != size && !(b->size == 1 && !size) && !b->ended)
+        wrk_check_fail("a block was freed with the wrong size", WRK_CALLER, b);
     wrk_block_end(b, WRK_CALLER);
     wr_live_objects--;
 }

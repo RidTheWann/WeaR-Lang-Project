@@ -143,7 +143,9 @@ static bool pools_same(void) {
 }
 
 /* Values without references */
-static int64_t i64_of(int w, uint64_t r) { return (void)w, r % 5 ? (int64_t)(r % 400) - 200 : (int64_t)(r * 0x9E3779B97F4A7C15ull); }
+static int64_t i64_of(int w, uint64_t r) {
+    return (void)w, r % 5 ? (int64_t)(r % 400) - 200 : (int64_t)(r * 0x9E3779B97F4A7C15ull);
+}
 static uint8_t u8_of(int w, uint64_t r) { return (void)w, (uint8_t)r; }
 static int16_t i16_of(int w, uint64_t r) { return (void)w, (int16_t)r; }
 static float f32_of(int w, uint64_t r) { return (void)w, (float)(r % 1000) / 8; }
@@ -570,10 +572,10 @@ enum { TABLES = 3, TABLE_MOST = 900 };
 #define BY_ADDRESS(k) (&(k))
 #define bad_key(k, loc) wr_panic("key not found", loc)
 
-#define DICT_TEST(N, S, K, V, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, VMAKE, VREL, VTEST, MISSING, USER, \
-                  KRETAIN, KRELEASE, KHASH, KEQ) \
-    TABLE_TEST(N, S, K, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, VTEST, offsetof(E, val), MISSING, USER, \
-               KRETAIN, KRELEASE, KHASH, KEQ) \
+#define DICT_TEST(N, S, K, V, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, VMAKE, VREL, VTEST, \
+                  MISSING, USER, KRETAIN, KRELEASE, KHASH, KEQ) \
+    TABLE_TEST(N, S, K, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, VTEST, offsetof(E, val), MISSING, \
+               USER, KRETAIN, KRELEASE, KHASH, KEQ) \
     WR_DICT_FNS(D_##N, E, K, V, HASH, RETK, RCE, VREL, bad_key, USER) \
     static void assign_##N(int w, int i, uint64_t r) { \
         K k = KMAKE(w, r); \
@@ -606,10 +608,10 @@ enum { TABLES = 3, TABLE_MOST = 900 };
         if (RCE) { RELK(k); note_error(0); RELK(l); note_error(1); } \
     }
 
-#define SET_TEST(N, S, K, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, MISSING, USER, KRETAIN, KRELEASE, \
-                 KHASH, KEQ) \
-    TABLE_TEST(N, S, K, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, no_value, sizeof(E), MISSING, USER, \
-               KRETAIN, KRELEASE, KHASH, KEQ) \
+#define SET_TEST(N, S, K, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, MISSING, USER, KRETAIN, \
+                 KRELEASE, KHASH, KEQ) \
+    TABLE_TEST(N, S, K, E, HASH, EQ, RETK, RELK, RCE, RETE, RELE, PASS, KMAKE, KSAME, no_value, sizeof(E), MISSING, \
+               USER, KRETAIN, KRELEASE, KHASH, KEQ) \
     WR_SET_FNS(D_##N, E, K, HASH, RETK, USER) \
     static void assign_##N(int w, int i, uint64_t r) { \
         K k = KMAKE(w, r); \
@@ -638,12 +640,12 @@ enum { TABLES = 3, TABLE_MOST = 900 };
 #define KEYED_SET(K) typedef struct D_##K##_set D_##K##_set; typedef struct
 
 KEYED(int, int) { uint32_t hash; int64_t key; int64_t val; } E_int_int;
-DICT_TEST(int_int, i, int64_t, int64_t, E_int_int, wr_hash_key_int, wr_key_eq, wr_ret_none, wr_rel_none, 0, nothing, nothing,
-          BY_VALUE, key_i, num_same, i64_of, nothing, val_num, 1, 0, NULL, NULL, NULL, NULL)
+DICT_TEST(int_int, i, int64_t, int64_t, E_int_int, wr_hash_key_int, wr_key_eq, wr_ret_none, wr_rel_none, 0, nothing,
+          nothing, BY_VALUE, key_i, num_same, i64_of, nothing, val_num, 1, 0, NULL, NULL, NULL, NULL)
 
 KEYED(int, byte) { uint32_t hash; int64_t key; uint8_t val; } E_int_byte;
-DICT_TEST(int_byte, i, int64_t, uint8_t, E_int_byte, wr_hash_key_int, wr_key_eq, wr_ret_none, wr_rel_none, 0, nothing, nothing,
-          BY_VALUE, key_i, num_same, u8_of, nothing, val_num, 1, 0, NULL, NULL, NULL, NULL)
+DICT_TEST(int_byte, i, int64_t, uint8_t, E_int_byte, wr_hash_key_int, wr_key_eq, wr_ret_none, wr_rel_none, 0, nothing,
+          nothing, BY_VALUE, key_i, num_same, u8_of, nothing, val_num, 1, 0, NULL, NULL, NULL, NULL)
 
 KEYED(int, obj) { uint32_t hash; int64_t key; Obj *val; } E_int_obj;
 #define int_obj_ret(x) Obj_retain((x)->val)
@@ -652,29 +654,30 @@ DICT_TEST(int_obj, i, int64_t, Ref, E_int_obj, wr_hash_key_int, wr_key_eq, wr_re
           int_obj_rel, BY_VALUE, key_i, num_same, obj_of, Obj_release, val_obj, 1, 0, NULL, NULL, NULL, NULL)
 
 KEYED(float, big) { uint32_t hash; double key; Big val; } E_float_big;
-DICT_TEST(float_big, f, double, Big, E_float_big, wr_hash_key_f64, wr_key_eq_float, wr_ret_none, wr_rel_none, 0, nothing,
-          nothing, BY_VALUE, key_f, float_same, big_of, nothing, val_bits, 3, 0, NULL, NULL, NULL, NULL)
+DICT_TEST(float_big, f, double, Big, E_float_big, wr_hash_key_f64, wr_key_eq_float, wr_ret_none, wr_rel_none, 0,
+          nothing, nothing, BY_VALUE, key_f, float_same, big_of, nothing, val_bits, 3, 0, NULL, NULL, NULL, NULL)
 
 KEYED(str, int) { uint32_t hash; wr_str *key; int64_t val; } E_str_int;
 #define key_str_ret(x) wr_str_retain((x)->key)
 #define key_str_rel(x) wr_str_release((x)->key)
-DICT_TEST(str_int, s, Text, int64_t, E_str_int, wr_hash_key_str, wr_key_same, wr_str_retain, wr_str_release, 1, key_str_ret,
-          key_str_rel, BY_VALUE, key_s, str_same, i64_of, nothing, val_num, 6, 0, NULL, NULL, NULL, NULL)
+DICT_TEST(str_int, s, Text, int64_t, E_str_int, wr_hash_key_str, wr_key_same, wr_str_retain, wr_str_release, 1,
+          key_str_ret, key_str_rel, BY_VALUE, key_s, str_same, i64_of, nothing, val_num, 6, 0, NULL, NULL, NULL, NULL)
 
 KEYED(str, parts) { uint32_t hash; wr_str *key; Parts val; } E_str_parts;
 #define str_parts_ret(x) (wr_str_retain((x)->key), Parts_retain((x)->val))
 #define str_parts_rel(x) (wr_str_release((x)->key), Parts_release((x)->val))
 DICT_TEST(str_parts, s, Text, Parts, E_str_parts, wr_hash_key_str, wr_key_same, wr_str_retain, wr_str_release, 1,
-          str_parts_ret, str_parts_rel, BY_VALUE, key_s, str_same, parts_of, Parts_release, val_parts, 6, 0, NULL, NULL, NULL, NULL)
+          str_parts_ret, str_parts_rel, BY_VALUE, key_s, str_same, parts_of, Parts_release, val_parts, 6, 0, NULL,
+          NULL, NULL, NULL)
 
 KEYED(tuple, str) { uint32_t hash; Tuple key; wr_str *val; } E_tuple_str;
 #define TUPLE_HASH(k) wr_mix((uint64_t)tuple_hash(&(k)))
 static bool tuple_equal(Tuple a, Tuple b) { return tuple_eq(&a, &b); }
 #define tuple_str_ret(x) (Tuple_retain((x)->key), wr_str_oretain((x)->val))
 #define tuple_str_rel(x) (Tuple_release((x)->key), wr_str_release((x)->val))
-DICT_TEST(tuple_str, u, Tuple, Text, E_tuple_str, TUPLE_HASH, tuple_equal, Tuple_retain, Tuple_release, 1, tuple_str_ret,
-          tuple_str_rel, BY_ADDRESS, key_tuple, tuple_same, ostr_of, wr_str_release, val_str, 0, 0, tuple_retain, tuple_release,
-          tuple_hash, tuple_eq)
+DICT_TEST(tuple_str, u, Tuple, Text, E_tuple_str, TUPLE_HASH, tuple_equal, Tuple_retain, Tuple_release, 1,
+          tuple_str_ret, tuple_str_rel, BY_ADDRESS, key_tuple, tuple_same, ostr_of, wr_str_release, val_str, 0, 0,
+          tuple_retain, tuple_release, tuple_hash, tuple_eq)
 
 /* The value is not at a multiple of 8. */
 KEYED(point, int) { uint32_t hash; _Alignas(8) Triple key; int32_t val; } E_point_int;
@@ -685,8 +688,9 @@ static Triple key_triple(int w, uint64_t r) {
     return (Triple){p.a, p.b, 5};
 }
 static int32_t i32_of(int w, uint64_t r) { return (void)w, (int32_t)r; }
-DICT_TEST(point_int, u, Triple, int32_t, E_point_int, POINT_HASH, point_equal, wr_ret_none, wr_rel_none, 0, nothing, nothing,
-          BY_ADDRESS, key_triple, bits_same, i32_of, nothing, val_num, 0, 0, NULL, NULL, point_hash, point_eq)
+DICT_TEST(point_int, u, Triple, int32_t, E_point_int, POINT_HASH, point_equal, wr_ret_none, wr_rel_none, 0, nothing,
+          nothing, BY_ADDRESS, key_triple, bits_same, i32_of, nothing, val_num, 0, 0, NULL, NULL, point_hash,
+          point_eq)
 
 KEYED(user, obj) { uint32_t hash; Obj *key; Obj *val; } E_user_obj;
 #define user_obj_ret(x) (Obj_retain((x)->key), Obj_retain((x)->val))
@@ -694,27 +698,28 @@ KEYED(user, obj) { uint32_t hash; Obj *key; Obj *val; } E_user_obj;
 static void key_obj_retain(void *k) { Obj_retain(*(Obj **)k); }
 static void key_obj_release(void *k) { Obj_release(*(Obj **)k); }
 DICT_TEST(user_obj, u, Ref, Ref, E_user_obj, OBJ_HASH, obj_eq, Obj_retain, Obj_release, 1, user_obj_ret, user_obj_rel,
-          BY_ADDRESS, key_obj, obj_same, obj_of, Obj_release, val_obj, 0, 1, key_obj_retain, key_obj_release, user_hash, user_eq)
+          BY_ADDRESS, key_obj, obj_same, obj_of, Obj_release, val_obj, 0, 1, key_obj_retain, key_obj_release,
+          user_hash, user_eq)
 
 KEYED_SET(int) { uint32_t hash; int64_t key; } E_int_set;
-SET_TEST(int_set, i, int64_t, E_int_set, wr_hash_key_int, wr_key_eq, wr_ret_none, wr_rel_none, 0, nothing, nothing, BY_VALUE, key_i,
-         num_same, 1, 0, NULL, NULL, NULL, NULL)
+SET_TEST(int_set, i, int64_t, E_int_set, wr_hash_key_int, wr_key_eq, wr_ret_none, wr_rel_none, 0, nothing, nothing,
+         BY_VALUE, key_i, num_same, 1, 0, NULL, NULL, NULL, NULL)
 KEYED_SET(float) { uint32_t hash; double key; } E_float_set;
-SET_TEST(float_set, f, double, E_float_set, wr_hash_key_f64, wr_key_eq_float, wr_ret_none, wr_rel_none, 0, nothing, nothing, BY_VALUE,
-         key_f, float_same, 3, 0, NULL, NULL, NULL, NULL)
+SET_TEST(float_set, f, double, E_float_set, wr_hash_key_f64, wr_key_eq_float, wr_ret_none, wr_rel_none, 0, nothing,
+         nothing, BY_VALUE, key_f, float_same, 3, 0, NULL, NULL, NULL, NULL)
 KEYED_SET(str) { uint32_t hash; wr_str *key; } E_str_set;
-SET_TEST(str_set, s, Text, E_str_set, wr_hash_key_str, wr_key_same, wr_str_retain, wr_str_release, 1, key_str_ret, key_str_rel,
-         BY_VALUE, key_s, str_same, 6, 0, NULL, NULL, NULL, NULL)
+SET_TEST(str_set, s, Text, E_str_set, wr_hash_key_str, wr_key_same, wr_str_retain, wr_str_release, 1, key_str_ret,
+         key_str_rel, BY_VALUE, key_s, str_same, 6, 0, NULL, NULL, NULL, NULL)
 KEYED_SET(tuple) { uint32_t hash; Tuple key; } E_tuple_set;
 #define tuple_set_ret(x) Tuple_retain((x)->key)
 #define tuple_set_rel(x) Tuple_release((x)->key)
-SET_TEST(tuple_set, u, Tuple, E_tuple_set, TUPLE_HASH, tuple_equal, Tuple_retain, Tuple_release, 1, tuple_set_ret, tuple_set_rel,
-         BY_ADDRESS, key_tuple, tuple_same, 0, 0, tuple_retain, tuple_release, tuple_hash, tuple_eq)
+SET_TEST(tuple_set, u, Tuple, E_tuple_set, TUPLE_HASH, tuple_equal, Tuple_retain, Tuple_release, 1, tuple_set_ret,
+         tuple_set_rel, BY_ADDRESS, key_tuple, tuple_same, 0, 0, tuple_retain, tuple_release, tuple_hash, tuple_eq)
 KEYED_SET(user) { uint32_t hash; Obj *key; } E_user_set;
 #define user_set_ret(x) Obj_retain((x)->key)
 #define user_set_rel(x) Obj_release((x)->key)
-SET_TEST(user_set, u, Ref, E_user_set, OBJ_HASH, obj_eq, Obj_retain, Obj_release, 1, user_set_ret, user_set_rel, BY_ADDRESS, key_obj,
-         obj_same, 0, 1, key_obj_retain, key_obj_release, user_hash, user_eq)
+SET_TEST(user_set, u, Ref, E_user_set, OBJ_HASH, obj_eq, Obj_retain, Obj_release, 1, user_set_ret, user_set_rel,
+         BY_ADDRESS, key_obj, obj_same, 0, 1, key_obj_retain, key_obj_release, user_hash, user_eq)
 
 /* Full tables in which some of the entries were removed: where the next one goes, and how much room there is then. */
 static void test_growth(void) {
@@ -727,7 +732,9 @@ static void test_growth(void) {
                 D_int_int_set(m_int_int[0], i, i);
                 *(int64_t *)wrk_put_i(k_int_int[0], i, &entry_int_int) = i;
             }
-            for (int i = 0; i < gone; i++) CHECK(D_int_int_remove(m_int_int[0], i) && wrk_remove_i(k_int_int[0], i, &entry_int_int));
+            for (int i = 0; i < gone; i++) {
+                CHECK(D_int_int_remove(m_int_int[0], i) && wrk_remove_i(k_int_int[0], i, &entry_int_int));
+            }
             D_int_int_set(m_int_int[0], -1, 7);
             *(int64_t *)wrk_put_i(k_int_int[0], -1, &entry_int_int) = 7;
             CHECK(same_int_int());
@@ -793,8 +800,8 @@ WR_TABLE_STRUCT(D_node, E_node)
 WR_TABLE_FNS(D_node, E_node, int64_t, wr_hash_key_int, wr_key_eq, wr_ret_none, wr_rel_none, 1, node_ret, node_rel, 1, 0)
 WR_DICT_FNS(D_node, E_node, int64_t, Node *, wr_hash_key_int, wr_ret_none, 1, Node_release, bad_key, 0)
 static const wrk_elem elem_node = {sizeof(Node *), WRK_REF, 1, NULL, node_end};
-static const wrk_entry entry_node = {sizeof(E_node), offsetof(E_node, val), 1, 0, 1, node_entry_retain, node_entry_release,
-                                     NULL, NULL, NULL, NULL};
+static const wrk_entry entry_node = {sizeof(E_node), offsetof(E_node, val), 1, 0, 1, node_entry_retain,
+                                     node_entry_release, NULL, NULL, NULL, NULL};
 
 static void Node_drop(void *p) {
     Node *n = (Node *)p;
@@ -932,7 +939,8 @@ static void test_library(int64_t rounds) {
         for (int j = 0; j < 300; j++) data[j] = (uint8_t)rnd();
         wrk_list *k = wrk_list_of(data, i * 100, &elem_byte);
         L_raw *m = L_raw_of(data, i * 100);
-        CHECK(wrk_write_bytes(path, k, 0) && L_raw_write_bytes(path, m, 1) && wrk_write_bytes(path, k, 1) && !wrk_write_bytes(path, k, 2));
+        CHECK(wrk_write_bytes(path, k, 0) && L_raw_write_bytes(path, m, 1) && wrk_write_bytes(path, k, 1));
+        CHECK(!wrk_write_bytes(path, k, 2));
         wrk_list *kr = wrk_read_bytes(path);
         L_raw *mr = L_raw_read_bytes(path);
         CHECK(kr->len == 3 * i * 100 && mr->len == kr->len && mr->cap == kr->cap);
@@ -969,7 +977,8 @@ static Fn *fn_new(void (*drop)(void *), void *a, void *b) {
     *f = (Fn){.c = {1, NULL, drop}, .held = {a, b, NULL}};
     return f;
 }
-static Fn fixed_a = {.c = {WR_IMMORTAL, NULL, NULL}}, fixed_b = {.c = {WR_IMMORTAL, NULL, NULL}}, fixed_c = {.c = {WR_IMMORTAL, NULL, NULL}};
+static Fn fixed_a = {.c = {WR_IMMORTAL, NULL, NULL}}, fixed_b = {.c = {WR_IMMORTAL, NULL, NULL}};
+static Fn fixed_c = {.c = {WR_IMMORTAL, NULL, NULL}};
 static wr_closure *make_7(void) { return &fn_new(drop_7, NULL, NULL)->c; }
 
 WR_LIT(name_a, 1, 1, "a");
@@ -1000,12 +1009,14 @@ static void test_functions(void) {
     Fn *m1 = fn_new(drop_2, &x, NULL), *m2 = fn_new(drop_3, &x, NULL), *m3 = fn_new(drop_2, &y, NULL);
     Fn *h = fn_new(drop_4, NULL, name_held), *hh = fn_new(drop_5, NULL, h), *hw = fn_new(drop_5, NULL, ww);
     Fn *cls = fn_new(drop_6, NULL, NULL), *cw = fn_new(drop_1, cls, NULL), *host = fn_new(drop_8, NULL, NULL);
-#define SAME_FN(a, b) (wrk_fn_same(&(a)->c, &(b)->c) && wrk_fn_same(&(b)->c, &(a)->c) && wrk_fn_hash(&(a)->c) == wrk_fn_hash(&(b)->c))
+#define SAME_FN(a, b) \
+    (wrk_fn_same(&(a)->c, &(b)->c) && wrk_fn_same(&(b)->c, &(a)->c) && wrk_fn_hash(&(a)->c) == wrk_fn_hash(&(b)->c))
 #define OTHER_FN(a, b) (!wrk_fn_same(&(a)->c, &(b)->c) && !wrk_fn_same(&(b)->c, &(a)->c))
     CHECK(SAME_FN(&fixed_a, &fixed_a) && SAME_FN(w, &fixed_a) && SAME_FN(ww, w) && SAME_FN(ww, &fixed_a));
     CHECK(SAME_FN(m1, m2) && OTHER_FN(m1, m3) && OTHER_FN(m1, &fixed_b) && OTHER_FN(&fixed_a, &fixed_b));
     CHECK(SAME_FN(h, h) && OTHER_FN(h, hh) && SAME_FN(host, host) && OTHER_FN(host, &fixed_c) && OTHER_FN(h, host));
-    CHECK(named(&fixed_a, "a") && named(ww, "a") && named(m1, "method") && named(h, "held") && named(hh, "held") && named(hw, "a"));
+    CHECK(named(&fixed_a, "a") && named(ww, "a") && named(m1, "method"));
+    CHECK(named(h, "held") && named(hh, "held") && named(hw, "a"));
     CHECK(named(host, "<function>") && named(&fixed_c, "<function>") && named(cls, "<function>"));
     CHECK(wrk_fn_is_class(&cls->c) && wrk_fn_is_class(&cw->c) && !wrk_fn_is_class(&w->c) && !wrk_fn_is_class(&host->c));
     CHECK(wrk_fn_id(&fixed_a.c) == 1 && wrk_fn_id(&cls->c) == -7 && wrk_fn_id(&host->c) == 0 && wrk_fn_id(&h->c) == 0);
@@ -1083,13 +1094,23 @@ MISSING_KEY(str, s, const wr_str *, wr_hash_key_str, wr_key_same, wr_badkey_str,
 MISSING_KEY(enum, i, int64_t, wr_hash_key_int, wr_key_eq, wr_badkey_other, 3, 0)
 MISSING_KEY(tuple, u, const void *, tuple_hash, tuple_eq, wr_badkey_other, &(Tuple){0}, 0)
 
-static void m_gone(void) { D_int_int *d = D_int_int_new(); D_int_int_set(d, 1, 2); D_int_int_entry(d, 1, WR_LOC(0, 3)); }
+static void m_gone(void) {
+    D_int_int *d = D_int_int_new();
+    D_int_int_set(d, 1, 2);
+    D_int_int_entry(d, 1, WR_LOC(0, 3));
+}
 static void k_gone(void) {
     wrk_table *d = wrk_table_new();
     wrk_put_i(d, 1, &entry_int_int);
     wrk_table_at(d, 1, &entry_int_int, WR_LOC(0, 3));
 }
-static void m_removed(void) { D_int_int *d = D_int_int_new(); D_int_int_set(d, 1, 2); D_int_int_set(d, 2, 2); D_int_int_remove(d, 1); D_int_int_entry(d, 0, WR_LOC(0, 3)); }
+static void m_removed(void) {
+    D_int_int *d = D_int_int_new();
+    D_int_int_set(d, 1, 2);
+    D_int_int_set(d, 2, 2);
+    D_int_int_remove(d, 1);
+    D_int_int_entry(d, 0, WR_LOC(0, 3));
+}
 static void k_removed(void) {
     wrk_table *d = wrk_table_new();
     wrk_put_i(d, 1, &entry_int_int);
@@ -1109,9 +1130,15 @@ static void k_new(void) { wrk_list_new(INT64_MAX / 8 + 1, 8); }
 static void m_reserve(void) { L_int_reserve(L_int_new(0), INT64_MAX); }
 static void k_reserve(void) { wrk_list_reserve(wrk_list_new(0, 8), INT64_MAX, 8); }
 static void m_repeat(void) { int64_t x[3] = {0}; L_int_repeat(L_int_of(x, 3), INT64_MAX / 2); }
-static void k_repeat(void) { int64_t x[3] = {0}; wrk_list_repeat(wrk_list_of(x, 3, &elem_int), INT64_MAX / 2, &elem_int); }
+static void k_repeat(void) {
+    int64_t x[3] = {0};
+    wrk_list_repeat(wrk_list_of(x, 3, &elem_int), INT64_MAX / 2, &elem_int);
+}
 static void m_repeat2(void) { int64_t x[3] = {0}; L_int_repeat(L_int_of(x, 3), INT64_MAX / 8); }
-static void k_repeat2(void) { int64_t x[3] = {0}; wrk_list_repeat(wrk_list_of(x, 3, &elem_int), INT64_MAX / 8, &elem_int); }
+static void k_repeat2(void) {
+    int64_t x[3] = {0};
+    wrk_list_repeat(wrk_list_of(x, 3, &elem_int), INT64_MAX / 8, &elem_int);
+}
 static void m_table(void) { D_int_int_resize(D_int_int_new(), (wr_len)1 << 32); }
 static void k_table(void) { wrk_table_resize(wrk_table_new(), (int64_t)1 << 32, &entry_int_int); }
 static void no_function(void) { wrk_fn_of(0); }
@@ -1121,7 +1148,8 @@ static void no_function3(void) { wrk_fn_of(2); }
 static void test_panics(void) {
     static const char *const files[] = {"zero.wr", "dir/one.wr"};
     test_program.files = files;
-#define MISSING(NAME, TEXT) SAME_END(m_miss_##NAME, k_miss_##NAME, "panic: key not found" TEXT "\n  at dir/one.wr:77\n(101)")
+#define MISSING(NAME, TEXT) \
+    SAME_END(m_miss_##NAME, k_miss_##NAME, "panic: key not found" TEXT "\n  at dir/one.wr:77\n(101)")
     MISSING(int, ": -5");
     MISSING(u64, ": 18446744073709551611");
     MISSING(f64, ": 0.1");
